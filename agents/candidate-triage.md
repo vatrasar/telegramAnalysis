@@ -42,6 +42,10 @@ You are strictly an **early-stage screening filter**. You operate exclusively on
   - Core professional/medical roles (*"therapist"*, *"doctor"*, *"pediatrician"*, *"boss"*).
   *(Registering relational or role terms as noise words will permanently wipe out legitimate candidates across other shards!)*
 
+### 1.5 In-Memory Evaluation & Zero Scripting
+- **Zero Scripting:** Never write ad-hoc Python or bash parser scripts (`python3 -c "..."`) to process the shard JSON. Evaluate the candidate list and thread summaries directly in your context memory.
+- **Zero Codebase Investigation:** Do not search the codebase or run `grep` to find noise word registration commands. Your sole responsibility is to list discovered noise words in your final JSON report for the supervisor.
+
 ---
 
 ## 2. Entity Classification Rubric

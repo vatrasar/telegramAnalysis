@@ -269,7 +269,7 @@ def get_candidate_entities_data(
         "shard_info": shard_info,
         "threads_with_candidates": len(threads_list),
         "candidates": displayed_candidates,
-        "threads": threads_list
+        "threads": [] if shard else threads_list
     }
 
 
