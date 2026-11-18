@@ -105,6 +105,7 @@ def get_candidate_entities_data(
     page_size: Optional[int] = None,
     shard: Optional[str] = None,
     extra_noise_words: Optional[List[str]] = None,
+    threads: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Retrieve candidate entities and their source threads for a chat with noise filtering, sharding, and pagination."""
     conn = sqlite3.connect(db_path)
@@ -150,13 +151,22 @@ def get_candidate_entities_data(
         except Exception:
             pass
 
-    cur.execute("""
+    query = """
     SELECT tt.thread_id, t.start_date, t.message_count, tt.summary_short, tt.candidate_entities
     FROM thread_triage tt
     JOIN threads t ON tt.thread_id = t.thread_id
     WHERE tt.chat_id = ? AND tt.candidate_entities IS NOT NULL AND length(trim(tt.candidate_entities)) > 2
-    ORDER BY t.start_date ASC;
-    """, (chat_id,))
+    """
+    params: List[Any] = [chat_id]
+    if threads:
+        valid_threads = [t.strip() for t in threads if t and t.strip()]
+        if valid_threads:
+            placeholders = ",".join("?" for _ in valid_threads)
+            query += f" AND tt.thread_id IN ({placeholders})"
+            params.extend(valid_threads)
+    query += " ORDER BY t.start_date ASC;"
+
+    cur.execute(query, tuple(params))
     rows = cur.fetchall()
     conn.close()
 
@@ -257,7 +267,7 @@ def get_candidate_entities_data(
     elif not shard_info and limit and limit > 0:
         displayed_candidates = serialized_mentions[:limit]
 
-    return {
+    res = {
         "chat_id": chat_id,
         "total_mentions": sum(m["count"] for m in serialized_mentions),
         "unique_candidate_names": total_candidates,
@@ -271,6 +281,9 @@ def get_candidate_entities_data(
         "candidates": displayed_candidates,
         "threads": threads_list
     }
+    if threads:
+        res["threads_filter"] = [t.strip() for t in threads if t and t.strip()]
+    return res
 
 
 def print_candidate_entities_summary(data: Dict[str, Any], chat_name: Optional[str] = None) -> None:
@@ -284,14 +297,17 @@ def print_candidate_entities_summary(data: Dict[str, Any], chat_name: Optional[s
     shard_info = data.get("shard_info")
     page_info = data.get("page_info")
     limit_val = data.get("limit")
+    threads_filter = data.get("threads_filter")
 
     badge = ""
+    if threads_filter:
+        badge += f" [Threads Filter: {len(threads_filter)} thread(s)]"
     if shard_info:
-        badge = f" [Shard {shard_info['shard_index']}/{shard_info['total_shards']} (items {shard_info['shard_start']}–{shard_info['shard_end']} of {total_names})]"
+        badge += f" [Shard {shard_info['shard_index']}/{shard_info['total_shards']} (items {shard_info['shard_start']}–{shard_info['shard_end']} of {total_names})]"
     elif page_info:
-        badge = f" [Page {page_info['current_page']}/{page_info['total_pages']} (items {page_info['page_start']}–{page_info['page_end']} of {total_names})]"
+        badge += f" [Page {page_info['current_page']}/{page_info['total_pages']} (items {page_info['page_start']}–{page_info['page_end']} of {total_names})]"
     elif limit_val and len(candidates) < total_names:
-        badge = f" [Showing top {len(candidates)} of {total_names}]"
+        badge += f" [Showing top {len(candidates)} of {total_names}]"
 
     c_label = f" [Chat: {chat_name or data.get('chat_id', '')}]"
     print("\n" + "=" * 80)

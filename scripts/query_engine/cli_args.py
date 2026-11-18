@@ -103,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--watchdog-scan", action="store_true", help="Run sequential System-1 watchdog scan on third-party threads")
     parser.add_argument("--sweep", action="store_true", help="Run watchdog scan in full non-blocking sweep mode across all remaining threads")
     parser.add_argument("--candidates", "--candidate-entities", action="store_true", help="Display extracted candidate entities from thread triage for multi-agent clustering")
+    parser.add_argument("--threads", action="append", help="Filter candidate entities or queries by one or more thread IDs (comma-separated or repeatable)")
     parser.add_argument("--clean", "--filter-noise", dest="filter_noise", action="store_true", default=True, help="Filter out pronouns, stopwords, and primary chat participants from candidate entities (default: True)")
     parser.add_argument("--raw", "--all-raw", dest="raw_candidates", action="store_true", help="Disable noise filtering for --candidates and output raw uncleaned extractions")
     parser.add_argument("--min-count", type=int, default=1, help="Minimum mention occurrences filter for --candidates (default: 1)")

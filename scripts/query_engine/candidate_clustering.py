@@ -169,6 +169,15 @@ def generate_candidate_clusters(
         if relevant_risks:
             conflation_alert = f"⚠️ CONFLATION RISK: {relevant_risks[0]['pair'][0]} vs {relevant_risks[0]['pair'][1]} (Overlap: {relevant_risks[0]['similarity_score']})"
 
+        cand_thread_map: Dict[str, List[str]] = {}
+        cands_with_threads_str_list = []
+        for c in comp_candidates:
+            m = c["mention"]
+            c_tids = [t["thread_id"] for t in c.get("threads", []) if "thread_id" in t]
+            cand_thread_map[m] = c_tids
+            tids_preview = ", ".join(c_tids[:2]) + (f" (+{len(c_tids)-2})" if len(c_tids) > 2 else "")
+            cands_with_threads_str_list.append(f"{m} [{tids_preview}]" if c_tids else m)
+
         clusters.append({
             "cluster_id": cluster_id,
             "cluster_label": f"Cluster {cluster_id}: {', '.join(names[:3])}",
@@ -176,11 +185,13 @@ def generate_candidate_clusters(
             "candidate_names": names,
             "candidate_count": len(comp_candidates),
             "candidates": comp_candidates,
+            "candidate_thread_map": cand_thread_map,
+            "candidates_with_threads": cands_with_threads_str_list,
             "threads_count": len(cluster_threads),
             "sample_threads": sorted(list(cluster_threads))[:4],
             "max_pairwise_overlap": max_overlap,
             "conflation_alert": conflation_alert,
-            "recommended_action": f"Dispatch `entity-investigator` targeting: {', '.join(names)}"
+            "recommended_action": f"Dispatch `entity-investigator` targeting: {'; '.join(cands_with_threads_str_list)}"
         })
         cluster_id += 1
 
@@ -221,6 +232,14 @@ def print_suggested_clusters(data: Dict[str, Any], chat_name: Optional[str] = No
         alert = "⚠️ " + cl["conflation_alert"][18:38] if cl.get("conflation_alert") else "-"
         print(f"{cid:<4} {cat:<18} {cands_str:<32} {t_cnt:<9} {alert}")
 
+    print("-" * 80)
+    print("📋 CANDIDATE TO THREAD MAPPINGS (PASS DIRECTLY TO INVESTIGATORS):")
+    for cl in clusters:
+        print(f"   [{cl['cluster_label']}]")
+        for m, tids in cl.get("candidate_thread_map", {}).items():
+            tids_str = ", ".join(tids[:3]) + (f" (+{len(tids)-3} more)" if len(tids) > 3 else "")
+            print(f"     • {m} -> [{tids_str}]")
+
     if conflations:
         print("-" * 80)
         print("🔍 TOP CONFLATION / ALIAS COLLISION RISKS (AUDIT BEFORE MERGING):")
@@ -234,8 +253,9 @@ def print_suggested_clusters(data: Dict[str, Any], chat_name: Optional[str] = No
     print("-" * 80)
     print("💡 SUPERVISOR PROTOCOL:")
     print("   1. Verify top conflation risks: ensure distinct people are NOT merged.")
-    print("   2. Dispatch parallel `entity-investigator` subagents for each suggested cluster:")
+    print("   2. Dispatch parallel `entity-investigator` subagents providing explicit candidate-to-thread mappings:")
     print("      `Role: Entity Investigator - <Cluster_Label>`")
+    print("      Target: `<Candidate_A> (<tid_1>), <Candidate_B> (<tid_2>)`")
     print("=" * 80 + "\n")
 
 

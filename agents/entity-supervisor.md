@@ -130,8 +130,8 @@ Dispatch parallel investigator subagents via `invoke_subagent` for all identifie
 - `TypeName`: `"entity-investigator"`
 - `Model`: `"flash"`
 - `Role`: `"Entity Investigator - Cluster <Cluster_Name>"`
-- `Prompt`: Provide the target character cluster (2–3 candidates), associated candidate names/roles, relevant thread IDs, thread summaries, and known entities $S$.
-  - **Strict Assigned-Threads Boundary & Ban on Global/Semantic Probing:** Instruct the worker that its operational universe is **strictly limited to the assigned thread IDs**. Explicitly forbid global `--semantic` or unconstrained `-s` queries across unrelated threads.
+- `Prompt`: Provide the target character cluster (2–3 candidates) with explicit candidate-to-thread mappings (e.g. `Gunsel (t214825_p3), doctor (t221742)`), associated candidate names/roles, relevant thread IDs, thread summaries, and known entities $S$.
+  - **Strict Assigned-Threads Boundary & Ban on Global/Semantic Probing:** Instruct the worker that its operational universe is **strictly limited to the assigned thread IDs**. Explicitly forbid global `--semantic`, unconstrained `-s`, or unconstrained `--candidates` (without `-ts`) queries across unrelated threads.
   - Instruct the worker to use the **rapid snippet reconnaissance** protocol:
     `python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<alias1>, <alias2>"` (supports comma-separated keywords or repeated `--mentions`).
   - Emphasize the **Stop-When-Identified & Rapid Closure** rule: once identity, role, and quote anchors are established and no contradictions exist across snippets, do NOT load full message transcripts. Workers should complete within 2–3 turns.

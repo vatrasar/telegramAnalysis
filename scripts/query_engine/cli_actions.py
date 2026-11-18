@@ -7,39 +7,21 @@ import sqlite3
 from typing import Dict, Any, Optional
 
 from .entities import (
-    get_chat_entities,
-    print_chat_entities,
-    register_entity,
-    get_chat_descriptors,
-    print_chat_descriptors,
-    audit_descriptor,
-    print_descriptor_audit,
+    get_chat_entities, print_chat_entities, register_entity,
+    get_chat_descriptors, print_chat_descriptors, audit_descriptor, print_descriptor_audit,
 )
 from .candidate_inspect import (
-    get_candidate_entities_data,
-    print_candidate_entities_summary,
-    add_noise_words,
+    get_candidate_entities_data, print_candidate_entities_summary, add_noise_words,
 )
-from .candidate_clustering import (
-    generate_candidate_clusters,
-    print_suggested_clusters,
-)
+from .candidate_clustering import generate_candidate_clusters, print_suggested_clusters
 from .conflation_audit import (
-    run_conflation_audit,
-    print_conflation_audit,
-    resolve_entity_cluster,
-    resolve_distinct_pairs_batch,
+    run_conflation_audit, print_conflation_audit, resolve_entity_cluster, resolve_distinct_pairs_batch,
 )
 from .conflation_decider import auto_triage_conflations
 from .staging_actions import handle_staging_cli_actions
 from .watchdog_api import (
-    run_watchdog_check,
-    print_watchdog_result,
-    run_anomaly_check,
-    print_anomaly_check_result,
-    skip_watchdog_thread,
-    print_watchdog_status,
-    check_watchdog_gate,
+    run_watchdog_check, print_watchdog_result, run_anomaly_check,
+    print_anomaly_check_result, skip_watchdog_thread, print_watchdog_status, check_watchdog_gate,
 )
 from .watchdog_scan import run_sequential_watchdog_scan
 
@@ -136,6 +118,13 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         elif not args.json and not page_size and not shard:
             page_size = 50
 
+        target_threads = []
+        for src in (getattr(args, "thread_snippets", None), getattr(args, "thread", None), getattr(args, "threads", None)):
+            if src:
+                for item in (src if isinstance(src, list) else [src]):
+                    target_threads.extend([t.strip() for t in str(item).split(",") if t.strip()])
+        target_threads = list(dict.fromkeys(target_threads)) or None
+
         cdata = get_candidate_entities_data(
             args.db,
             resolved_chat_id,
@@ -146,6 +135,7 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             page_size=page_size,
             shard=shard,
             extra_noise_words=extra_noise,
+            threads=target_threads,
         )
         if args.json:
             print(json.dumps(cdata, indent=2, ensure_ascii=False))
