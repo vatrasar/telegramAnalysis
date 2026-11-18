@@ -27,6 +27,10 @@ The agent is strictly forbidden from deriving analytical conclusions, biographic
 - Text teasers or bare search match previews from CLI outputs are discovery pointers, NEVER admissible evidence.
 - The agent is unconditionally forbidden from quoting or extracting facts directly from search previews without inspecting surrounding context via `query_chat.py -s ... --with-context 5` or dialogue thread via `-t <thread_id>`.
 
+### 1.1a System-1 Extraction & `locate` Span Invariant
+- Spans and quotes extracted by System-1 models (e.g., the `locate` primitive in OpenRouter Decisions API or regex matchers) are discovery pointers / candidate spotters ONLY.
+- Under NO circumstances may an extracted `locate` span or single-turn snippet be answered as validated factual proof or committed into evidence without an unconditional System-2 contextual audit ($N-5 \dots N+5$, sender vs. author verification, conversational tone, and actuation checks).
+
 ### 1.2 Thread Partitioning & Directional Investigation Protocol
 - Dialogue threads are partitioned into ~50-message parts (`MAX_THREAD_MESSAGES = 50`) linked via `parent_thread_id`.
 - **Inspecting a Thread Partition:** `query_chat.py -t <thread_id>` loads that specific full 50-message part.
