@@ -96,22 +96,6 @@ def evaluate_entity_thread_system1(
                     "Significant conflict, attachment, or authority dynamic",
                     "Pivotal turning point, major rupture, or trauma"
                 ]
-            },
-            "occupation_job": {
-                "type": "locate",
-                "instructions": f"Extract span mentioning occupation, job, or study of '{entity_name}' if present."
-            },
-            "geographic_origin": {
-                "type": "locate",
-                "instructions": f"Extract span mentioning location, city, or nationality of '{entity_name}' if present."
-            },
-            "biographical_markers": {
-                "type": "locate",
-                "instructions": f"Extract span mentioning health, age, or marital status of '{entity_name}' if present."
-            },
-            "relational_anchor_quote": {
-                "type": "locate",
-                "instructions": f"Extract pivotal quote showing subject's feelings, conflict, or attachment toward '{entity_name}'."
             }
         }
     }

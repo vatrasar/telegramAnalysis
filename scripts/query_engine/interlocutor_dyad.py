@@ -364,10 +364,6 @@ def classify_dyad_episode_system1(
                     "Significant intimacy, vulnerability, or friction",
                     "Critical turning point or intense emotional clash"
                 ]
-            },
-            "relational_anchor_quote": {
-                "type": "locate",
-                "instructions": "Extract key anchor quote demonstrating the relational dynamic between subject and interlocutor."
             }
         }
     }
