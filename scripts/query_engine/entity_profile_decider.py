@@ -20,7 +20,7 @@ from common.config import load_config, get_api_key
 from .sharding import _extract_clean_aliases, find_entity_threads
 
 
-def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 3) -> Dict[str, Any]:
+def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 5) -> Dict[str, Any]:
     """Execute POST request to OpenRouter Decisions API with retry backoff."""
     url = "https://openrouter.ai/api/alpha/decisions"
     headers = {
@@ -38,7 +38,7 @@ def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int 
         except urllib.error.HTTPError as e:
             err_msg = e.read().decode("utf-8", errors="ignore")
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(1.5 ** attempt)
+                time.sleep(3.0 * (attempt + 1))
                 continue
             raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}")
         except Exception as e:
@@ -88,7 +88,30 @@ def evaluate_entity_thread_system1(
             },
             "relational_depth": {
                 "type": "score",
-                "instructions": "Rate the psychological and interpersonal salience of this entity to the subject (1: passing mention/tangential, 3: personal interaction/disclosure, 5: pivotal turning point/trauma/major conflict)."
+                "instructions": "Rate the psychological and interpersonal salience of this entity to the subject (1: passing mention/tangential, 3: personal interaction/disclosure, 5: pivotal turning point/trauma/major conflict).",
+                "criteria": [
+                    "Passing mention / tangential reference",
+                    "Casual discussion or minor anecdote",
+                    "Personal interaction, disclosure, or emotional reflection",
+                    "Significant conflict, attachment, or authority dynamic",
+                    "Pivotal turning point, major rupture, or trauma"
+                ]
+            },
+            "occupation_job": {
+                "type": "locate",
+                "instructions": f"Extract span mentioning occupation, job, or study of '{entity_name}' if present."
+            },
+            "geographic_origin": {
+                "type": "locate",
+                "instructions": f"Extract span mentioning location, city, or nationality of '{entity_name}' if present."
+            },
+            "biographical_markers": {
+                "type": "locate",
+                "instructions": f"Extract span mentioning health, age, or marital status of '{entity_name}' if present."
+            },
+            "relational_anchor_quote": {
+                "type": "locate",
+                "instructions": f"Extract pivotal quote showing subject's feelings, conflict, or attachment toward '{entity_name}'."
             }
         }
     }
@@ -144,6 +167,7 @@ def map_entity_profile_system1(
     for t_item in raw_threads:
         tid = t_item.get("thread_id") if isinstance(t_item, dict) else str(t_item)
         eval_res = evaluate_entity_thread_system1(conn, chat_id, tid, entity_name, aliases, api_key, model)
+        time.sleep(0.8)
         if eval_res:
             evaluated_threads.append(eval_res)
             bio = eval_res["module_a_bio"]

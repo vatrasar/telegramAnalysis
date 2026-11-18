@@ -19,14 +19,12 @@ from common.config import load_config, get_api_key
 
 BIOGRAPHICAL_KEYWORDS = {
     "job": [
-        "work", "job", "boss", "company", "office", "project", "client", "salary",
-        "career", "hire", "fired", "praca", "szef", "firma", "biuro", "projekt",
-        "klient", "zarobki", "korpo", "pracuję", "pracowalem", "pracowałem"
+        "work", "job", "boss", "company", "office", "project", "client", "salary", "career", "hire",
+        "fired", "praca", "szef", "firma", "biuro", "projekt", "klient", "zarobki", "korpo", "pracuję", "pracowalem", "pracowałem"
     ],
     "education": [
-        "study", "studies", "university", "college", "bachelor", "master", "degree",
-        "exam", "campus", "studia", "uniwersytet", "licencjat", "magisterka", "egzamin",
-        "studiuję", "studiowalem", "obrona", "uczelnia"
+        "study", "studies", "university", "college", "bachelor", "master", "degree", "exam", "campus",
+        "studia", "uniwersytet", "licencjat", "magisterka", "egzamin", "studiuję", "studiowalem", "obrona", "uczelnia"
     ],
     "location": [
         "live in", "moved to", "apartment", "city", "country", "relocate", "hometown",
@@ -68,7 +66,7 @@ def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str) -> Optional
     return rows[1][0].strip() if len(rows) > 1 else (rows[0][0].strip() if rows else None)
 
 
-def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 3) -> Dict[str, Any]:
+def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 5) -> Dict[str, Any]:
     """Execute POST request to OpenRouter Decisions API with retry backoff."""
     url = "https://openrouter.ai/api/alpha/decisions"
     headers = {
@@ -86,7 +84,7 @@ def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int 
         except urllib.error.HTTPError as e:
             err_msg = e.read().decode("utf-8", errors="ignore")
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(1.5 ** attempt)
+                time.sleep(3.0 * (attempt + 1))
                 continue
             raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}")
         except Exception as e:
@@ -358,7 +356,18 @@ def classify_dyad_episode_system1(
             },
             "dyadic_tension": {
                 "type": "score",
-                "instructions": "Rate emotional intimacy depth and relational tension in this exchange (1: minimal/routine, 3: moderate personal disclosure, 5: critical turning point or intense emotional clash)."
+                "instructions": "Rate emotional intimacy depth and relational tension in this exchange (1: minimal/routine, 3: moderate personal disclosure, 5: critical turning point or intense emotional clash).",
+                "criteria": [
+                    "Minimal / routine exchange",
+                    "Casual personal sharing",
+                    "Moderate personal disclosure or emotional exchange",
+                    "Significant intimacy, vulnerability, or friction",
+                    "Critical turning point or intense emotional clash"
+                ]
+            },
+            "relational_anchor_quote": {
+                "type": "locate",
+                "instructions": "Extract key anchor quote demonstrating the relational dynamic between subject and interlocutor."
             }
         }
     }
@@ -398,6 +407,7 @@ def build_interlocutor_grounding_card(conn: sqlite3.Connection, chat_id: str) ->
         verified_facts = []
         for c in cands:
             fact = evaluate_grounding_candidate_system1(c, domain, api_key, model)
+            time.sleep(0.8)
             if fact:
                 verified_facts.append(fact)
         grounded_vectors[domain] = reconcile_chronology_system1(verified_facts, domain, api_key, model)
@@ -429,6 +439,7 @@ def build_dyad_episodes_map(conn: sqlite3.Connection, chat_id: str) -> List[Dict
 
     for ep in raw_episodes:
         c_res = classify_dyad_episode_system1(conn, chat_id, ep["thread_id"], api_key, model)
+        time.sleep(0.8)
         if c_res:
             ep.update(c_res)
             classified.append(ep)
