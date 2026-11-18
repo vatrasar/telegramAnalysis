@@ -118,14 +118,17 @@ Review the clusters and any `conflation_warnings` (e.g. high-risk pairs sharing 
 Group clusters into batches of 2–3 related candidates. For each batch, invoke an `entity-investigator` subagent:
 - `TypeName`: `"entity-investigator"`
 - `Model`: `"flash"`
-- `Prompt`: Provide `chat_id`, target candidates, and candidate threads. Instruct worker to execute rapid snippet reconnaissance:
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> -w 5 --mentions "<Candidate_Name>"
-  ```
-  Instruct worker to **stage all candidate findings into SQLite** via:
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <tid>
-  ```
+- `Prompt`: Provide `chat_id`, target candidates, and candidate threads.
+  - **Strict Assigned-Threads Boundary & Ban on Global/Semantic Probing:** Instruct the worker that its operational search space is **strictly limited to the assigned thread IDs**. Explicitly forbid global `--semantic` or unconstrained `-s` queries across unrelated threads.
+  - Instruct worker to execute rapid snippet reconnaissance:
+    ```bash
+    python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> -w 5 --mentions "<Candidate_Name>"
+    ```
+  - Emphasize the **Stop-When-Identified & Rapid Closure** rule (target 2–3 turns): once identity, role, and quote anchors are established, do not load full transcripts or dig further.
+  - Instruct worker to **stage all candidate findings into SQLite** via:
+    ```bash
+    python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <tid>
+    ```
 Wait for investigator structured reports (`inspected_thread_ids`, `entities`, `discovered_facts`).
 
 ### Step 5: Staging Review, Deduplication & Fact Ingestion

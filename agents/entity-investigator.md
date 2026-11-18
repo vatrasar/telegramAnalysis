@@ -60,14 +60,19 @@ must **NEVER** be parsed as an appositive attributing the descriptor to the name
   2. **Interlocutor Speculation Quarantine:** Never adopt interlocutor assumptions (*"US ghost told your ex..."*) as factual. Always audit subsequent turns ($N+1 \dots N+5$) for subject clarification or rebuttal.
   3. **Explicit Boundary Documentation:** When identifying an entity that shares demographic or geographic overlap with another, explicitly record negative differentiation (*"Distinct from CJ; online friend, NOT ex-partner"*).
 
-### 1.8 Pragmatic Scope Boundary, Direct Split Continuity & Continuation Criterion
-- **Do NOT Chase Unrelated Conversational Pivots:**
-  Inspect only the direct conversational sequence that anchors the suspected mention. If the dialogue pivots to unrelated topics, **STOP**.
-- **Cross-Boundary Thread Inspection:**
-  If an entity discussion started at the very beginning of a thread partition, audit the preceding turns across the partition boundary using:
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --around <anchor_msg_id> -w 5
-  ```
+### 1.8 Strict Assigned-Threads Boundary & Ban on Global/Semantic Probing
+- **Strict Assigned-Threads Scope:** Your operational search space consists **EXCLUSIVELY of the specific `thread_id`(s) assigned to your cluster by the Supervisor**.
+- **Absolute Prohibition on Semantic Search:** You are **STRICTLY FORBIDDEN** from running vector/semantic queries (`query_chat.py --semantic`). Semantic search is reserved for general information retrieval outside entity discovery.
+- **Absolute Prohibition on Global Lexical Digging:** You are **STRICTLY FORBIDDEN** from executing unconstrained global keyword searches (`query_chat.py -s ...` across the full archive) or inventing tangential search phrases (e.g. searching *"klinika"*, *"lekarz"*, *"szef"*, *"apartament"*) across unrelated threads.
+- **Sanctioned Thread Inspection Hierarchy:**
+  1. **Primary Tool:** Snippet reconnaissance on assigned threads (`query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<NameA>, <NameB>"`).
+  2. **Secondary Escalation (On-Demand):** Load the full assigned thread partition (`query_chat.py -C <chat_id> -t <assigned_tid>`) ONLY if the snippet is genuinely ambiguous.
+  3. **Direct Split Continuity (Chunk Boundary Handling):** If and only if discussion cuts off abruptly at the boundary of an assigned thread partition, inspect the immediate seam using `query_chat.py --around <anchor_msg_id> -w 5` or check the immediate adjacent neighbor ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
+- **Rapid Closure Mandate (2–3 Turns Target):** Your task is identity resolution, not exhaustive biographical research. Once you establish canonical name, role, and quote anchor: stage findings (`--stage-entity`), record audit cache (`--record-thread-audit`), and **EXIT IMMEDIATELY**.
+- **Reporting Unidentifiable / Sparse Mentions:** If a mention is fleeting, anonymous, or casual (e.g. *"someone told me"*, *"rozmawiałem z jednym typem"*), and the assigned thread discussion does not continue:
+  - **NEVER fabricate, guess, or force an entity into existence.**
+  - Report `status: "insufficient_data"` with `reason: "Fleeting mention not continued in thread; no further identifying information available."`
+  - The Supervisor will safely clear/skip the thread without creating ghost entries.
 
 ### 1.9 Serendipitous Factual Bycatch (Zero Waste Principle)
 - While reading messages to resolve an entity, if you encounter high-salience factual milestones (e.g. acute conflicts, job offers, leases, relocations, financial loans, health events):
