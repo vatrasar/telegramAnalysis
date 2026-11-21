@@ -28,45 +28,44 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
 ```
 This automatically evaluates pending threads against the established Life Spheres baseline, marks redundant/corroborating threads as completed in SQLite with saturation notes, and leaves truly novel threads open for snipers.
 
-### Step 1.2: Fallback Manual Delta Slicing & Subagent Delegation ($\le 5$ Threads per Worker)
+### Step 1.2: Fallback Manual Delta Slicing & Subagent Delegation (12–15 Threads per Worker)
 If manual inspection is required:
 1. Export the delta manifest:
 ```bash
 python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
 ```
 
-### Step 1.2: Launch Delta Triage Subagents in Batches of 5
-To maintain high precision and prevent attention degradation, slice pending threads into batches of **up to 5 threads per worker**. Invoke `thread-delta-triage` subagents in parallel using `invoke_subagent`:
+### Step 1.2: Launch Delta Triage Subagents in Batches of 12–15 Threads
+To avoid prompt cold-start token explosion while maintaining attention density, slice pending threads into batches of **12–15 threads per worker** (use $\le 5$ only if fewer than 10 threads remain). Invoke `thread-delta-triage` subagents in parallel using `invoke_subagent`:
 - **TypeName:** `thread-delta-triage`
 - **Role:** `Thread Delta Triage Evaluator (<batch_id>)`
 - **Model:** `flash`
 - **Prompt Structure:**
   ```text
-  You are evaluating a batch of up to 5 pending dialogue threads against an established psychological baseline.
+  You are evaluating a batch of 12-15 pending dialogue threads against an established psychological baseline.
 
   ESTABLISHED BASELINE:
   [Insert 300-500 word synthesis of subject's known history, relationships, and defenses from 50 spheres]
 
-  PENDING THREADS (Max 5):
-  [Paste slice of up to 5 threads from --export-delta-manifest]
+  PENDING THREADS (12-15 threads):
+  [Paste slice of threads from --export-delta-manifest]
 
-  TASK:
-  Classify each of the 5 threads into one of two categories:
-  1. REDUNDANT / CORROBORATING: Threads confirming known patterns (e.g. repeated arguments with parents, routine small talk, known partner discussions). Specify the baseline theme corroborated.
-  2. NOVELTY / DEEP DIVE: Threads indicating unmapped events, acute crises, contradictory behaviors, or unrecognized external individuals.
-
-  OUTPUT FORMAT:
-  Respond with a JSON object:
-  {
-    "redundant": [{"thread_id": "...", "reason": "corroborating_<theme>"}],
-    "novel": [{"thread_id": "...", "justification": "..."}]
-  }
+  TASK & DATABASE-FIRST IPC:
+  1. Classify each thread as REDUNDANT (corroborating baseline patterns) or NOVEL (unmapped crisis/anomalies).
+  2. Directly persist redundant threads into SQLite using the sanctioned CLI:
+     python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <id1> <id2> ... --reason "corroborating_<theme>"
+  3. DO NOT return raw thread transcripts or conversational essays to the supervisor.
+  4. Return strictly an ultra-compact status handshake (<= 5 lines, <= 150 tokens):
+     DELTA BATCH COMPLETE: batch <batch_id> (<N> threads).
+     SQLITE RESOLVED: <X> threads marked redundant in thread_checklist.
+     NOVEL IDENTIFIED: [<tid1>, <tid2>] (require deep dive).
+     READY FOR STATUS CHECK.
   ```
 
-### Step 1.3: Formal Resolution of Redundant Threads
-The Main Agent marks redundant threads using the sanctioned CLI (never raw SQL):
+### Step 1.3: Verification of Redundant Threads
+The Supervisor verifies resolutions directly from SQLite:
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <id1> <id2> ... --reason "corroborating_<theme>"
+python3 project/scripts/thread_checklist.py -C <chat_id> --status
 ```
 
 ---
@@ -95,9 +94,9 @@ Invoke the custom Antigravity subagent using `invoke_subagent`:
      python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<primary_finding>"
   5. If any unmapped third-party individual or relational figure is introduced, register them:
      python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Name/Role>" --role "<Role>" --desc "<Context>"
-  6. Update the thread checklist status:
+  6. Update the thread checklist status directly in SQLite:
      python3 project/scripts/thread_checklist.py -C <chat_id> --update <thread_id> --set-status completed --findings "<Dynamics>" --quotes "<Anchored quotes>" --tags "<Tags>"
-  7. Return a concise (150-250 words) structured evidence summary to the supervisor.
+  7. Database-First Handshake: Return strictly an ultra-compact status handshake (<= 5 lines, <= 150 tokens) referencing thread_id, recorded findings summary, and status. DO NOT dump narrative essays or raw dialogue transcripts into the conversation.
   ```
 
 ---

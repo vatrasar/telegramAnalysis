@@ -70,18 +70,25 @@ The Supervisor invokes parallel `entity-investigator` subagents (`Model: "flash"
     --unresolved "on/he: <clues about unresolved mentions>" \
     --findings "<Summary>"
   ```
-- Workers report findings to Supervisor.
+- **Worker Candidate Staging Protocol:**
+  Workers immediately persist all identified candidate entities into SQLite staging to prevent data loss:
+  ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> \
+    --stage-entity "<Canonical_Name>" --role "<Role>" \
+    --desc "<Anchors & Context>" --source-thread <tid>
+  ```
+- **Database-First IPC & Ultra-Compact Handshake Protocol:**
+  Workers are **strictly forbidden** from returning multi-page narrative essays, raw quote dumps, or verbose reasoning in conversational messages back to the Supervisor. All analytical substance must be recorded in SQLite (`staging_entities` and `inspected_threads`). The completion message via `send_message` or turn completion MUST be an ultra-compact status handshake ($\le 5$ lines, $\le 150$ tokens):
+  ```text
+  AUDIT COMPLETE: cluster <Cluster_Name> (threads: <tid1>, <tid2>, ...).
+  SQLITE PERSISTED: <N> entities staged in staging_entities, <M> threads audited in inspected_threads.
+  UNRESOLVED / PRONOUN GAPS: None (or specific unresolved antecedent).
+  READY FOR REVIEW.
+  ```
 
-### Step 4: Candidate Staging, Review & Consolidated Anti-Conflation Audit
-1. **Worker Candidate Staging Protocol:**
-   Workers immediately persist all identified candidate entities into SQLite staging to prevent data loss:
-   ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> \
-     --stage-entity "<Canonical_Name>" --role "<Role>" \
-     --desc "<Anchors & Context>" --source-thread <tid>
-   ```
-2. **Supervisor Staging Review & Resolution:**
-   The Supervisor inspects pending proposals (`query_chat.py -C <chat_id> --pending-entities`) and resolves each proposal individually:
+### Step 4: Candidate Staging Review & Consolidated Anti-Conflation Audit
+1. **Supervisor Staging Review & Resolution:**
+   The Supervisor inspects pending proposals directly from SQLite (`python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` returning a compact ~300-token table) and resolves each proposal individually:
    - **Approve New Entity:** `query_chat.py -C <chat_id> --approve-entity <id> [--canonical-name "<Name>"]`
    - **Merge Duplicate / Alias:** `query_chat.py -C <chat_id> --merge-entity <id> --into-entity "<Target_Name>" --reason "<reason>"`
    - **Reject Noise / Bystander:** `query_chat.py -C <chat_id> --reject-entity <id> --reason "<explicit_reason>"`
@@ -126,7 +133,7 @@ Once the complete entity registry is established and the Watchdog Gate is resolv
 3. **Dynamic Parallel Profiling, Pre-Mapping & Dual-Module Protocol:**
    - **Central Dyad:** Dispatch `interlocutor-dyad-profiler` to establish the 6-vector biographical grounding factsheet (`--interlocutor-grounding`) and audit key relational episodes (`--dyad-episodes`), synthesizing `Interlocutor_Dyad.md`.
    - **Third-Party Salient Figures:** Dispatch `entity-deep-profiler` subagents in parallel.
-     - **System-1 Pre-Mapping:** Before querying, run `query_chat.py -C <chat_id> --entity-profile-map "<Name>"` to retrieve verified language patterns, pre-extracted Module A biographical facts, and depth-ranked threads.
+     - **System-1 Pre-Mapping & Dual-Gate Filter:** Before querying, run `query_chat.py -C <chat_id> --entity-profile-map "<Name>"` to filter candidate threads via System-1 dual-gate (`relational_depth` and `biographical_salience` >= 0.8), eliminating noise threads and producing salience-ranked shards.
      - **Dual-Module Dossier Mandate:** Every dossier establishes both **Module A** (Biographical Factsheet: occupation, location, key traits/health markers) and **Module B** (Relational Impact: power balance, conflict axis, subject ego defenses, and self-esteem impact).
      - **Autonomous Helper Sharding via `entity-shard-auditor` ($N > 6$ threads):**
        When an entity has $> 6$ threads, the profiler self-scales by dispatching `entity-shard-auditor` subagents across pre-mapped shard packages (3–4 threads each). Profiler waits for `send_message` returns and synthesizes findings into `reports/<chat_id>_entities/<Entity>.md`. Hacking `.jsonl` transcript logs or running `tail` is strictly prohibited.

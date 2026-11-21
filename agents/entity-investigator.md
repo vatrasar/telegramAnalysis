@@ -106,6 +106,12 @@ must **NEVER** be parsed as an appositive attributing the descriptor to the name
     ```
 - **Actuation Gate & Medical Grounding:** Casual teasing, insults, banter, or hyperbole (e.g. calling someone *"bipolar"* or *"narcissist"* in an argument) must never be registered as factual medical or psychiatric descriptors. Always distinguish real entities from hypothetical, rhetorical, or fictional figures.
 
+### 1.11 The In-Flight Immediate Registration Invariant (Atomic Thread Audit)
+- **Mandatory In-Flight Staging:** When auditing thread $T_k$, the moment you identify or verify a third-party entity, you MUST immediately call `--stage-entity` (or `--stage-entities-batch`) and `--record-thread-audit` **W TYM SAMYM KROKU**, zanim przejdziesz do badania kolejnego wątku $T_{k+1}$.
+- **Strict Prohibition on Batch Postponement:** You are **STRICTLY FORBIDDEN** from postponing or accumulating entity registrations until the end of the batch. Deferring registration causes memory buffer overflow, attention degradation, and dropped entities across long thread horizons.
+- **Atomic Per-Thread Execution Pattern:**
+  $$\text{Audit Thread } T_k \implies \text{Immediate } \texttt{--stage-entity} \implies \text{Immediate } \texttt{--record-thread-audit} \implies \text{Proceed to } T_{k+1}$$
+
 ---
 
 ## 2. Operational Execution Workflow

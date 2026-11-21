@@ -20,10 +20,17 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
    - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`05_*`).
 2. **System-1 Pre-Mapping & Informed Autonomy:**
    - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are checked first. System-1 multi-label categorization (`covered_spheres`) and verbatim quotes (`locate`) direct investigators straight to relevant dialogues, avoiding blind full-archive search; investigators retain informed autonomy to inspect (`-ts` or `-t --force`) for quote verification or unread turns.
-3. **Direct Chapter Section Synthesis (Anti-Evidence Graveyard):**
-   - As soon as a sphere's criteria are audited in `checklist.py`, the investigator immediately drafts the corresponding modular report section:
+3. **Direct Chapter Section Synthesis & Database-First IPC:**
+   - As soon as a sphere's criteria are audited, the investigator directly resolves items in SQLite (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`) and immediately drafts the corresponding modular report section on disk:
      `reports/<chat_id>_sections/05_<sphere_letter>_<sphere_name>.md`
-   - This prevents evidence from remaining stranded in SQLite and ensures rich quotes are directly woven into the final profile.
+   - **Absolute Ban on Conversational Text Dumps:** Investigators are strictly forbidden from dumping chapter drafts, raw quotes, or analytical essays into conversational messages back to `sphere-supervisor`. The completion handshake is strictly an ultra-compact message ($\le 5$ lines, $\le 150$ tokens):
+     ```text
+     SPHERE AUDIT COMPLETE: Sphere <Letter> (<Name>).
+     SQLITE CHECKLIST: <N>/<Total> criteria resolved via checklist.py.
+     SECTION WRITTEN: reports/<chat_id>_sections/05_<letter>_<name>.md (<size> KB).
+     SERENDIPITY NOTED: <cross-sphere observations noted in DB or 'None'>.
+     ```
+   - The Supervisor monitors progress directly from SQLite via `python3 project/scripts/checklist.py -C <chat_id> --status`.
 4. **Database Checklist Manager (`checklist.py`):** SQLite persistence enforcing 100% resolution and strict semantic vector verification.
 5. **Master Bilingual Search Lexicon:** Polish lexical terms (`-s`, `-st`) and descriptive English vector queries (`--semantic`).
 

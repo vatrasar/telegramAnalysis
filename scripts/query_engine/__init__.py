@@ -48,14 +48,17 @@ from .inspector_thread import (
     get_single_message,
     print_single_message,
 )
-from .inspector_context import (
+from .snippets import (
     get_thread_snippets,
     print_thread_snippets,
+)
+from .inspector_context import (
     get_quote_chain,
     print_quote_chain,
     get_chronological_around,
     print_chronological_around,
 )
+from .thread_resolver import resolve_canonical_thread_id
 from .entities import (
     ensure_entities_tables,
     get_chat_entities,
@@ -124,6 +127,7 @@ __all__ = [
     "print_thread_slice",
     "get_single_message",
     "print_single_message",
+    "resolve_canonical_thread_id",
     "get_thread_snippets",
     "print_thread_snippets",
     "get_quote_chain",

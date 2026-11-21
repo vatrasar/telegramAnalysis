@@ -5,6 +5,7 @@ import sqlite3
 from typing import List, Dict, Any, Optional
 
 from .formatters import format_message_text
+from .thread_resolver import resolve_canonical_thread_id
 
 
 def get_thread(
@@ -24,7 +25,11 @@ def get_thread(
     has_parent = "parent_thread_id" in cols
     parent_col = ", t.parent_thread_id" if has_parent else ", NULL"
 
-    target_thread_id = identifier
+    target_thread_id = resolve_canonical_thread_id(cur, identifier, chat_id)
+    if not target_thread_id:
+        conn.close()
+        return None
+
     cur.execute(f"""
     SELECT t.thread_id, t.chat_id, coalesce(c.chat_name, t.chat_id), t.anchor_message_id,
            t.start_date, t.end_date, t.message_count, t.participants, t.initiator, t.dialogue_text
@@ -34,30 +39,6 @@ def get_thread(
     WHERE t.thread_id = ?;
     """, (target_thread_id,))
     row = cur.fetchone()
-
-    if not row:
-        try:
-            msg_id = int(identifier)
-            sql = "SELECT thread_id, chat_id FROM messages WHERE id = ?"
-            p: List[Any] = [msg_id]
-            if chat_id:
-                sql += " AND chat_id = ?"
-                p.append(chat_id)
-            cur.execute(sql, p)
-            m_rows = cur.fetchall()
-            if m_rows:
-                target_thread_id = m_rows[0][0]
-                cur.execute(f"""
-                SELECT t.thread_id, t.chat_id, coalesce(c.chat_name, t.chat_id), t.anchor_message_id,
-                       t.start_date, t.end_date, t.message_count, t.participants, t.initiator, t.dialogue_text
-                       {parent_col}
-                FROM threads t
-                LEFT JOIN chats c ON t.chat_id = c.chat_id
-                WHERE t.thread_id = ?;
-                """, (target_thread_id,))
-                row = cur.fetchone()
-        except ValueError:
-            pass
 
     if not row:
         conn.close()

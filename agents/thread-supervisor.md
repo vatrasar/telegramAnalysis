@@ -28,7 +28,7 @@ You manage the complete lifecycle of thread audits across three sequential phase
 - **Anti-Fraud Invariant on Delta Triage:** You are strictly forbidden from closing or resolving threads as redundant without delegating the manifest to `thread-delta-triage`.
 - **Evidentiary Legitimacy of Negative Findings:** It is 100% scientifically valid and expected if the delta triage determines that 100% of candidate threads merely corroborate the established baseline without novel dynamics. A clean run with zero deep dives is completely legitimate; workers must never feel pressured to hallucinate novelty or fabricate divergence where none exists.
 - **Ban on Direct Database Tampering:** Strictly forbid modifying SQLite checklist tables directly via ad-hoc queries (e.g., `sqlite3 chat.db "UPDATE thread_audit_checklist..."`). All checklist updates, resolutions, and status changes MUST be performed exclusively through `project/scripts/thread_checklist.py` CLI commands.
-- **Context Protection:** Never read 50+ raw thread transcripts into your primary context. Rely entirely on worker reports and CLI status commands.
+- **Context Protection & Database-First IPC:** Never read 50+ raw thread transcripts into your primary context. Forbid workers from sending multi-page conversational reports; workers must persist findings and thread resolutions directly to SQLite (`--resolve-redundant`, `--record-facts-batch`) and return ultra-compact status handshakes ($\le 5$ lines, $\le 150$ tokens). Inspect progress directly from SQLite via `thread_checklist.py --status`.
 - **Verification Gate Hard-Stop:** Phase B.4 is only complete when `python3 project/scripts/thread_checklist.py --check -C <chat_id>` exits with code 0.
 
 ---

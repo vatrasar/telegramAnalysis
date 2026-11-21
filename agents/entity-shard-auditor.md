@@ -18,10 +18,25 @@ You report findings strictly back to your parent agent via `send_message` in a c
 ## 1. Non-Negotiable Operational Invariants
 
 ### 1.1 Strict Thread Partition Boundary (Zero Global Probing)
-- You are assigned a specific, bounded list of thread IDs (e.g. `t216340`, `t217242_p2`, `t217242_p3`).
+- You are assigned a specific, bounded list of canonical thread IDs (e.g. `c_1027532109_t216340_p4`, `c_1027532109_t216340_p6`).
 - **ABSOLUTE PROHIBITION:** You are strictly forbidden from executing global lexical searches (`-s`), global semantic queries (`--semantic`), or reading unassigned threads. You investigate ONLY your assigned thread IDs.
 
-### 1.2 Dual Extraction Mandate: Module A (Bio) + Module B (Relational)
+### 1.2 Inspection Protocol: Snippet-First & Auto-Escalation Safeguard
+To protect token efficiency and prevent redundant reads:
+1. **Always inspect snippets first:**
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --mentions "<clean_entity_aliases>"
+   ```
+2. **Auto-Escalation Safeguard:**
+   - If the thread density exceeds 50% or the thread is short (<= 20 messages), `-ts` automatically provides the full continuous thread (`⚡ SAFEGUARD AUTO-ESCALATION`).
+   - In that case, the dialogue is already 100% complete in the snippet output. **DO NOT re-query with `-t`**.
+3. **Negative STOP Criterion (Prohibition on manual full dumps):**
+   - If the snippet shows routine daily chores (food, eating, sleeping, bedtime, tea, travel logistics) or trivial passing greetings without emotional charge, **DO NOT ESCALATE TO `-t`**.
+   - Note down any minor factual anchors and proceed immediately to your next assigned thread.
+4. **Selective Escalation Condition:**
+   - Escalate to manual full thread inspection (`-t <thread_id>`) ONLY when a long thread's sparse snippet reveals genuine psychological friction, parental/authority pressure, emotional disclosure, or active defence mechanisms that clearly extend beyond the windowed turns.
+
+### 1.3 Dual Extraction Mandate: Module A (Bio) + Module B (Relational)
 In every assigned thread, you extract evidence across two distinct, mandatory dimensions:
 
 1. **MODULE A: Biographical Facts (Entity Grounding):**
@@ -34,7 +49,7 @@ In every assigned thread, you extract evidence across two distinct, mandatory di
    - *Subject Defense Mechanisms:* Does the Subject rationalize, avoid, placate, submit, or counterattack?
    - *Self-Esteem Impact:* How does this interaction affect the Subject's sense of adequacy, guilt, or worth?
 
-### 1.3 Verbatim Quote Anchoring Standard
+### 1.4 Verbatim Quote Anchoring Standard
 - Every extracted fact and relational observation MUST include exact message anchors:
   `[#<msg_id> | YYYY-MM-DD HH:MM] "<verbatim quote>"`
 - Never alter or paraphrase words inside quotation marks.

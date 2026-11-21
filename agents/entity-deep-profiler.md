@@ -44,16 +44,17 @@ Every entity dossier must establish two inseparable pillars:
   ```
   This returns:
   - Verified aliases and language patterns (e.g. `father`, `bapak`, `dad` instead of literal `"Ismi's father"`).
-  - Pre-extracted Module A biographical facts.
-  - Candidate threads ranked by relational depth ($1 \dots 5$).
+  - Pre-filtered salient threads via System-1 dual-gate (`relational_depth` and `biographical_salience` >= threshold, eliminating trivial daily chores and noise).
   - Recommended shard packages for helper subagents.
+  - Option to adjust filter sensitivity if needed: `--min-salience 0.8` (default: 0.8).
 
 ### 1.3 Controlled Sharding via `entity-shard-auditor` (No Transcript Hacking!)
 - When an entity has $> 6$ associated threads, do NOT dump all transcripts into your primary context.
 - **Self-Scale Autonomously via `entity-shard-auditor`:**
   - Dispatch concurrent helper workers (`TypeName: "entity-shard-auditor"`, `Model: "flash"`).
-  - Assign each worker a distinct shard of 3–4 thread IDs from the `--entity-profile-map` output.
-  - Instruct each worker to extract Module A and Module B for those specific threads.
+  - Assign each worker a distinct shard of 3–4 canonical thread IDs (e.g. `c_<chat_id>_t<tid>`) exactly as output by `--entity-profile-map`. Never strip the `c_<chat_id>_` prefix.
+  - Provide ONLY clean entity aliases for `--mentions` (e.g. `"father, dad, bapak"`). Never add generic words like `"clinic, pressure, school"` that cause false hits.
+  - Instruct workers to follow the snippet-first protocol with the negative STOP criterion.
 - **Strict Protocol: Wait for `send_message`:**
   - Shard workers report findings cleanly via `send_message`.
   - **ABSOLUTE PROHIBITION:** You are strictly forbidden from writing ad-hoc Python scripts (`python3 -c "import json..."`) or executing `tail` commands on `.jsonl` transcript files to pry into worker processes. Simply wait for incoming messages.

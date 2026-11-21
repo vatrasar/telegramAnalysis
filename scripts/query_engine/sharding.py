@@ -80,11 +80,18 @@ def _match_candidate_mention(mention: str, entity_name: str, aliases: Set[str]) 
             return False
         if target_owner in m_lower and (target_role in m_lower or "dad" in m_lower or "mom" in m_lower):
             return True
-        # Allow generic mentions in primary subject's chat (e.g. "my father", "her father", "father", "dad")
-        if target_owner in ("ismi", "subject") and m_lower in ("father", "my father", "dad", "my dad", "her father", "my mother and father"):
-            return True
-        if target_owner in ("ismi", "subject") and m_lower in ("mother", "my mother", "mom", "my mom", "her mother"):
-            return True
+        # Allow generic mentions in primary subject's chat strictly matching target role
+        if target_owner in ("ismi", "subject"):
+            if any(r in target_role for r in ["father", "dad"]) and m_lower in ("father", "my father", "dad", "my dad", "her father", "my mother and father", "ayah", "bapak"):
+                return True
+            if any(r in target_role for r in ["mother", "mom"]) and m_lower in ("mother", "my mother", "mom", "my mom", "her mother", "my mother and father", "ibu"):
+                return True
+            if any(r in target_role for r in ["sister", "sis"]) and ("sister" in m_lower or "sis" in m_lower):
+                return True
+            if any(r in target_role for r in ["brother", "bro"]) and ("brother" in m_lower or "bro" in m_lower):
+                return True
+            if any(r in target_role for r in ["maid", "helper"]) and any(h in m_lower for h in ["maid", "helper", "becak", "driver"]):
+                return True
         return False
 
     # Default substring matching with word boundaries

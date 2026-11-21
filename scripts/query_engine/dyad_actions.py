@@ -48,8 +48,12 @@ def handle_dyad_and_profile_actions(
 
         if entity_map_target:
             batch_size = getattr(args, "batch_size", 4) or 4
-            print(f"[*] Pre-mapping threads & extracting facts for entity '{entity_map_target}' via System-1...")
-            profile_map = map_entity_profile_system1(conn, resolved_chat_id, entity_map_target, batch_size=batch_size)
+            min_sal = getattr(args, "min_salience", None)
+            min_salience = min_sal if (min_sal is not None and min_sal > 0.0) else 0.8
+            print(f"[*] Pre-mapping threads & filtering via System-1 dual-gate (min_salience >= {min_salience}) for '{entity_map_target}'...")
+            profile_map = map_entity_profile_system1(
+                conn, resolved_chat_id, entity_map_target, batch_size=batch_size, min_salience=min_salience
+            )
             print_entity_profile_map_report(profile_map)
 
     finally:

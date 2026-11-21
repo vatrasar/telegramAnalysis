@@ -59,6 +59,8 @@ Examples:
     parser.add_argument("--limit-turns", type=int, default=30, help="Number of turns to show in timeline (default: 30)")
     parser.add_argument("--md", action="store_true", help="Output in Markdown format")
     parser.add_argument("--json", action="store_true", help="Output raw structured JSON metrics")
+    parser.add_argument("--save", "--export", action="store_true", help="Save structured JSON analysis directly into analysis/ directory with date in filename")
+    parser.add_argument("--output-dir", type=str, default=None, help="Custom output directory for saving analysis (default: analysis/)")
     parser.add_argument("--cost-model", type=str, default="flash", help="Pricing model tier (flash, flash_lite, pro)")
 
     # Benchmark arguments
@@ -83,6 +85,48 @@ def resolve_db_path(explicit_db: str = None) -> str:
     if os.path.exists(local_db):
         return local_db
     return "chat.db"
+
+
+def resolve_analysis_dir(explicit_dir: str = None) -> str:
+    """Resolve path to json_analysis directory complying with workspace architecture."""
+    if explicit_dir:
+        os.makedirs(explicit_dir, exist_ok=True)
+        return explicit_dir
+    # Standard location: parent workspace root / analysis / json_analysis
+    workspace_root = os.path.abspath(os.path.join(SCRIPTS_DIR, "..", ".."))
+    analysis_dir = os.path.join(workspace_root, "analysis", "json_analysis")
+    os.makedirs(analysis_dir, exist_ok=True)
+    return analysis_dir
+
+
+def save_analysis_json(tree: dict, explicit_dir: str = None) -> str:
+    """Save token analysis tree to analysis/analiza_tokenow_YYYY-MM-DD.json."""
+    analysis_dir = resolve_analysis_dir(explicit_dir)
+    start_time = tree.get("start_time") or ""
+    if start_time and len(start_time) >= 10:
+        date_str = start_time[:10]
+    else:
+        from datetime import datetime, timezone
+        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    conv_id = tree.get("conversation_id", "session")
+    base_name = f"analiza_tokenow_{date_str}.json"
+    target_path = os.path.join(analysis_dir, base_name)
+
+    if os.path.exists(target_path):
+        try:
+            with open(target_path, "r", encoding="utf-8") as existing_f:
+                existing_data = json.load(existing_f)
+                existing_cid = existing_data.get("conversation_id") or existing_data.get("session_metadata", {}).get("conversation_uuid")
+                if existing_cid and existing_cid != conv_id:
+                    target_path = os.path.join(analysis_dir, f"analiza_tokenow_{date_str}_{conv_id[:8]}.json")
+        except Exception:
+            pass
+
+    with open(target_path, "w", encoding="utf-8") as f:
+        json.dump(tree, f, indent=2, ensure_ascii=False)
+
+    return target_path
 
 
 def main():
@@ -149,19 +193,29 @@ def main():
     redundancy_metrics = analyze_thread_redundancy(tree)
     tree["thread_redundancy"] = redundancy_metrics
 
+    saved_path = None
+    if args.save:
+        saved_path = save_analysis_json(tree, explicit_dir=args.output_dir)
+
     if args.json:
         # Output clean JSON
         print(json.dumps(tree, indent=2, ensure_ascii=False))
+        if saved_path:
+            print(f"\n[✓] Saved token analysis JSON to: {saved_path}", file=sys.stderr)
         sys.exit(0)
 
     if args.md:
         print(generate_markdown_report(tree))
         if args.threads:
             print("\n```text\n" + render_thread_redundancy_table(redundancy_metrics) + "\n```")
+        if saved_path:
+            print(f"\n[✓] Saved token analysis JSON to: {saved_path}")
         sys.exit(0)
 
     # Standard ASCII output
     print("\n" + render_summary_card(tree))
+    if saved_path:
+        print(f"\n[✓] Saved token analysis JSON to: {saved_path}")
 
     # Thread redundancy report (shown if explicitly requested or if high redundancy detected)
     if args.threads or (args.tree and redundancy_metrics.get("total_redundant_operations", 0) > 0):

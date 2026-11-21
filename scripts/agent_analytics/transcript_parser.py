@@ -151,10 +151,29 @@ def extract_subagent_conversations(
     ]
 
     for i, step in enumerate(steps):
-        for tc in step.get("tool_calls", []):
-            if tc.get("name") != "invoke_subagent":
-                continue
+        sub_calls = [tc for tc in step.get("tool_calls", []) if tc.get("name") == "invoke_subagent"]
+        if not sub_calls:
+            continue
 
+        # When multiple invoke_subagent calls are issued in a single step, subsequent steps
+        # return the results sequentially. Collect matching conversationIds in order.
+        matched_ids: List[str] = []
+        for nxt in steps[i + 1:min(i + 30, len(steps))]:
+            if nxt.get("type") == "PLANNER_RESPONSE" and nxt.get("source") == "MODEL" and nxt.get("tool_calls"):
+                break
+            content = str(nxt.get("content", ""))
+            cid_found = None
+            for pat in uuid_patterns:
+                m = pat.search(content)
+                if m:
+                    cid_found = m.group(1)
+                    break
+            if cid_found:
+                matched_ids.append(cid_found)
+                if len(matched_ids) >= len(sub_calls):
+                    break
+
+        for k, tc in enumerate(sub_calls):
             args = tc.get("args", {})
             if isinstance(args, str):
                 try:
@@ -170,17 +189,7 @@ def extract_subagent_conversations(
                 type_name = str(args.get("TypeName", "")).strip("\"'")
                 model = str(args.get("Model", "")).strip("\"'")
 
-            # Search following steps (up to 8 steps ahead) for conversationId in output
-            sub_id = None
-            for nxt in steps[i + 1:min(i + 8, len(steps))]:
-                content = str(nxt.get("content", ""))
-                for pat in uuid_patterns:
-                    m = pat.search(content)
-                    if m:
-                        sub_id = m.group(1)
-                        break
-                if sub_id:
-                    break
+            sub_id = matched_ids[k] if k < len(matched_ids) else None
 
             invocations.append({
                 "step_index": step.get("step_index", i),
