@@ -159,7 +159,13 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
     search_queries = _extract_list(args.search, "search", batch_config)
     search_thread_queries = _extract_list(args.search_threads, "search_threads", batch_config)
     thread_ids = [str(x) for x in _extract_list(args.thread, "thread", batch_config)]
-    thread_snippets = [str(x) for x in _extract_list(args.thread_snippets, "thread_snippets", batch_config)]
+    raw_ts = _extract_list(args.thread_snippets, "thread_snippets", batch_config)
+    thread_snippets: List[str] = []
+    for item in raw_ts:
+        for token in str(item).split(","):
+            cleaned = token.strip()
+            if cleaned:
+                thread_snippets.append(cleaned)
     raw_mentions = _extract_list(args.mentions, "mentions", batch_config)
     explicit_mentions: List[str] = []
     for x in raw_mentions:

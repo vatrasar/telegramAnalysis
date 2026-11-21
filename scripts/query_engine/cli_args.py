@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--full", action="store_true", help="Display full uninterrupted conversation across all child/parent partitions for -t")
     parser.add_argument("--force", "--force-full", "-ff", dest="force_full", action="store_true", help="Force display full message transcript for -t even if thread has cached audit")
     parser.add_argument("--summary-only", "-so", action="store_true", help="Display only thread header, summary, and candidate entities without full message transcripts for -t")
-    parser.add_argument("--thread-snippets", "-ts", action="append", help="Display windowed context snippets (±window msgs, default 4) around candidate entity mentions in a thread (can be repeated)")
+    parser.add_argument("--thread-snippets", "-ts", nargs="+", action="extend", help="Display windowed context snippets (±window msgs, default 4) around candidate entity mentions in one or more threads (supports space-separated or comma-separated lists and repeated flags)")
     parser.add_argument("--mentions", action="append", help="Explicit mention names to search snippets for in --thread-snippets (supports comma-separated list or repeated flags, e.g. 'doctor, island' or --mentions doctor --mentions island)")
     parser.add_argument("--msg", "-m", action="append", type=int, help="Inspect a specific message by message_id with pagination (can be repeated)")
     parser.add_argument("--part", type=int, default=1, help="Part/page number to display for long messages (default: 1)")
