@@ -136,7 +136,7 @@ Dispatch parallel investigator subagents via `invoke_subagent` for all identifie
   - Instruct the worker to use the **rapid snippet reconnaissance** protocol:
     `python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<alias1>, <alias2>"` (supports comma-separated keywords or repeated `--mentions`).
   - Emphasize the **Stop-When-Identified & Rapid Closure** rule: once identity, role, and quote anchors are established and no contradictions exist across snippets, do NOT load full message transcripts. Workers should complete within 2–3 turns.
-  - **In-Flight Immediate Registration Invariant:** Instruct workers to stage candidate entities into SQLite **immediately while reading each thread** (`--stage-entity` in the exact same step) and never postpone staging until the end of the batch.
+  - **Two-Tier In-Flight Immediate Registration Invariant:** Instruct workers to stage candidate entities into SQLite **immediately at every step** (Tier 1: immediately after `-ts` for clear entities; Tier 2: immediately after `-t` for escalated threads) and never postpone staging until the end of the batch.
   - Instruct workers to **stage all candidate findings into SQLite** via:
     `python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <tid>`
     *(or `--stage-entities-batch '<json_array>' --source-thread <tid>`)* so no proposal is lost in chat buffers.

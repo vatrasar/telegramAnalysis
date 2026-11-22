@@ -28,8 +28,9 @@ Deriving analytical conclusions, biographical traits, or psychodynamic claims fr
 - Under NO circumstances may an extracted `locate` span or single-turn snippet be committed directly into `discovered_facts` or cited as validated psychological proof without an unconditional System-2 contextual audit ($N-5 \dots N+5$, sender vs. author verification, conversational tone, and actuation checks).
 
 ### 1.1b Admissibility of Compiled SQLite Facts & Cache Anchors
-- Verified quotes already compiled in SQLite (`discovered_facts`, `fact_quotes`, `inspected_threads`) that underwent System-2 audit are fully admissible evidentiary anchors.
-- When `query_chat.py -t <id>` surfaces a Cache Hit with compiled facts and anchored quotes, workers and drafters MUST cite these verified anchors directly rather than executing redundant `--force` raw dialogue re-reads solely to fetch the same text.
+- **Satisfied Anchoring Condition:** When `query_chat.py -t <id>` outputs `📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE` containing `[#ID | YYYY-MM-DD]` tags, the Verbatim Quote Anchoring Standard is **100% satisfied**. The presence of these tags confirms that the underlying evidence has undergone System-2 contextual audit and is permanently registered in SQLite.
+- **Strict Ban on `--force` Escalation:** Agents, profilers, and drafters are strictly forbidden from appending `--force` (or `--force-full`) solely to re-read raw message text when verified anchors exist in the cache. Re-reading raw dialogue on anchored threads is treated as an epistemic violation and context waste. `--force` is reserved exclusively for unmapped third-party entities or resolving documented factual contradictions.
+- **Direct Citation from Anchors:** Drafters and profilers cite the anchor tags `[#ID | YYYY-MM-DD]` and fact summaries directly in dossiers, section drafts, and checklist updates without raw chat re-hunting.
 
 ### 1.2 Bare-Pronoun Attribution Ban & Sender != Author
 - **Bare-Pronoun Ban:** When search hits contain bare third-person pronouns (*"He works at"*, *"On ma"*), attributing traits based on conversational inertia is strictly forbidden. The proper noun antecedent in $N-5 \dots N$ must be verified.

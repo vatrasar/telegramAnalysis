@@ -1,6 +1,7 @@
 """Inspection of individual threads, thread slices, and standalone messages."""
 
 import math
+import re
 import sqlite3
 from typing import List, Dict, Any, Optional
 
@@ -217,14 +218,30 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
             print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
     if t.get("facts"):
         print("-" * 70)
-        print(f"📌 COMPILED EVIDENTIARY FACTS & ANCHORS ({len(t['facts'])} recorded in SQLite):")
+        print(f"📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE ({len(t['facts'])} recorded in DB):")
         for f in t["facts"]:
             sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
-            print(f"   • Fact #{f['fact_id']}{sph}: {f['fact_summary']}")
-            for q in f.get("quotes", []):
-                t_str = f" | {q['timestamp'][:16].replace('T', ' ')}" if q.get("timestamp") else ""
-                sndr = f"{q['sender']}: " if q.get("sender") else ""
-                print(f"     ↳ [#{q['msg_id']}{t_str}] {sndr}\"{q['verbatim_quote']}\"")
+            anchors = []
+            all_quotes = list(f.get("quotes", []))
+            if not all_quotes and f.get("verbatim_quote"):
+                all_quotes.append({"verbatim_quote": f["verbatim_quote"], "msg_id": f.get("anchor_msg_id")})
+            for q in all_quotes:
+                vq = q.get("verbatim_quote") or ""
+                m = re.search(r'\[#(\d+(?:-#\d+)?)\s*\|\s*(\d{4}-\d{2}-\d{2})\]', vq)
+                if m:
+                    tag = f"[#{m.group(1)} | {m.group(2)}]"
+                    if tag not in anchors:
+                        anchors.append(tag)
+                elif q.get("msg_id") and q.get("timestamp"):
+                    tag = f"[#{q['msg_id']} | {q['timestamp'][:10]}]"
+                    if tag not in anchors:
+                        anchors.append(tag)
+                elif q.get("msg_id"):
+                    tag = f"[#{q['msg_id']}]"
+                    if tag not in anchors:
+                        anchors.append(tag)
+            anchors_str = " ".join(anchors) if anchors else (f"[#{f['anchor_msg_id']}]" if f.get("anchor_msg_id") else "")
+            print(f"   • Fact #{f['fact_id']}{sph} {anchors_str}: {f['fact_summary']}")
     print("=" * 70)
 
     if summary_only:
@@ -233,10 +250,15 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         return
 
     if (t.get("audit") or t.get("facts")) and not force:
-        print("💡 CACHE HIT: Review the verified findings and quote anchors above.")
-        print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
-        print("   You may cite these [#ID | Date] quote anchors directly in your dossier.")
-        print(f"   To view the full message transcript anyway, add: --force (or --force-full)")
+        if t.get("facts"):
+            print("💡 CACHE HIT: Verified evidentiary anchors registered in SQLite.")
+            print("   RULE: Anchor tags ([#ID | YYYY-MM-DD]) satisfy the Verbatim Quote Anchoring Standard.")
+            print("   Cite these anchor tags or Fact IDs directly in your dossier / report sections.")
+            print("   DO NOT re-read raw dialogue with --force unless auditing an unmapped entity!")
+        else:
+            print("💡 CACHE HIT: Review the previous auditor's findings above.")
+            print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
+            print(f"   To view the full message transcript anyway, add: --force (or --force-full)")
         print("=" * 70 + "\n")
         return
 

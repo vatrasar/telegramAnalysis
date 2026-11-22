@@ -70,8 +70,9 @@ The Supervisor invokes parallel `entity-investigator` subagents (`Model: "flash"
     --unresolved "on/he: <clues about unresolved mentions>" \
     --findings "<Summary>"
   ```
-- **Worker Candidate Staging Protocol:**
-  Workers immediately persist all identified candidate entities into SQLite staging to prevent data loss:
+- **Two-Tier In-Flight Immediate Registration Invariant:**
+  Workers MUST stage verified candidates into SQLite immediately at every step (Tier 1: immediately after `-ts` snippet batch for clear entities; Tier 2: immediately after `-t` transcript for escalated threads), never accumulating or postponing registrations to the end of the batch:
+  - Staging command:
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> \
     --stage-entity "<Canonical_Name>" --role "<Role>" \

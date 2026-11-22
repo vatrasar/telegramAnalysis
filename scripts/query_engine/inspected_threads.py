@@ -212,7 +212,8 @@ def get_thread_audit_and_facts(
     cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
     if cur.fetchone()[0] > 0:
         cur.execute("""
-        SELECT fact_id, category, sphere_id, fact_summary, target_agent, discovered_by, created_at
+        SELECT fact_id, category, sphere_id, fact_summary, target_agent, discovered_by, created_at,
+               anchor_msg_id, verbatim_quote
         FROM discovered_facts
         WHERE chat_id = ? AND thread_id = ?
         ORDER BY fact_id ASC;
@@ -244,6 +245,8 @@ def get_thread_audit_and_facts(
                 "target_agent": f[4],
                 "discovered_by": f[5],
                 "created_at": f[6],
+                "anchor_msg_id": f[7],
+                "verbatim_quote": f[8],
                 "quotes": quotes
             })
 
