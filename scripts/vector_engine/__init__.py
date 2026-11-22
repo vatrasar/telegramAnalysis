@@ -24,7 +24,9 @@ from .chunks import (
     init_chunk_vector_table,
     chunk_thread_messages,
     ensure_thread_chunks_embedded,
+    ensure_threads_chunks_batch_embedded,
     resolve_thread_snippet,
+    resolve_thread_snippets_batch,
 )
 
 __all__ = [
@@ -45,5 +47,7 @@ __all__ = [
     "init_chunk_vector_table",
     "chunk_thread_messages",
     "ensure_thread_chunks_embedded",
+    "ensure_threads_chunks_batch_embedded",
     "resolve_thread_snippet",
+    "resolve_thread_snippets_batch",
 ]

@@ -161,7 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Volume Assessment & Sharding flags
     parser.add_argument("--shard-entity", type=str, metavar="NAME", help="Assess volume and generate chronological thread shards for an entity")
     parser.add_argument("--shard-sphere", type=str, metavar="SPHERE", help="Assess volume and generate thread shards for a life sphere (A-F)")
-    parser.add_argument("--batch-size", type=int, default=5, help="Thread batch size per shard for --shard-entity / --shard-sphere (default: 5)")
+    parser.add_argument("--batch-size", type=int, default=15, help="Thread batch size per shard for --shard-entity / --shard-sphere (default: 15)")
 
     # Interlocutor Dyad & Entity Pre-Mapping flags
     parser.add_argument("--interlocutor-grounding", action="store_true", help="Extract verified 6-vector biographical grounding facts and chronology for the primary chat partner via System-1")

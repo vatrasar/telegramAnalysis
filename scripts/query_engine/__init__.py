@@ -52,6 +52,10 @@ from .snippets import (
     get_thread_snippets,
     print_thread_snippets,
 )
+from .semantic_snippets import (
+    run_semantic_thread_snippets,
+    print_semantic_thread_snippets,
+)
 from .inspector_context import (
     get_quote_chain,
     print_quote_chain,

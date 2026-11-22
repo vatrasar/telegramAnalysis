@@ -313,14 +313,14 @@ def build_shards_from_threads(threads: List[Dict[str, Any]], batch_size: int = 5
     return shards
 
 
-def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 5) -> Dict[str, Any]:
+def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 15) -> Dict[str, Any]:
     """Assess thread volume for an entity and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_entity_threads(conn, chat_id, entity_name)
     conn.close()
 
     total = len(threads)
-    is_split = total > (batch_size + 1)
+    is_split = total > batch_size
     shards = build_shards_from_threads(threads, batch_size=batch_size)
 
     return {
@@ -335,14 +335,14 @@ def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int =
     }
 
 
-def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 5) -> Dict[str, Any]:
+def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 15) -> Dict[str, Any]:
     """Assess thread volume for a life sphere and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_sphere_threads(conn, chat_id, sphere_letter)
     conn.close()
 
     total = len(threads)
-    is_split = total > (batch_size + 1)
+    is_split = total > batch_size
     shards = build_shards_from_threads(threads, batch_size=batch_size)
 
     return {

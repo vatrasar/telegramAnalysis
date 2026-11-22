@@ -96,82 +96,90 @@ def chunk_thread_messages(
     return chunks
 
 
-def ensure_thread_chunks_embedded(
+def ensure_threads_chunks_batch_embedded(
     db_path: str,
-    thread_id: str,
+    thread_ids: List[str],
     chat_id: str,
-    content_hash: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None
-) -> List[Dict[str, Any]]:
-    """Retrieve or JIT-embed 5-message chunks for a specific thread.
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Retrieve or JIT-embed 5-message chunks for multiple threads in a single batch API call.
 
-    Cached in thread_chunk_embeddings. Re-indexes only if chunks are missing
-    or content_hash has changed.
+    Guarantees that all missing chunks across all requested threads are embedded together
+    in ONE network request instead of separate sequential requests per thread.
     """
+    if not thread_ids:
+        return {}
+
     conn = sqlite3.connect(db_path)
     init_chunk_vector_table(conn)
     cur = conn.cursor()
 
-    cur.execute("""
-        SELECT chunk_id, chunk_index, start_msg_id, end_msg_id, start_msg_idx, end_msg_idx,
-               chunk_text, content_hash, embedding
+    result_map: Dict[str, List[Dict[str, Any]]] = {tid: [] for tid in thread_ids}
+    missing_threads = []
+
+    # 1. Fetch any already cached chunk embeddings
+    placeholders = ",".join("?" for _ in thread_ids)
+    cur.execute(f"""
+        SELECT chunk_id, thread_id, chunk_index, start_msg_id, end_msg_id,
+               start_msg_idx, end_msg_idx, chunk_text, content_hash, embedding
         FROM thread_chunk_embeddings
-        WHERE thread_id = ?
-        ORDER BY chunk_index ASC
-    """, (thread_id,))
+        WHERE thread_id IN ({placeholders})
+        ORDER BY thread_id ASC, chunk_index ASC
+    """, thread_ids)
     rows = cur.fetchall()
 
-    # Check if cache is fresh
-    cache_valid = False
-    if rows:
-        cached_hash = rows[0][7]
-        if content_hash and cached_hash == content_hash:
-            cache_valid = True
-        elif not content_hash and cached_hash:
-            cache_valid = True
+    for r in rows:
+        cid, tid, c_idx, s_id, e_id, s_idx, e_idx, c_txt, c_hash, emb_blob = r
+        if tid in result_map:
+            result_map[tid].append({
+                "chunk_id": cid,
+                "thread_id": tid,
+                "chunk_index": c_idx,
+                "start_msg_id": s_id,
+                "end_msg_id": e_id,
+                "start_msg_idx": s_idx,
+                "end_msg_idx": e_idx,
+                "chunk_text": c_txt,
+                "content_hash": c_hash,
+                "vector": deserialize_vector(emb_blob)
+            })
 
-    if cache_valid:
+    for tid in thread_ids:
+        if not result_map[tid]:
+            missing_threads.append(tid)
+
+    if not missing_threads:
         conn.close()
-        return [
-            {
-                "chunk_id": r[0],
-                "chunk_index": r[1],
-                "start_msg_id": r[2],
-                "end_msg_id": r[3],
-                "start_msg_idx": r[4],
-                "end_msg_idx": r[5],
-                "chunk_text": r[6],
-                "content_hash": r[7],
-                "vector": deserialize_vector(r[8])
-            }
-            for r in rows
-        ]
+        return result_map
 
-    # Cache miss or stale: build chunks from messages
-    messages = get_thread_messages(conn, thread_id)
-    if not messages:
+    # 2. Build chunks for all missing threads
+    chunks_to_embed = []  # List of (tid, chunk_dict)
+    for tid in missing_threads:
+        msgs = get_thread_messages(conn, tid)
+        if not msgs:
+            continue
+        c_list = chunk_thread_messages(msgs, chunk_size=DEFAULT_CHUNK_SIZE)
+        for c in c_list:
+            chunks_to_embed.append((tid, c))
+
+    if not chunks_to_embed:
         conn.close()
-        return []
+        return result_map
 
-    chunks = chunk_thread_messages(messages, chunk_size=DEFAULT_CHUNK_SIZE)
-    if not chunks:
-        conn.close()
-        return []
-
+    # 3. Batch embed ALL chunks across missing threads in ONE API call
     if config is None:
         config = load_config()
 
     provider = config.get("provider", "openrouter").lower()
-    texts_to_embed = [c["chunk_text"] for c in chunks]
+    texts_to_embed = [c["chunk_text"] for _, c in chunks_to_embed]
 
-    # Generate embeddings
     chunk_vecs = []
     try:
         if provider in ("openrouter", "api", "openai"):
             api_key = config.get("api_key", "")
             if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key:
                 conn.close()
-                return []
+                return result_map
             model = config.get("model", "openai/text-embedding-3-small")
             endpoint = config.get("endpoint", DEFAULT_OPENROUTER_ENDPOINT)
             chunk_vecs = fetch_openrouter_embeddings(texts_to_embed, model, api_key, endpoint)
@@ -182,17 +190,17 @@ def ensure_thread_chunks_embedded(
             chunk_vecs = model.encode(texts_to_embed, normalize_embeddings=True).tolist()
         else:
             conn.close()
-            return []
+            return result_map
     except Exception as exc:
-        print(f"[!] Warning: JIT chunk embedding failed for thread {thread_id}: {exc}", file=sys.stderr)
+        print(f"[!] Warning: Batch JIT chunk embedding failed: {exc}", file=sys.stderr)
         conn.close()
-        return []
+        return result_map
 
-    # Store into SQLite cache
-    cur.execute("DELETE FROM thread_chunk_embeddings WHERE thread_id = ?", (thread_id,))
-    out_chunks = []
-    for c, vec in zip(chunks, chunk_vecs):
-        cid = f"{thread_id}_c{c['chunk_index']}"
+    # 4. Insert into SQLite and populate result_map
+    del_placeholders = ",".join("?" for _ in missing_threads)
+    cur.execute(f"DELETE FROM thread_chunk_embeddings WHERE thread_id IN ({del_placeholders})", missing_threads)
+    for (tid, c), vec in zip(chunks_to_embed, chunk_vecs):
+        cid = f"{tid}_c{c['chunk_index']}"
         blob = serialize_vector(vec)
         cur.execute("""
             INSERT OR REPLACE INTO thread_chunk_embeddings
@@ -200,20 +208,32 @@ def ensure_thread_chunks_embedded(
              start_msg_idx, end_msg_idx, chunk_text, content_hash, embedding)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            cid, thread_id, chat_id, c["chunk_index"],
+            cid, tid, chat_id, c["chunk_index"],
             c["start_msg_id"], c["end_msg_id"],
             c["start_msg_idx"], c["end_msg_idx"],
-            c["chunk_text"], content_hash, blob
+            c["chunk_text"], None, blob
         ))
         c_copy = dict(c)
         c_copy["chunk_id"] = cid
-        c_copy["content_hash"] = content_hash
+        c_copy["thread_id"] = tid
         c_copy["vector"] = vec
-        out_chunks.append(c_copy)
+        result_map[tid].append(c_copy)
 
     conn.commit()
     conn.close()
-    return out_chunks
+    return result_map
+
+
+def ensure_thread_chunks_embedded(
+    db_path: str,
+    thread_id: str,
+    chat_id: str,
+    content_hash: Optional[str] = None,
+    config: Optional[Dict[str, Any]] = None
+) -> List[Dict[str, Any]]:
+    """Retrieve or JIT-embed 5-message chunks for a specific thread."""
+    res = ensure_threads_chunks_batch_embedded(db_path, [thread_id], chat_id, config)
+    return res.get(thread_id, [])
 
 
 def merge_cluster_windows(
@@ -245,27 +265,16 @@ def format_snippet_messages(messages: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def resolve_thread_snippet(
+def resolve_thread_snippet_with_chunks(
     db_path: str,
     thread_id: str,
-    chat_id: str,
+    messages: List[Dict[str, Any]],
+    chunks: List[Dict[str, Any]],
     query_vec: List[float],
-    content_hash: Optional[str] = None,
-    config: Optional[Dict[str, Any]] = None,
     min_score: Optional[float] = None,
     context_window: int = DEFAULT_CONTEXT_WINDOW
 ) -> Dict[str, Any]:
-    """Identify whether a query matches a localized cluster or spans across the thread.
-
-    Returns:
-    - If single cluster: returns focused snippet (+/- 5 messages context buffer).
-    - If multiple distant clusters: falls back to full thread ("wtedy niech wczytuje caly watek").
-    - If short thread (<= 15 msgs): returns full thread.
-    """
-    conn = sqlite3.connect(db_path)
-    messages = get_thread_messages(conn, thread_id)
-    conn.close()
-
+    """Score chunks, identify semantic clusters, and extract focused snippets for a single thread."""
     total_msgs = len(messages)
     if total_msgs == 0:
         return {
@@ -281,7 +290,6 @@ def resolve_thread_snippet(
             "cluster_count": 0,
         }
 
-    # Short threads do not need slicing
     if total_msgs <= SHORT_THREAD_THRESHOLD:
         return {
             "thread_id": thread_id,
@@ -296,10 +304,7 @@ def resolve_thread_snippet(
             "cluster_count": 1,
         }
 
-    # Retrieve or compute chunk embeddings
-    chunks = ensure_thread_chunks_embedded(db_path, thread_id, chat_id, content_hash, config)
     if not chunks:
-        # Fallback to preview/full thread if chunk embedding unavailable
         return {
             "thread_id": thread_id,
             "is_full_thread": True,
@@ -313,16 +318,12 @@ def resolve_thread_snippet(
             "cluster_count": 0,
         }
 
-    # Score each 5-message chunk against query vector
     scored_chunks = []
     for c in chunks:
         c_vec = c.get("vector")
         if c_vec:
             sim = dot_product(query_vec, c_vec)
-            scored_chunks.append({
-                "chunk": c,
-                "score": float(sim)
-            })
+            scored_chunks.append({"chunk": c, "score": float(sim)})
 
     if not scored_chunks:
         return {
@@ -338,30 +339,31 @@ def resolve_thread_snippet(
             "cluster_count": 0,
         }
 
-    # Match thresholding
     threshold = min_score if min_score is not None else 0.50
     matched = [sc for sc in scored_chunks if sc["score"] >= threshold]
 
-    # If no chunk strictly crossed threshold, pick the single top-scoring chunk if reasonable
     if not matched:
         best_sc = max(scored_chunks, key=lambda x: x["score"])
-        if best_sc["score"] >= 0.35:
+        if best_sc["score"] >= 0.30:
             matched = [best_sc]
         else:
+            c = best_sc["chunk"]
+            w_start = max(0, c["start_msg_idx"] - 2)
+            w_end = min(total_msgs - 1, c["end_msg_idx"] + 2)
+            low_msgs = messages[w_start : w_end + 1]
             return {
                 "thread_id": thread_id,
-                "is_full_thread": True,
+                "is_full_thread": False,
                 "reason": "low_similarity",
                 "score": round(best_sc["score"], 4),
-                "start_msg_id": messages[0]["id"],
-                "end_msg_id": messages[-1]["id"],
-                "msg_count": total_msgs,
+                "start_msg_id": low_msgs[0]["id"],
+                "end_msg_id": low_msgs[-1]["id"],
+                "msg_count": len(low_msgs),
                 "total_messages": total_msgs,
-                "formatted_snippet": format_snippet_messages(messages),
+                "formatted_snippet": f"[!] Low semantic match (best chunk score: {round(best_sc['score'], 3)} < 0.30). Closest snippet:\n" + format_snippet_messages(low_msgs),
                 "cluster_count": 0,
             }
 
-    # Build expanded context windows (+/- context_window messages)
     windows = []
     for sc in matched:
         c = sc["chunk"]
@@ -369,33 +371,11 @@ def resolve_thread_snippet(
         w_end = min(total_msgs - 1, c["end_msg_idx"] + context_window)
         windows.append((w_start, w_end))
 
-    # Merge overlapping or close clusters
     merged_clusters = merge_cluster_windows(windows, merge_gap=2)
-
     top_chunk_score = max(sc["score"] for sc in matched)
 
-    # Multi-cluster rule requested by user:
-    # If there are multiple distant clusters across the thread, load full thread!
-    if len(merged_clusters) > 1:
-        return {
-            "thread_id": thread_id,
-            "is_full_thread": True,
-            "reason": "multi_cluster_fallback",
-            "score": round(top_chunk_score, 4),
-            "start_msg_id": messages[0]["id"],
-            "end_msg_id": messages[-1]["id"],
-            "msg_count": total_msgs,
-            "total_messages": total_msgs,
-            "formatted_snippet": format_snippet_messages(messages),
-            "cluster_count": len(merged_clusters),
-        }
-
-    # Single localized cluster
-    c_start, c_end = merged_clusters[0]
-    sliced_msgs = messages[c_start : c_end + 1]
-
-    # If the single cluster spans almost the entire thread (>= 80%), treat as full thread
-    if len(sliced_msgs) >= int(total_msgs * 0.8):
+    total_snip_msgs = sum(c_end - c_start + 1 for c_start, c_end in merged_clusters)
+    if total_snip_msgs >= int(total_msgs * 0.75):
         return {
             "thread_id": thread_id,
             "is_full_thread": True,
@@ -406,20 +386,89 @@ def resolve_thread_snippet(
             "msg_count": total_msgs,
             "total_messages": total_msgs,
             "formatted_snippet": format_snippet_messages(messages),
-            "cluster_count": 1,
+            "cluster_count": len(merged_clusters),
         }
+
+    cluster_lines = []
+    for idx, (c_start, c_end) in enumerate(merged_clusters):
+        c_msgs = messages[c_start : c_end + 1]
+        if idx > 0:
+            omitted = c_start - merged_clusters[idx - 1][1] - 1
+            if omitted > 0:
+                cluster_lines.append(f"   ... [{omitted} messages omitted] ...")
+        cluster_lines.append(format_snippet_messages(c_msgs))
 
     return {
         "thread_id": thread_id,
         "is_full_thread": False,
-        "reason": "single_cluster",
+        "reason": "single_cluster" if len(merged_clusters) == 1 else "multi_cluster_snippets",
         "score": round(top_chunk_score, 4),
-        "start_msg_id": sliced_msgs[0]["id"],
-        "end_msg_id": sliced_msgs[-1]["id"],
-        "start_idx": c_start,
-        "end_idx": c_end,
-        "msg_count": len(sliced_msgs),
+        "start_msg_id": messages[merged_clusters[0][0]]["id"],
+        "end_msg_id": messages[merged_clusters[-1][1]]["id"],
+        "msg_count": total_snip_msgs,
         "total_messages": total_msgs,
-        "formatted_snippet": format_snippet_messages(sliced_msgs),
-        "cluster_count": 1,
+        "formatted_snippet": "\n".join(cluster_lines),
+        "cluster_count": len(merged_clusters),
     }
+
+
+def resolve_thread_snippet(
+    db_path: str,
+    thread_id: str,
+    chat_id: str,
+    query_vec: List[float],
+    content_hash: Optional[str] = None,
+    config: Optional[Dict[str, Any]] = None,
+    min_score: Optional[float] = None,
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+) -> Dict[str, Any]:
+    """Identify whether a query matches a localized cluster or spans across the thread."""
+    conn = sqlite3.connect(db_path)
+    messages = get_thread_messages(conn, thread_id)
+    conn.close()
+
+    chunks = ensure_thread_chunks_embedded(db_path, thread_id, chat_id, content_hash, config)
+    return resolve_thread_snippet_with_chunks(
+        db_path=db_path,
+        thread_id=thread_id,
+        messages=messages,
+        chunks=chunks,
+        query_vec=query_vec,
+        min_score=min_score,
+        context_window=context_window
+    )
+
+
+def resolve_thread_snippets_batch(
+    db_path: str,
+    thread_ids: List[str],
+    chat_id: str,
+    query_vec: List[float],
+    config: Optional[Dict[str, Any]] = None,
+    min_score: Optional[float] = None,
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+) -> Dict[str, Dict[str, Any]]:
+    """Batch-resolve focused snippets across multiple threads against a semantic concept in 1 API call."""
+    if not thread_ids:
+        return {}
+
+    conn = sqlite3.connect(db_path)
+    messages_map = {tid: get_thread_messages(conn, tid) for tid in thread_ids}
+    conn.close()
+
+    chunks_map = ensure_threads_chunks_batch_embedded(db_path, thread_ids, chat_id, config)
+
+    results = {}
+    for tid in thread_ids:
+        msgs = messages_map.get(tid, [])
+        chunks = chunks_map.get(tid, [])
+        results[tid] = resolve_thread_snippet_with_chunks(
+            db_path=db_path,
+            thread_id=tid,
+            messages=msgs,
+            chunks=chunks,
+            query_vec=query_vec,
+            min_score=min_score,
+            context_window=context_window
+        )
+    return results

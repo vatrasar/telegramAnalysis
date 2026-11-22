@@ -172,7 +172,7 @@ def map_entity_profile_system1(
     conn: sqlite3.Connection,
     chat_id: str,
     entity_name: str,
-    batch_size: int = 4,
+    batch_size: int = 15,
     min_salience: float = 0.8
 ) -> Dict[str, Any]:
     """Execute complete automated System-1 entity thread pre-mapping and dual-gate filtering."""

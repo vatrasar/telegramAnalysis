@@ -241,7 +241,7 @@ Process the salient entity queue in parallel by dispatching concurrent subagents
   - **STRICT PROHIBITION:** NEVER pass the aggregated cluster thread list (e.g. all threads from Character Cluster C) to individual entity profilers. This poisons individual entity contexts with unrelated family members.
   - You MUST supply ONLY the specific threads returned by `query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` (or `--shard-entity "<Canonical_Name>"`).
 - Provide each worker with canonical name, verified role, known aliases/patterns from `--entity-profile-map`, and its dedicated pre-mapped thread list.
-- **Autonomous Helper Sharding:** For prominent entities with $> 6$ associated threads, the `entity-deep-profiler` self-scales autonomously by spawning specialized **`entity-shard-auditor`** subagents across the pre-mapped shards (3–4 threads each), synthesizing their structured `send_message` reports.
+- **Autonomous Helper Sharding:** For prominent entities with $> 15$ associated threads (exceeding the global researcher limit), the `entity-deep-profiler` self-scales autonomously by spawning specialized **`entity-shard-auditor`** subagents across the pre-mapped shards (up to 15 threads each), synthesizing their structured `send_message` reports.
 
 #### Step 9: Dossier Consolidation, Serendipity Ingestion & Thread Tracking
 As each profiler returns its structured Relational Dossier Markdown:

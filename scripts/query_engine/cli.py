@@ -56,6 +56,10 @@ from .inspector_context import (
     get_chronological_around,
     print_chronological_around,
 )
+from .semantic_snippets import (
+    run_semantic_thread_snippets,
+    print_semantic_thread_snippets,
+)
 
 
 def _extract_list(cli_arg: Optional[List[Any]], config_key: str, batch_config: Dict[str, Any]) -> List[Any]:
@@ -368,24 +372,43 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
         if args.json:
             aggregated["thread_slices"] = slice_results
 
-    # 9b. Retrieve Focused Thread Snippets around candidate entities
+    # 9b. Retrieve Focused Thread Snippets (Semantic Batch or Legacy Entity Mentions)
+    semantic_snippets_handled = False
     if thread_snippets:
-        snippet_window = window if window > 0 else 4
-        snippet_results: Dict[str, Any] = {}
-        for ts_id in thread_snippets:
-            snip_obj = get_thread_snippets(args.db, ts_id, mentions=explicit_mentions, window=snippet_window, chat_id=resolved_chat_id)
-            if snip_obj:
-                if args.json:
-                    snippet_results[str(ts_id)] = snip_obj
-                else:
-                    print_thread_snippets(snip_obj)
+        sphere_val = getattr(args, "sphere", None)
+        if semantic_queries or sphere_val:
+            snip_win = window if window > 0 else 5
+            sem_data = run_semantic_thread_snippets(
+                args.db,
+                thread_snippets,
+                semantic_queries=semantic_queries,
+                sphere=sphere_val,
+                chat_id=resolved_chat_id,
+                window=snip_win,
+                min_score=getattr(args, "min_score", None)
+            )
+            if args.json:
+                aggregated["thread_snippets"] = sem_data
             else:
-                if args.json:
-                    snippet_results[str(ts_id)] = None
+                print_semantic_thread_snippets(sem_data)
+            semantic_snippets_handled = True
+        else:
+            snippet_window = window if window > 0 else 4
+            snippet_results: Dict[str, Any] = {}
+            for ts_id in thread_snippets:
+                snip_obj = get_thread_snippets(args.db, ts_id, mentions=explicit_mentions, window=snippet_window, chat_id=resolved_chat_id)
+                if snip_obj:
+                    if args.json:
+                        snippet_results[str(ts_id)] = snip_obj
+                    else:
+                        print_thread_snippets(snip_obj)
                 else:
-                    print(f"\n[!] Thread '{ts_id}' not found.")
-        if args.json:
-            aggregated["thread_snippets"] = snippet_results
+                    if args.json:
+                        snippet_results[str(ts_id)] = None
+                    else:
+                        print(f"\n[!] Thread '{ts_id}' not found.")
+            if args.json:
+                aggregated["thread_snippets"] = snippet_results
 
     # 10. Trace Causal Quote Chains
     if chains:
@@ -425,7 +448,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
             aggregated["chronological_around"] = around_results
 
     # 12. Batch Semantic Search
-    if semantic_queries:
+    if semantic_queries and not semantic_snippets_handled:
         part_filter = sender_filter or getattr(args, "subject", None) or batch_config.get("sender") or batch_config.get("subject")
         sem_res = get_semantic_batch_results(
             args.db,

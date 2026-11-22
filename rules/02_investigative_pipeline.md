@@ -25,7 +25,7 @@ These rules define the technical pipeline boundaries, pre-flight configuration g
 - **Absolute Ban on Free-Form Prose Returns:** Under NO circumstances may a subagent return multi-page narrative essays, raw quote dumps, or verbose reasoning transcripts in conversational messages back to its supervisor.
 - **Ultra-Compact Status Handshake ($\le 5$ lines, $\le 150$ tokens):** Subagents return ONLY a structured status handshake reporting status, counts of items persisted to SQLite, associated thread IDs / sphere / batch, and blockers (or "None").
 - **Supervisor SQLite Review:** Supervisors NEVER reconstruct state from conversational messages; they inspect SQLite directly via CLI commands (`--pending-entities`, `checklist.py --status`, `thread_checklist.py --status`).
-- **Batch Sizing & Anti-Micro-Sharding Invariant:** High-volume sweeps must NOT be micro-sharded into tiny slices of $\le 5$ threads when delegating across subagents, unless fewer than 10 total threads remain. Allocate $\ge 12-15$ threads per subagent (up to 20 threads) to prevent cold-start prompt overhead explosion.
+- **Batch Sizing & Anti-Micro-Sharding Invariant (Strict Max 15 Threads):** When assigning threads to researcher subagents (investigators, triage workers, profilers), the workload per worker must be between 10 and **at most 15 threads** (Strict Hard Ceiling: $\le 15$ threads). To avoid cold-start prompt overhead explosion, high-volume sweeps must NOT be micro-sharded into tiny slices of $\le 5$ threads (unless fewer than 10 total threads remain across the entire task). Conversely, never exceed 15 threads per worker to prevent context degradation and memory overflow during full thread inspections.
 
 ---
 

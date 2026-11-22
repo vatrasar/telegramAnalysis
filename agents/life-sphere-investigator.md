@@ -132,14 +132,14 @@ Before executing raw searches across the chat archive:
 ### Step 0.5: Pre-Flight Volume Assessment & System-1 Triaged Thread Ingestion
 Check the thread volume associated with your assigned sphere:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 5
+python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 15
 ```
 - **System-1 Pre-Mapped Threads:** `--shard-sphere` pulls all threads pre-classified by System-1 triage (`thread_triage.covered_spheres`) matching your sphere letter, including exact `evidence_quote` anchors (`locate`).
 - **Guided Audit Order:** Audit and verify these pre-mapped threads and their locate anchors FIRST. Do not start with blind global searches.
-- **If `SINGLE_WORKER` ($\le 6$ threads):** Proceed directly with your focused criteria investigation across these threads (Steps 1–6).
-- **If `SPLIT_REQUIRED` ($> 6$ threads):**
+- **If `SINGLE_WORKER` ($\le 15$ threads):** In accordance with the global batch rule, investigate directly across these threads without invoking subagents (Steps 1–6).
+- **If `SPLIT_REQUIRED` ($> 15$ threads, exceeding global researcher limit):**
   1. Do NOT dump all threads into your context.
-  2. Launch worker subagents in parallel (`TypeName: "forensic-thread-investigator"`, `Model: "flash"`), assigning one chronological shard (up to 5 threads) to each worker.
+  2. Launch worker subagents in parallel (`TypeName: "forensic-thread-investigator"`, `Model: "flash"`), assigning one chronological shard conforming to the global batch size (up to 15 threads) to each worker.
   3. Workers return anchored quotes `[#ID | YYYY-MM-DD]` and observed behavioral dynamics.
   4. Use the returned shard summaries to update your checklist criteria and draft the chapter section in Step 7 without context degradation.
 

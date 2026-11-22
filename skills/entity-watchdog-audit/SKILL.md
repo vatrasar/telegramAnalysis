@@ -136,8 +136,8 @@ Once the complete entity registry is established and the Watchdog Gate is resolv
    - **Third-Party Salient Figures:** Dispatch `entity-deep-profiler` subagents in parallel.
      - **System-1 Pre-Mapping & Dual-Gate Filter:** Before querying, run `query_chat.py -C <chat_id> --entity-profile-map "<Name>"` to filter candidate threads via System-1 dual-gate (`relational_depth` and `biographical_salience` >= 0.8), eliminating noise threads and producing salience-ranked shards.
      - **Dual-Module Dossier Mandate:** Every dossier establishes both **Module A** (Biographical Factsheet: occupation, location, key traits/health markers) and **Module B** (Relational Impact: power balance, conflict axis, subject ego defenses, and self-esteem impact).
-     - **Autonomous Helper Sharding via `entity-shard-auditor` ($N > 6$ threads):**
-       When an entity has $> 6$ threads, the profiler self-scales by dispatching `entity-shard-auditor` subagents across pre-mapped shard packages (3–4 threads each). Profiler waits for `send_message` returns and synthesizes findings into `reports/<chat_id>_entities/<Entity>.md`. Hacking `.jsonl` transcript logs or running `tail` is strictly prohibited.
+     - **Autonomous Helper Sharding via `entity-shard-auditor` ($N > 15$ threads):**
+       When an entity has $> 15$ threads (exceeding the global researcher limit), the profiler self-scales by dispatching `entity-shard-auditor` subagents across pre-mapped shard packages (up to 15 threads each). Profiler waits for `send_message` returns and synthesizes findings into `reports/<chat_id>_entities/<Entity>.md`. Hacking `.jsonl` transcript logs or running `tail` is strictly prohibited.
    - **Noise-Gated Semantic Searches:** Semantic concept queries (`--semantic`) automatically apply a minimum similarity threshold (`--min-score 0.55`) to eliminate irrelevant vector noise.
 4. **Dossier Consolidation:** Persist dossiers into `reports/<chat_id>_entities/<Entity>.md`.
 

@@ -49,10 +49,10 @@ Every entity dossier must establish two inseparable pillars:
   - Option to adjust filter sensitivity if needed: `--min-salience 0.8` (default: 0.8).
 
 ### 1.3 Controlled Sharding via `entity-shard-auditor` (No Transcript Hacking!)
-- When an entity has $> 6$ associated threads, do NOT dump all transcripts into your primary context.
+- When an entity has $> 15$ associated threads (exceeding the global researcher limit), do NOT dump all transcripts into your primary context.
 - **Self-Scale Autonomously via `entity-shard-auditor`:**
   - Dispatch concurrent helper workers (`TypeName: "entity-shard-auditor"`, `Model: "flash"`).
-  - Assign each worker a distinct shard of 3–4 canonical thread IDs (e.g. `c_<chat_id>_t<tid>`) exactly as output by `--entity-profile-map`. Never strip the `c_<chat_id>_` prefix.
+  - Assign each worker a distinct shard conforming to the global batch size (up to 15 canonical thread IDs, e.g. `c_<chat_id>_t<tid>`) exactly as output by `--entity-profile-map`. Never strip the `c_<chat_id>_` prefix.
   - Provide ONLY clean entity aliases for `--mentions` (e.g. `"father, dad, bapak"`). Never add generic words like `"clinic, pressure, school"` that cause false hits.
   - Instruct workers to follow the snippet-first protocol with the negative STOP criterion.
 - **Strict Protocol: Wait for `send_message`:**
@@ -76,12 +76,12 @@ python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canoni
 ```
 
 ### Step 2: Investigation Strategy
-- **If $\le 6$ threads:** Investigate directly using snippet inspection:
+- **If $\le 15$ threads:** In accordance with the global batch rule, investigate directly using snippet inspection:
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --mentions "<alias1>, <alias2>"
   ```
   Escalate to full thread (`-t <thread_id>`) ONLY for high-tension exchanges (`relational_depth >= 4`).
-- **If $> 6$ threads:** Dispatch parallel `entity-shard-auditor` subagents across the recommended shard batches, passing thread IDs and entity aliases. Wait for their `send_message` returns.
+- **If $> 15$ threads:** Dispatch parallel `entity-shard-auditor` subagents across the recommended shard batches (up to 15 threads each), passing thread IDs and entity aliases. Wait for their `send_message` returns.
 
 ### Step 3: Synthesis of the Relational Dossier
 Combine Module A (Bio Grounding) and Module B (Relational Dynamic) into:
