@@ -99,6 +99,14 @@ Your final output file `reports/<chat_id>_entities/Interlocutor_Dyad.md` must ad
 
 1. Run `python3 project/scripts/query_chat.py -C <chat_id> --interlocutor-grounding`.
 2. Run `python3 project/scripts/query_chat.py -C <chat_id> --dyad-episodes`.
-3. Inspect 3–4 specific episodes with `query_chat.py -t <thread_id>` where deep turn-by-turn context is required.
+3. Inspect 3–4 specific episodes with `query_chat.py -t <thread_id>` where deep turn-by-turn context is required. Note: if compiled facts/quotes appear in the cache hit, use those verified anchors directly without adding `--force`.
 4. Write `reports/<chat_id>_entities/Interlocutor_Dyad.md`.
-5. Send completion receipt to the Entity Supervisor via `send_message`.
+5. Persist pivotal dyadic facts & quote cascades directly to SQLite (`--record-fact` or `--record-facts-batch`), which automatically registers the inspected threads and quotes for downstream chapter drafters:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+     --findings "<Core relational dynamic, boundary tension, or attachment pattern>" \
+     --category "operational_playbook" (or "relational_conflict", "sphere_e_romantic") \
+     --fact-thread <thread_id> \
+     --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""
+   ```
+6. Send completion receipt to the Entity Supervisor via `send_message`.

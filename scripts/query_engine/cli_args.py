@@ -154,6 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tag", type=str, help="Filter by thematic tag")
     parser.add_argument("--facts", action="store_true", help="Display discovered facts repository")
     parser.add_argument("--facts-for-sphere", type=str, help="Display pre-extracted facts tagged for a specific life sphere (A-F or name)")
+    parser.add_argument("--facts-for-thread", type=str, metavar="THREAD_ID", help="Display discovered facts and anchored quotes for a specific thread")
     parser.add_argument("--semantic-facts", "--search-facts", dest="semantic_facts", type=str, help="Search discovered facts semantically using vector similarity")
     parser.add_argument("--index-facts", action="store_true", help="Embed unindexed discovered facts into SQLite vector store")
 

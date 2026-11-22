@@ -176,6 +176,80 @@ def is_thread_inspected(conn: sqlite3.Connection, chat_id: str, thread_id: str) 
     return False, None
 
 
+def get_thread_audit_and_facts(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    thread_id: str
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Retrieve audit cache and compiled facts/quotes for a thread."""
+    ensure_inspected_threads_table(conn)
+    cur = conn.cursor()
+
+    # 1. Audit metadata
+    audit_data = None
+    cur.execute("""
+    SELECT inspected_by, stage, findings_summary, thematic_tags, covered_spheres, inspected_at,
+           coverage, entities_detected, unresolved_pronouns
+    FROM inspected_threads
+    WHERE chat_id = ? AND thread_id = ?;
+    """, (chat_id, thread_id))
+    arow = cur.fetchone()
+    if arow:
+        audit_data = {
+            "inspected_by": arow[0],
+            "stage": arow[1],
+            "findings_summary": arow[2] or "",
+            "thematic_tags": arow[3] or "",
+            "covered_spheres": arow[4] or "",
+            "inspected_at": arow[5],
+            "coverage": arow[6] or "full",
+            "entities_detected": arow[7] or "",
+            "unresolved_pronouns": arow[8] or "",
+        }
+
+    # 2. Discovered facts & quotes for this thread
+    facts: List[Dict[str, Any]] = []
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
+    if cur.fetchone()[0] > 0:
+        cur.execute("""
+        SELECT fact_id, category, sphere_id, fact_summary, target_agent, discovered_by, created_at
+        FROM discovered_facts
+        WHERE chat_id = ? AND thread_id = ?
+        ORDER BY fact_id ASC;
+        """, (chat_id, thread_id))
+        f_rows = cur.fetchall()
+        for f in f_rows:
+            fid = f[0]
+            quotes = []
+            cur.execute("""
+            SELECT quote_id, msg_id, verbatim_quote, evidence_role, sender, timestamp
+            FROM fact_quotes
+            WHERE fact_id = ?
+            ORDER BY quote_id ASC;
+            """, (fid,))
+            for q in cur.fetchall():
+                quotes.append({
+                    "quote_id": q[0],
+                    "msg_id": q[1],
+                    "verbatim_quote": q[2],
+                    "evidence_role": q[3],
+                    "sender": q[4],
+                    "timestamp": q[5],
+                })
+            facts.append({
+                "fact_id": fid,
+                "category": f[1],
+                "sphere_id": f[2],
+                "fact_summary": f[3],
+                "target_agent": f[4],
+                "discovered_by": f[5],
+                "created_at": f[6],
+                "quotes": quotes
+            })
+
+    return audit_data, facts
+
+
 def print_inspected_threads(threads: List[Dict[str, Any]], chat_id: str) -> None:
     """Pretty print inspected threads catalog in terminal format."""
     print("\n" + "=" * 80)

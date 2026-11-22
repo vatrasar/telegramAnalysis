@@ -118,5 +118,14 @@ Combine Module A (Bio Grounding) and Module B (Relational Dynamic) into:
 - Discovered facts about other family members, suitors, or the Subject to route to Supervisor.
 ```
 
-### Step 4: Hand-off
-Notify the Entity Supervisor via `send_message` with the generated file path.
+### Step 4: Persist Facts & Hand-off
+1. Persist 2–4 core biographical/relational facts directly to SQLite with anchored verbatim quotes:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+     --findings "<Biographical marker or core relational conflict summary>" \
+     --category "sphere_d_family" (or "sphere_e_romantic", "sphere_b_career") \
+     --fact-thread <thread_id> \
+     --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""
+   ```
+   *Auto-Feedback Benefit:* This automatically registers the thread in `inspected_threads` and stores quotes in `fact_quotes`, allowing downstream chapter drafters to cite them without re-opening raw chat dialogues.
+2. Notify the Entity Supervisor via `send_message` with the generated file path.

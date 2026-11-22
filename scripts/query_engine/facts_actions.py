@@ -230,6 +230,25 @@ def handle_facts_and_inspection_actions(
             print_discovered_facts(facts, filter_label=lbl)
         return True
 
+    # 6b. Retrieve facts for specific thread: --facts-for-thread <thread_id>
+    if getattr(args, "facts_for_thread", None):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify chat using -C <chat_id> for --facts-for-thread.")
+            sys.exit(1)
+        conn = sqlite3.connect(args.db)
+        facts = get_discovered_facts(
+            conn=conn,
+            chat_id=resolved_chat_id,
+            thread_id=args.facts_for_thread,
+            subject=getattr(args, "subject", None),
+        )
+        conn.close()
+        if args.json:
+            print(json.dumps({"thread_id": args.facts_for_thread, "facts": facts}, indent=2, ensure_ascii=False))
+        else:
+            print_discovered_facts(facts, filter_label=f"Thread {args.facts_for_thread}")
+        return True
+
     # 7. View all discovered facts: --facts
     if getattr(args, "facts", False) or batch_config.get("facts", False):
         if not resolved_chat_id:

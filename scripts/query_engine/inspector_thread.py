@@ -6,6 +6,7 @@ from typing import List, Dict, Any, Optional
 
 from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
+from .inspected_threads import get_thread_audit_and_facts, mark_thread_inspected
 
 
 def get_thread(
@@ -138,29 +139,7 @@ def get_thread(
             summary_short = trow[0]
             candidate_entities = trow[1]
 
-    audit_data = None
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
-    if cur.fetchone()[0] > 0:
-        cur.execute("""
-        SELECT inspected_by, stage, findings_summary, thematic_tags, covered_spheres, inspected_at,
-               coverage, entities_detected, unresolved_pronouns
-        FROM inspected_threads
-        WHERE chat_id = ? AND thread_id = ?;
-        """, (row[1], actual_tid))
-        arow = cur.fetchone()
-        if arow:
-            audit_data = {
-                "inspected_by": arow[0],
-                "stage": arow[1],
-                "findings_summary": arow[2] or "",
-                "thematic_tags": arow[3] or "",
-                "covered_spheres": arow[4] or "",
-                "inspected_at": arow[5],
-                "coverage": arow[6] or "full",
-                "entities_detected": arow[7] or "",
-                "unresolved_pronouns": arow[8] or "",
-            }
-
+    audit_data, compiled_facts = get_thread_audit_and_facts(conn, row[1], actual_tid)
     conn.close()
 
     start_d = thread_msgs[0]["date"] if (is_multi_part and thread_msgs) else row[4]
@@ -176,6 +155,8 @@ def get_thread(
         "summary_short": summary_short,
         "candidate_entities": candidate_entities,
         "audit": audit_data,
+        "facts": compiled_facts,
+        "db_path": db_path,
         "messages": thread_msgs,
         "start_date": start_d,
         "end_date": end_d,
@@ -234,6 +215,16 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
             print(f"   📋 Audit Findings: {aud['findings_summary']}")
         if aud.get("covered_spheres"):
             print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
+    if t.get("facts"):
+        print("-" * 70)
+        print(f"📌 COMPILED EVIDENTIARY FACTS & ANCHORS ({len(t['facts'])} recorded in SQLite):")
+        for f in t["facts"]:
+            sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
+            print(f"   • Fact #{f['fact_id']}{sph}: {f['fact_summary']}")
+            for q in f.get("quotes", []):
+                t_str = f" | {q['timestamp'][:16].replace('T', ' ')}" if q.get("timestamp") else ""
+                sndr = f"{q['sender']}: " if q.get("sender") else ""
+                print(f"     ↳ [#{q['msg_id']}{t_str}] {sndr}\"{q['verbatim_quote']}\"")
     print("=" * 70)
 
     if summary_only:
@@ -241,9 +232,10 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print("=" * 70)
         return
 
-    if t.get("audit") and not force:
-        print("💡 CACHE HIT: Review the previous auditor's findings above.")
+    if (t.get("audit") or t.get("facts")) and not force:
+        print("💡 CACHE HIT: Review the verified findings and quote anchors above.")
         print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
+        print("   You may cite these [#ID | Date] quote anchors directly in your dossier.")
         print(f"   To view the full message transcript anyway, add: --force (or --force-full)")
         print("=" * 70 + "\n")
         return
@@ -260,6 +252,23 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
             print(f"[#{m['id']} | {m['date'][:16].replace('T', ' ')}] {m['sender']}: {prefix}{fmt_m}")
     else:
         print(t["dialogue_text"])
+
+    # Auto-record inspection so future readers benefit from thread discovery status
+    if not t.get("audit") and t.get("db_path") and not summary_only:
+        try:
+            conn = sqlite3.connect(t["db_path"])
+            mark_thread_inspected(
+                conn=conn,
+                chat_id=t["chat_id"],
+                thread_id=t["thread_id"],
+                inspected_by="query_reader",
+                stage="initial_read",
+                findings=t.get("summary_short") or "",
+                coverage="full"
+            )
+            conn.close()
+        except Exception:
+            pass
 
     # Directional continuation options for partitioned threads (only when viewing single part)
     if not t.get("is_full_chain") and (t.get("parent_thread_id") or t.get("child_thread_ids")):

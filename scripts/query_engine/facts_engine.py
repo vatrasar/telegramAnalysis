@@ -12,20 +12,16 @@ from .inspected_threads import (
     mark_thread_inspected,
     get_inspected_threads,
     is_thread_inspected,
+    get_thread_audit_and_facts,
     print_inspected_threads,
 )
 
 VALID_SPHERES: Set[str] = {"A", "B", "C", "D", "E", "F"}
 
 SPHERE_TO_CATEGORY: Dict[str, str] = {
-    "A": "sphere_a_social",
-    "B": "sphere_b_career",
-    "C": "sphere_c_politics",
-    "D": "sphere_d_family",
-    "E": "sphere_e_romantic",
-    "F": "sphere_f_leisure",
+    "A": "sphere_a_social", "B": "sphere_b_career", "C": "sphere_c_politics",
+    "D": "sphere_d_family", "E": "sphere_e_romantic", "F": "sphere_f_leisure",
 }
-
 CATEGORY_TO_SPHERE: Dict[str, str] = {v: k for k, v in SPHERE_TO_CATEGORY.items()}
 
 CATEGORY_ALIASES: Dict[str, Tuple[str, Optional[str]]] = {
@@ -252,6 +248,12 @@ def record_discovered_fact(
                     """, (target_fact_id, chat_id, thread_id, q["msg_id"], q.get("sender", ""), q.get("timestamp", ""), q["verbatim_quote"], q.get("evidence_role", "core_evidence"), now_iso))
                     added_quotes += 1
             conn.commit()
+            eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
+            if eff_tid:
+                try:
+                    mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", row[1], spheres=row[2] or canon_sph or "", coverage="full")
+                except Exception:
+                    pass
             return {
                 "status": "corroborated",
                 "action": "quotes_attached",
@@ -284,6 +286,13 @@ def record_discovered_fact(
         """, (new_fact_id, chat_id, thread_id, q["msg_id"], q.get("sender", ""), q.get("timestamp", ""), q["verbatim_quote"], q.get("evidence_role", "core_evidence"), now_iso))
 
     conn.commit()
+    eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
+    if eff_tid:
+        try:
+            cov = "full" if len(norm_quotes) >= 2 else "partial"
+            mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", fact_summary.strip(), spheres=canon_sph or "", coverage=cov)
+        except Exception:
+            pass
     return {
         "status": "success",
         "action": "created",
