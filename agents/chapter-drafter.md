@@ -94,7 +94,7 @@ python3 project/scripts/stitch_chapter.py \
 ### Step 4: Editorial Coherence & Epistemic QA Audit
 Inspect the stitched chapter and subsection drafts against non-negotiable criteria:
 1. **Anti-Snippet & Verbatim Check:** Confirm all quotes are full verbatim turns anchored with `[#ID | YYYY-MM-DD]`, never truncated search preview snippets. If a quote appears cut off or incomplete, instruct the drafter to pull full text via `python3 project/scripts/query_chat.py -m <msg_id> --part 1`.
-2. **Context Integrity ($N-5 \dots N+5$):** Ensure no quote represents unaddressed irony, sarcasm, playful exaggeration, or an assertion refuted or contradicted in turns $N+1 \dots N+5$.
+2. **Verification Inheritance & Synthesis Grounding:** All quotes attached to facts in `discovered_facts` have already undergone the mandatory 3-point contextual audit by System 2 agents in Stages 2–5. Drafters operate as closed synthesizers upon pre-verified database facts and are strictly forbidden from executing exploratory searches or chat queries (`--around`, `-t`, `-s`, `--semantic`).
 3. **Bare-Pronoun & Antecedent Integrity:** Verify quotes with bare pronouns (*he*, *she*, *on*, *ona*) have clear, verified antecedents traced in turns $N-5 \dots N$.
 4. **Sender-vs-Author Disambiguation:** Verify that forwarded messages, pasted external links, or third-party text are not treated as the subject's inner psychology.
 5. **Actuation Gate Enforcement:** Confirm aspirations, offers, or unexecuted plans (*"wanted to"*, *"chciał"*, *"planował"*) are framed strictly as psychological desires, fantasies, or defenses, NEVER as completed biographical achievements.

@@ -126,7 +126,7 @@ Begin by inspecting focused context snippets across all assigned threads in a **
 python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<NameA>, <NameB>"
 ```
 *(Supports comma-separated keyword lists or repeated `--mentions "<Name>"` flags).*
-- **Inspect Thread Audit Cache:** If any assigned thread was already inspected by a previous worker, the command automatically displays the cached audit findings and unresolved pronouns (`he/she`). Use these findings directly without re-reading!
+- **Inspect Thread Audit Cache:** If any assigned thread was already inspected by a previous worker, the command automatically displays the cached audit findings and unresolved pronouns (`he/she`). Use these findings directly without re-reading! Do not re-audit already verified facts or re-open threads that already have clear entity identities.
 - **Review Windowed Turns ($\pm 4$ turns):** Evaluate candidate mentions in their immediate conversational context.
 
 ### Step 2: Epistemic Stop-When-Identified & Split Entity Verification

@@ -42,11 +42,9 @@ Every subsection MUST strictly follow the 4-part structure:
 1. **Mandatory Scientific Frameworks (Zero Pop-Psychology):**
    - Personality evaluation and psychological profiling MUST be conducted strictly using **Big Five (OCEAN)** observational dimensions and **Attachment Theory** (Secure, Anxious, Dismissive, Fearful).
    - Pop-psychology typologies (MBTI, Enneagram, Zodiac, Socionics) are **strictly forbidden**.
-2. **Zero-Unverified-Quote Invariant (3-Point Context Audit):**
-   - Before citing any quote in `### 🔍 Verbatim Evidence & Case Studies`, verify:
-     - *Authorship Origin ($N-5 \dots N$):* Personally authored vs. pasted/forwarded third-party text or quizzes.
-     - *Conversational Tone:* Sincere disclosure vs. dry humor, teasing banter, or sarcastic exaggeration.
-     - *Interlocutor Reception & Immediate Rebuttal ($N+1 \dots N+5$):* If a proposition is challenged, refuted, or walked back by the speaker, it cannot be cited as factual reality.
+2. **Zero-Unverified-Quote Invariant & Verification Inheritance:**
+   - All quotes attached to facts in `discovered_facts` have already undergone the mandatory 3-point contextual audit ($N-5 \dots N+5$: Authorship Origin, Conversational Tone, Interlocutor Reception) by System 2 research subagents in Stages 2–5.
+   - You inherit these verified anchors as established epistemic axioms. You are strictly forbidden from re-auditing or questioning pre-verified database facts.
 3. **Medical & Somatic Grounding Gate:**
    - Formal psychiatric diagnoses (e.g. BPD, ADHD, depression, bipolar) or severe somatic illnesses (e.g. diabetes, epilepsy) can be attributed ONLY via direct, serious first-person self-declarations by the subject (`sender == subject`).
    - Attribution based on interlocutor teasing, casual jokes, or lay venting is strictly prohibited.
@@ -106,30 +104,17 @@ If `needs_clustering` is `true`:
 
 ---
 
-## 3. Closed Synthesis & Atomic Context Verification
+## 3. Pure Closed Synthesis & Pre-Verified Facts Invariant
 
 Stage 6 is a **pure synthesis phase**. All investigative probing, life spheres exploration, entity watchdog audits, and custom section corroborations were completed in Stages 1–5. You operate strictly upon the verified evidence compiled in SQLite (`discovered_facts`, `chat_entities`, `custom_report_sections`).
 
-### 3.1 Permitted Point Lookups on Known Message IDs (Self-Executed via CLI)
-When you only need to verify the immediate conversational context around a specific quote anchor already in your database evidence:
-- Execute a direct, surgical context inspection on that specific message ID:
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --around <known_msg_id> -n 3
-  ```
-- **Absolute Prohibition on Semantic Search:** You are **strictly forbidden** from executing global vector queries (`query_chat.py --semantic`).
-- **Absolute Prohibition on Subagent Delegation:** You are **strictly forbidden** from spawning research subagents (`forensic-thread-investigator` or `research`) to hunt for new chat material during drafting.
+### 3.1 Pre-Verified Database Facts Principle (Absolute Ban on Chat Re-Querying)
+- **Inherited Epistemic Grounding:** Every fact and anchored quote provided in your evidence package (`cluster_facts.py` or `--export-chapter-evidence`) was already audited by prior System 2 agents. You do NOT re-verify or query chat context.
+- **Absolute Ban on Chat Queries:** You are **strictly forbidden** from executing ANY chat queries during drafting (`query_chat.py --around`, `-t`, `-s`, `--semantic`). You do not need to check context because the context was already verified when the fact was accepted into SQLite.
+- **Absolute Ban on Research Subagents:** You are **strictly forbidden** from spawning research subagents (`forensic-thread-investigator` or `research`) to hunt for new material.
+- **Formatting Tools Only:** Long messages may be formatted via `query_chat.py -m <msg_id> --part 1` if full verbatim text is needed.
 
-### 3.2 Context Integrity Verification for Cites
-When citing quotes from your evidence package, confirm:
-1. **Authorship Origin ($N-5 \dots N$):** Personally authored vs. pasted/forwarded third-party text or quiz results.
-2. **Conversational Tone:** Sincere disclosure vs. dry humor, teasing banter, or sarcastic exaggeration.
-3. **Interlocutor Reception & Immediate Rebuttal ($N+1 \dots N+5$):** If a proposition was challenged, refuted, or walked back, it cannot be cited as factual reality.
-4. **Sender-vs-Author Disambiguation:** The `sender` field indicates the transport account, not necessarily the intellectual author.
-5. **Truncation & Vertical Reply Tree Tools:**
-   - Long messages: `query_chat.py -m <msg_id> --part 1` (or `--all`).
-   - Disjointed replies: `query_chat.py -c <msg_id>`.
-
-### 3.3 Evidentiary Pruning (Zero Re-Hunting & No Placeholders)
+### 3.2 Evidentiary Pruning (Zero Re-Hunting & No Placeholders)
 - If a life sphere, psychological dimension, or habit was never evidenced in the database, omit it completely from your narrative.
 - **NEVER** write placeholder disclaimers (*"Brak danych"*, *"No information available"*, *"Nie zaobserwowano danych w logach"*).
 - For Custom Sections (`03_custom_*.md`): synthesize exclusively from the multi-thread evidence package and anchor quotes corroborated by System 1 and Stage 4 Curation.

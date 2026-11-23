@@ -135,21 +135,23 @@ After identifying and documenting the primary anomaly in a thread, you MUST NOT 
 
 When assigned a `thread_id` and `chat_id`:
 
-### Step 0: Check Prior Inspection Status & Informed Autonomy
-Check if this thread was already inspected and summarized during earlier stages:
+### Step 0: Check Prior Inspection Status & Fact Reuse
+Check if this thread was already inspected or has verified facts recorded in earlier stages:
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --is-inspected <thread_id>
+python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
-If inspected with findings, review the cached notes and quote anchors. If they answer your inquiry, leverage them; however, if your investigation requires verifying the source text, examining emotional intensity, or extracting a direct unquoted turn, you have full analytical autonomy to inspect (`-t <thread_id> --force` or `-ts`).
+- **Verification Inheritance:** If pre-extracted facts or audit findings answer your inquiry, leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts.
+- **Notice on `--force`:** Use `-t <thread_id> --force` ONLY if your specific anomaly investigation requires examining unquoted source dialogue or unmapped turns not covered by existing facts.
 
-### Step 1: Thread Partition Inspection & Continuity Check
-Inspect the assigned thread partition in a single command:
+### Step 1: Anomaly Snippet Extraction & Continuity Check
+Inspect the assigned thread partition using extraction snippets (recommended fast path):
 ```bash
-python3 project/scripts/query_chat.py -t <thread_id>
+python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --anomaly
 ```
-Locate the anomaly, peak emotional exchange, and turning points. Review the Scaledown summary and radar hints as orientation guides.
-- If the discussion continues into subsequent parts: load the next full part (`-t <child_thread_id>`), or trace to the end with `--forward`.
-- If the discussion requires earlier antecedents: load the previous part (`-t <parent_thread_id>`), or trace back to start with `--backward`.
+This automatically invokes background SLM extraction, anchors the emotional peak/crisis in SQLite, and serves a focused contextual snippet saving 50–70% of tokens while extracting candidate quotes.
+- If the snippet answers your inquiry and captures the complete anomaly: proceed directly to Step 2.
+- If the snippet indicates broader multi-part antecedents or escalation requiring full transcript inspection: load the full thread (`query_chat.py -C <chat_id> -t <thread_id> --force`) or trace adjacent parts (`--forward` / `--backward`).
 
 ### Step 2: Extract Primary Anomaly Findings
 Document the primary anomaly:

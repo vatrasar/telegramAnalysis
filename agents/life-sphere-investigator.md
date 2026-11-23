@@ -20,6 +20,7 @@ You are bound by the **strict epistemic invariants, search discipline, and anti-
 ### 1.1 System-1 Triage Primacy & Scoped Vector Gap-Filling
 - Human attitudes (politics, financial saving habits, work ethic, unfulfilled ambitions, defense mechanisms) are mapped during Step B.1 System-1 triage into `thread_triage.covered_spheres` and extracted anchors (`locate`).
 - **Primary Evidentiary Baseline:** Audit pre-mapped threads (`--shard-sphere <sphere_letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) FIRST before open searching.
+- **Verification Inheritance & Fact Reuse:** If an assigned or discovered thread already contains pre-extracted facts answering your criteria (`--facts-for-thread <thread_id>`), leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts; facts in SQLite have already passed the mandatory 3-point context audit.
 - **Scoped Vector Gap-Filling:** For criteria lacking definitive evidence after evaluating System-1 pre-mapped threads, execute scoped semantic queries strictly within your sphere's threads (`query_chat.py --semantic "<query>" --sphere <sphere_letter>`).
 - **Ban on Unsubstantiated Absence:** Concluding that an attitude is unevidenced (`no_data`) after running only a superficial keyword search (`-s`) is an epistemic breach. Absence must be verified by auditing all pre-mapped sphere threads and documenting the audit in `--notes`.
 

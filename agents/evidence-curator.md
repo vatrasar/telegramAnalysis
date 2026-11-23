@@ -88,7 +88,7 @@ For each high-value evidence item, classify into one of three destinations:
   For each proposed custom section, dispatch a `forensic-thread-investigator` subagent (`Model: "flash"`) to rigorously verify the candidate threads and locate pointers:
   - **Strict Assigned-Threads Boundary:** The worker is **strictly confined to the matched threads** returned by System 1 (`associated_threads`, plus adjacent boundary seams $T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
   - **Absolute Ban on Global Searching:** Workers are strictly forbidden from executing global `--semantic` queries or unconstrained keyword digging across unrelated threads.
-  - **Contextual Audit ($N-5 \dots N+5$):** The subagent reads the dialogue turns around the locate pointers (`query_chat.py -t <thread_id>`), checks for sarcasm, banter, or retraction, and authenticates the thesis.
+  - **Contextual Audit & Extraction Snippets:** The subagent reads dialogue turns using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>"` or `--around <id> -n 5`), checks for sarcasm, banter, or retraction, and authenticates the thesis.
   - **Fact Ingestion:** Only upon successful verification, the subagent records authenticated facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`).
 
 ---

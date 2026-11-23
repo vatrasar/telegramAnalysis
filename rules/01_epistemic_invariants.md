@@ -42,6 +42,11 @@ Every verbatim quote and biographical claim cited in profiles or fact snapshots 
 2. *Conversational Tone:* Sincere disclosure vs. sarcasm, playful exaggeration, or banter.
 3. *Interlocutor Reception:* Verified reception in turns $N+1 \dots N+5$.
 
+### 1.4 Verification Inheritance & Single-Audit Invariant
+- **Single-Audit Rule:** The 3-point contextual audit ($N-5 \dots N+5$) is executed **exactly once** by the investigating System 2 agent (Stages 2–5) prior to committing the fact and anchored quote into SQLite (`discovered_facts` / `fact_quotes`).
+- **Pre-Verified Epistemic Axioms:** Once recorded in SQLite, facts and their attached quotes are treated by downstream agents, cross-sphere researchers, and chapter drafters (Stage 6) as pre-verified epistemic axioms. Subagents MUST NOT re-audit or re-query chat context for previously registered facts.
+- **Fact Reuse Over Thread Reads:** If an assigned or discovered thread already contains verified facts answering an agent's criteria (`--facts-for-thread <tid>`), the agent MUST leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts.
+
 ---
 
 ## 2. Medical & Somatic Grounding Gate

@@ -251,14 +251,17 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
 
     if (t.get("audit") or t.get("facts")) and not force:
         if t.get("facts"):
-            print("💡 CACHE HIT: Verified evidentiary anchors registered in SQLite.")
+            print("💡 CACHE HIT: Verified evidentiary anchors already registered in SQLite.")
             print("   RULE: Anchor tags ([#ID | YYYY-MM-DD]) satisfy the Verbatim Quote Anchoring Standard.")
             print("   Cite these anchor tags or Fact IDs directly in your dossier / report sections.")
-            print("   DO NOT re-read raw dialogue with --force unless auditing an unmapped entity!")
+            print("   You do NOT need to re-read or re-audit raw dialogue — facts in DB are pre-verified.")
+            print("   Notice on --force: Use --force ONLY if your specific inquiry concerns an unmapped,")
+            print("   completely novel topic or missing raw context that is not covered by these facts.")
         else:
             print("💡 CACHE HIT: Review the previous auditor's findings above.")
             print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
-            print(f"   To view the full message transcript anyway, add: --force (or --force-full)")
+            print("   Notice on --force: Use --force ONLY if your specific inquiry requires examining unquoted")
+            print("   raw dialogue or verifying new entities not covered in the audit findings above.")
         print("=" * 70 + "\n")
         return
 
