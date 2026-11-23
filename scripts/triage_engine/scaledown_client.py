@@ -10,7 +10,7 @@ def call_openrouter_summary(
     dialogue_text: str,
     model: str,
     api_key: str,
-    max_retries: int = 3
+    max_retries: int = 5
 ) -> str:
     """Generate a dense, factual 1-2 sentence summary of the dialogue thread."""
     url = "https://openrouter.ai/api/v1/chat/completions"
@@ -46,7 +46,7 @@ def call_openrouter_summary(
             return resp_data["choices"][0]["message"]["content"].strip()
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2.5 * (attempt + 1))
+                time.sleep(3.0 * (attempt + 1))
                 continue
             err_msg = e.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"OpenRouter Summary API error {e.code}: {err_msg}")
@@ -148,7 +148,7 @@ def call_openrouter_extraction(
                 return json.dumps([{"mention": content[:80], "role": "unparsed"}], ensure_ascii=False)
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2.5 * (attempt + 1))
+                time.sleep(3.0 * (attempt + 1))
                 continue
             err_msg = e.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"OpenRouter Extraction API error {e.code}: {err_msg}")
