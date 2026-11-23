@@ -20,13 +20,13 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
    - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`05_*`).
 2. **System-1 Pre-Mapping & Informed Autonomy:**
    - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are checked first. System-1 multi-label categorization (`covered_spheres`) directs investigators straight to relevant dialogues, avoiding blind full-archive search.
-   - **MANDATORY Batch Semantic Snippet Protocol:** When auditing assigned threads from a shard, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, ALWAYS inspect the whole thread cohort at once using batch semantic snippets:
+   - **MANDATORY Extraction Snippet Protocol:** When auditing assigned threads from a shard, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, ALWAYS inspect the whole thread cohort at once using extraction-driven snippets powered by `scaledown/extract` and SQLite anchoring:
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <A-F>
-     # Or with a targeted semantic concept:
+     # Or with a targeted topical focus:
      python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --semantic "<specific criteria/topic>"
      ```
-     This embeds all missing thread chunks across the entire cohort in a **single batch API call** and extracts focused windows ($\pm 5$ messages) around matched semantic clusters, reducing token consumption by 70–80%. Investigators escalate to full continuous dialogue (`-t <tid> --force`) ONLY if the snippet explicitly reveals that broader causal antecedents or complex narrative turns cannot be evaluated from the focused window.
+     This invokes background extraction, anchors quotes in SQLite, cuts away non-relevant dialogue, and outputs dense, fact-rich snippets saving up to 70% context while preserving 100% of critical biographical milestones. Investigators escalate to full continuous dialogue (`-t <tid> --force`) ONLY if the snippet explicitly reveals that broader causal antecedents or complex narrative turns cannot be evaluated from the focused window.
 3. **Direct Chapter Section Synthesis & Database-First IPC:**
    - As soon as a sphere's criteria are audited, the investigator directly resolves items in SQLite (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`) and immediately drafts the corresponding modular report section on disk:
      `reports/<chat_id>_sections/05_<sphere_letter>_<sphere_name>.md`

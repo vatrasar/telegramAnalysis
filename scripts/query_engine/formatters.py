@@ -1,7 +1,7 @@
 """Text formatting and duration utilities for query output."""
 
 import math
-from typing import Optional, Any
+from typing import Optional, Any, List, Dict
 
 SAFE_MESSAGE_CHAR_LIMIT = 1500
 
@@ -54,3 +54,15 @@ def format_message_text(
         f"    python3 project/scripts/query_chat.py -m {id_arg} --part 2 (lub --all)]"
     )
     return truncated_content + warning_notice
+
+
+def format_snippet_messages(messages: List[Dict[str, Any]]) -> str:
+    """Format a contiguous list of messages into an inspection snippet."""
+    lines = []
+    for m in messages:
+        raw_date = str(m.get("date", ""))
+        date_str = raw_date[11:16] if len(raw_date) >= 16 else raw_date
+        txt = str(m.get("text", "")).strip() if m.get("text") else "<empty>"
+        lines.append(f"[#{m['id']} | {date_str}] {m.get('sender', 'Unknown')}: {txt}")
+    return "\n".join(lines)
+

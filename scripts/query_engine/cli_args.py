@@ -157,6 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--facts-for-thread", type=str, metavar="THREAD_ID", help="Display discovered facts and anchored quotes for a specific thread")
     parser.add_argument("--semantic-facts", "--search-facts", dest="semantic_facts", type=str, help="Search discovered facts semantically using vector similarity")
     parser.add_argument("--index-facts", action="store_true", help="Embed unindexed discovered facts into SQLite vector store")
+    parser.add_argument("--anomaly", action="store_true", help="Focus thread snippet extraction on psychological anomalies, breakdowns, and crises")
 
     # Volume Assessment & Sharding flags
     parser.add_argument("--shard-entity", type=str, metavar="NAME", help="Assess volume and generate chronological thread shards for an entity")

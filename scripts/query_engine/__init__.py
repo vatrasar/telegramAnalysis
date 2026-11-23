@@ -52,9 +52,9 @@ from .snippets import (
     get_thread_snippets,
     print_thread_snippets,
 )
-from .semantic_snippets import (
-    run_semantic_thread_snippets,
-    print_semantic_thread_snippets,
+from .extraction_snippets import (
+    run_extraction_thread_snippets,
+    print_extraction_thread_snippets,
 )
 from .inspector_context import (
     get_quote_chain,
@@ -135,6 +135,8 @@ __all__ = [
     "resolve_canonical_thread_id",
     "get_thread_snippets",
     "print_thread_snippets",
+    "run_extraction_thread_snippets",
+    "print_extraction_thread_snippets",
     "get_quote_chain",
     "print_quote_chain",
     "get_chronological_around",

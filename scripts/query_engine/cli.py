@@ -56,9 +56,9 @@ from .inspector_context import (
     get_chronological_around,
     print_chronological_around,
 )
-from .semantic_snippets import (
-    run_semantic_thread_snippets,
-    print_semantic_thread_snippets,
+from .extraction_snippets import (
+    run_extraction_thread_snippets,
+    print_extraction_thread_snippets,
 )
 
 
@@ -372,26 +372,28 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
         if args.json:
             aggregated["thread_slices"] = slice_results
 
-    # 9b. Retrieve Focused Thread Snippets (Semantic Batch or Legacy Entity Mentions)
-    semantic_snippets_handled = False
+    # 9b. Retrieve Focused Thread Snippets (Extraction Snippets or Legacy Entity Mentions)
+    snippets_handled = False
     if thread_snippets:
         sphere_val = getattr(args, "sphere", None)
-        if semantic_queries or sphere_val:
-            snip_win = window if window > 0 else 5
-            sem_data = run_semantic_thread_snippets(
+        is_anomaly = bool(getattr(args, "anomaly", False))
+        if semantic_queries or sphere_val or is_anomaly or not explicit_mentions:
+            snip_win = window if window > 0 else 4
+            query_str = " ".join(semantic_queries).strip() if semantic_queries else None
+            ext_data = run_extraction_thread_snippets(
                 args.db,
                 thread_snippets,
-                semantic_queries=semantic_queries,
                 sphere=sphere_val,
+                query=query_str,
+                is_anomaly=is_anomaly,
                 chat_id=resolved_chat_id,
-                window=snip_win,
-                min_score=getattr(args, "min_score", None)
+                window=snip_win
             )
             if args.json:
-                aggregated["thread_snippets"] = sem_data
+                aggregated["thread_snippets"] = ext_data
             else:
-                print_semantic_thread_snippets(sem_data)
-            semantic_snippets_handled = True
+                print_extraction_thread_snippets(ext_data)
+            snippets_handled = True
         else:
             snippet_window = window if window > 0 else 4
             snippet_results: Dict[str, Any] = {}
@@ -448,7 +450,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
             aggregated["chronological_around"] = around_results
 
     # 12. Batch Semantic Search
-    if semantic_queries and not semantic_snippets_handled:
+    if semantic_queries and not snippets_handled:
         part_filter = sender_filter or getattr(args, "subject", None) or batch_config.get("sender") or batch_config.get("subject")
         sem_res = get_semantic_batch_results(
             args.db,
