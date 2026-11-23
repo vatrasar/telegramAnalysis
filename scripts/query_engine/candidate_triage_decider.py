@@ -105,7 +105,7 @@ def _call_decisions_api(
         except urllib.error.HTTPError as e:
             err_msg = e.read().decode("utf-8", errors="ignore")
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(1.5 ** attempt)
+                time.sleep(2.0 * (attempt + 1))
                 continue
             raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}")
         except Exception as e:
