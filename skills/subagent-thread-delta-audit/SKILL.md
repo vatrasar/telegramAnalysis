@@ -153,7 +153,7 @@ If anomalous evidence reveals high-salience themes that exceed standard chapter 
    Dispatch a `forensic-thread-investigator` subagent (`Model: "flash"`) for each custom section:
    - **Strict Assigned-Threads Boundary:** The worker is strictly confined to the matched threads (`--section-threads`) plus immediate adjacent boundary seams ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
    - **Absolute Ban on Global Searching:** Global `--semantic` queries and unconstrained `-s` across unrelated threads are strictly prohibited.
-   - **Mandatory Contextual Audit ($N-5 \dots N+5$):** The subagent audits dialogue context around locate pointers, confirms evidence validity, and records verified facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6 drafting begins.
+   - **Mandatory Contextual Audit & Extraction Snippets:** The subagent audits dialogue context around locate pointers using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>" / --anomaly`), confirms evidence validity, and records verified facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6 drafting begins.
 
 ---
 
