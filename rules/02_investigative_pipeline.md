@@ -59,7 +59,12 @@ When a chat is updated with new messages or threads:
 
 ---
 
-### 3.2 Profiling Execution Workflow
+### 3.2 Pre-Populated Database Fast-Path
+- **Bypass Raw Ingestion:** If `chat.db` already exists in the workspace with segmented conversation threads (`threads` count > 0), the Main Coordinator **MUST skip raw file parsing and threading (`db_builder.py`) entirely**. Directly initiate analysis starting with Step B.1 (Macro-Reconnaissance & System-1 Triage).
+
+---
+
+### 3.3 Profiling Execution Workflow
 
 #### Step B.1: Macro-Reconnaissance, System-1 Triage & Batch Enrichment
 1. **Quantitative Baselines:** Run `query_chat.py -C <chat_id> --stats --gaps`, `--timeline`, `--burning-days`.
@@ -88,7 +93,8 @@ When a chat is updated with new messages or threads:
 - The Supervisor initializes `checklist.py -C <chat_id> --init`, partitions the 6 life spheres (A–F) across parallel `life-sphere-investigator` subagents, tracks progress via `checklist.py --status`, and ensures each investigator directly resolves criteria in `checklist.py` and drafts its modular chapter section (`reports/<chat_id>_sections/05_<sphere_letter>_<canonical_name>.md`). Workers return strictly ultra-compact status handshakes.
 - **Direct Worker Persistence & 1:N Evidence Invariant:** In Phase 3 and Phase 4, workers directly persist discovered facts and their supporting quote cascades to SQLite (`query_chat.py --record-fact` with multiple `--quote` flags). System-1 Decider automatically corroborates incoming facts against existing domain facts via dynamic `choice`, attaching new quotes to existing `fact_id`s without creating duplicate entries. Workers return only lightweight status receipts to their supervisors to prevent supervisor prompt bloat.
 - **Fact Reuse & Verification Inheritance:** If an assigned or discovered thread already contains pre-extracted facts answering criteria (`--facts-for-thread <tid>`), investigators MUST leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts.
-- **Guided Navigation & Scoped Search Invariant:** Within Step B.3, sphere investigators are instructed to scope their searches to their assigned sphere's threads (`--sphere <letter>`) or specific thread IDs (`-ts <tids>`) rather than executing unconstrained global queries across the entire archive, avoiding unnecessary context bloat. (Global semantic search remains fully available and unrestricted for user Q&A, general inquiries, and coordinator exploration outside of Step B.3 batch probing).
+- **Guided Navigation & Scoped Search Invariant:** Within Step B.3, sphere investigators must scope their searches strictly to their assigned sphere's threads (`--sphere <letter>`) or specific thread IDs (`-ts <tids>` / `-t <tid>`) rather than executing unconstrained global queries across the entire archive, avoiding context bloat and hallucinated attributions. Scoping is enforced in CLI across both semantic (`--semantic`) and lexical FTS (`-s`) queries.
+- **Absence of Evidence & `no_data` Legitimacy:** In everyday dialogue, many specific life dimensions (state pensions, fiscal policy, workout routines, pet keeping) never arise. When an investigator audits assigned sphere threads and finds no mentions, resolving the item to `--set-status no_data` with explanatory notes is completely valid, expected, and 100% passes the verification gate (`checklist.py --check`). Desperate, unscoped keyword hunting across the entire chat archive is strictly forbidden.
 - Completing the 50 spheres establishes the empirical psychological baseline.
 
 #### Step B.4: Subagent Thread Delta Audit & Evidence Curation (Delegated to `thread-supervisor`)

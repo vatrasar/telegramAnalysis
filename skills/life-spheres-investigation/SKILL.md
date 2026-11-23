@@ -149,7 +149,7 @@ During comprehensive profiling (Mode B), every dimension in the database must tr
 ### Valid Item Statuses:
 - `pending`: Unexamined / audit in progress (initial state).
 - `completed`: Audited, evidence found, analyzed and documented with citations (`[#ID | YYYY-MM-DD]`). Evidence originates from System-1 triage (`covered_spheres`, `locate` quotes), pre-extracted facts, or targeted dialogue inspection/queries.
-- `no_data`: Audited across System-1 triaged sphere threads and targeted probes, but unmentioned / absent in archive. **MANDATORY:** Must document audit findings and probe details in `--notes` / `--queries`. (A bare unevidenced claim without audit notes NEVER justifies `no_data`).
+- `no_data`: Audited across System-1 triaged sphere threads and scoped probes, but unmentioned / absent in archive. **MANDATORY:** Must document brief audit rationale in `--notes` (e.g. `--notes "Audited assigned sphere threads; topic unmentioned in chat archive."`). A bare unevidenced claim without notes is blocked by the gate, but documenting absence with notes fully passes the gate (code 0).
 - `not_applicable`: Explicitly outside the scope of analysis.
 
 ### Command Toolchain:
@@ -166,24 +166,19 @@ python3 project/scripts/query_chat.py --checklist -C <chat_id>
 python3 project/scripts/checklist.py --list -C <chat_id> --filter-status pending
 python3 project/scripts/checklist.py --list -C <chat_id> --sphere B --detailed
 
-# Mark an item as COMPLETED (evidence found) with both lexical and semantic queries:
+# Mark an item as COMPLETED (evidence found):
 python3 project/scripts/checklist.py -C <chat_id> --update prof_frugality_vs_lavishness \
   --set-status completed \
-  --notes "Documented extreme frugality, buying used tech on OLX, guilt after dining out [#1234 | 2021-03-04]" \
-  --queries "oszczędzać OR drogo OR tanio OR używane" \
-  --semantic-queries "saving money, frugal habits, buying second-hand, guilt when spending"
+  --notes "Documented extreme frugality, buying used tech on OLX, guilt after dining out [#1234 | 2021-03-04]"
 
-# Mark an item as NO_DATA (attempted search, but unmentioned — REQUIRES semantic vector queries):
+# Mark an item as NO_DATA (audited, but unmentioned / absent in dialogue):
 python3 project/scripts/checklist.py -C <chat_id> --update leis_sports_exercise_habits \
   --set-status no_data \
-  --notes "Queried lexical and semantic vector embeddings: 0 relevant discussions" \
-  --queries "sport OR siłownia OR trening OR bieganie" \
-  --semantic-queries "exercise habits, gym workout, athletic training, running, physical fitness"
+  --notes "Audited assigned sphere threads and scoped probes; athletic training not discussed in chat archive."
 
-# Batch update multiple items:
+# Batch update multiple unevidenced items:
 python3 project/scripts/checklist.py -C <chat_id> --batch-update item1 item2 \
-  --set-status no_data --notes "Queried concepts: 0 mentions found" \
-  --semantic-queries "concept 1, concept 2"
+  --set-status no_data --notes "Audited sphere threads; topics unmentioned in chat archive."
 
 # PIPELINE BLOCKING GATE CHECK (Exit 0 = Passed, Exit 1 = Blocked):
 # Verifies 100% resolution AND evidentiary audit compliance (rejects completed items with empty notes or unverified no_data):

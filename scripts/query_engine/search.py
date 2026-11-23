@@ -18,9 +18,11 @@ def get_search_messages(
     limit: int = 15,
     chat_id: Optional[str] = None,
     sender: Optional[str] = None,
-    with_context: int = 0
+    with_context: int = 0,
+    sphere: Optional[str] = None,
+    thread_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    """Search individual messages using FTS5 with optional sender filter."""
+    """Search individual messages using FTS5 with optional sender/sphere/thread filters."""
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
@@ -28,6 +30,27 @@ def get_search_messages(
     if not clean_q:
         conn.close()
         return []
+
+    # Resolve scoped thread IDs if sphere or thread_id filter is requested
+    scoped_threads: Optional[List[str]] = None
+    if thread_id:
+        if isinstance(thread_id, str):
+            scoped_threads = [thread_id.strip()]
+        elif isinstance(thread_id, (list, tuple, set)):
+            scoped_threads = [str(t).strip() for t in thread_id if str(t).strip()]
+    elif sphere and chat_id:
+        from .sharding import find_sphere_threads
+        s_letter = sphere.strip().upper()
+        if s_letter.startswith("SPHERE"):
+            s_letter = s_letter.replace("SPHERE", "").strip(" _-:")
+        if len(s_letter) > 1:
+            s_letter = s_letter[0]
+        sp_rows = find_sphere_threads(conn, chat_id, s_letter)
+        scoped_threads = [r["thread_id"] for r in sp_rows if r.get("thread_id")]
+        if not scoped_threads:
+            # Sphere has zero associated threads in database -> return empty immediately
+            conn.close()
+            return []
 
     terms = clean_q.split()
     fts_query = " AND ".join(f'"{t}"' for t in terms)
@@ -47,6 +70,10 @@ def get_search_messages(
         if sender:
             sql += " AND mf.sender LIKE ? "
             p.append(f"%{sender}%")
+        if scoped_threads is not None:
+            ph = ",".join("?" for _ in scoped_threads)
+            sql += f" AND mf.thread_id IN ({ph}) "
+            p.extend(scoped_threads)
         sql += " ORDER BY rank LIMIT ?; "
         p.append(limit)
 
@@ -66,6 +93,10 @@ def get_search_messages(
         if sender:
             sql += " AND m.sender LIKE ? "
             p.append(f"%{sender}%")
+        if scoped_threads is not None:
+            ph = ",".join("?" for _ in scoped_threads)
+            sql += f" AND m.thread_id IN ({ph}) "
+            p.extend(scoped_threads)
         sql += " ORDER BY m.date DESC LIMIT ?; "
         p.append(limit)
         cur.execute(sql, p)
@@ -95,13 +126,17 @@ def get_search_messages(
     return results
 
 
-def print_search_messages(query: str, rows: List[Dict[str, Any]]) -> None:
+def print_search_messages(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None) -> None:
     """Print ASCII search results for individual messages."""
     print("\n" + "=" * 70)
-    print(f"🔍 MESSAGE SEARCH: '{query}' ({len(rows)} matches)")
+    scope_str = f" [Sphere: {sphere}]" if sphere else ""
+    print(f"🔍 MESSAGE SEARCH: '{query}'{scope_str} ({len(rows)} matches)")
     print("=" * 70)
     if not rows:
-        print("No matching messages found.")
+        if sphere:
+            print(f"   No matching messages found within assigned Sphere {sphere} threads.")
+        else:
+            print("   No matching messages found.")
         return
 
     for r in rows:
@@ -128,13 +163,38 @@ def get_search_threads_fts(
     db_path: str,
     query: str,
     limit: int = 5,
-    chat_id: Optional[str] = None
+    chat_id: Optional[str] = None,
+    sphere: Optional[str] = None,
+    thread_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    """Search complete threads using FTS5."""
+    """Search complete threads using FTS5 with optional sphere/thread scoping."""
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
     clean_q = "".join(c if c.isalnum() or c.isspace() else " " for c in query).strip()
+    if not clean_q:
+        conn.close()
+        return []
+
+    scoped_threads: Optional[List[str]] = None
+    if thread_id:
+        if isinstance(thread_id, str):
+            scoped_threads = [thread_id.strip()]
+        elif isinstance(thread_id, (list, tuple, set)):
+            scoped_threads = [str(t).strip() for t in thread_id if str(t).strip()]
+    elif sphere and chat_id:
+        from .sharding import find_sphere_threads
+        s_letter = sphere.strip().upper()
+        if s_letter.startswith("SPHERE"):
+            s_letter = s_letter.replace("SPHERE", "").strip(" _-:")
+        if len(s_letter) > 1:
+            s_letter = s_letter[0]
+        sp_rows = find_sphere_threads(conn, chat_id, s_letter)
+        scoped_threads = [r["thread_id"] for r in sp_rows if r.get("thread_id")]
+        if not scoped_threads:
+            conn.close()
+            return []
+
     terms = clean_q.split()
     fts_query = " AND ".join(f'"{t}"' for t in terms)
 
@@ -150,6 +210,10 @@ def get_search_threads_fts(
         if chat_id:
             sql += " AND tf.chat_id = ? "
             p.append(chat_id)
+        if scoped_threads is not None:
+            ph = ",".join("?" for _ in scoped_threads)
+            sql += f" AND tf.thread_id IN ({ph}) "
+            p.extend(scoped_threads)
         sql += " ORDER BY rank LIMIT ?; "
         p.append(limit)
         cur.execute(sql, p)
@@ -165,6 +229,10 @@ def get_search_threads_fts(
         if chat_id:
             sql += " AND t.chat_id = ? "
             p.append(chat_id)
+        if scoped_threads is not None:
+            ph = ",".join("?" for _ in scoped_threads)
+            sql += f" AND t.thread_id IN ({ph}) "
+            p.extend(scoped_threads)
         sql += " ORDER BY t.start_date DESC LIMIT ?; "
         p.append(limit)
         cur.execute(sql, p)
@@ -184,12 +252,18 @@ def get_search_threads_fts(
     ]
 
 
-def print_search_threads_fts(query: str, rows: List[Dict[str, Any]]) -> None:
+def print_search_threads_fts(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None) -> None:
     """Print ASCII search results for full dialogue threads."""
     print("\n" + "=" * 70)
-    print(f"🔍 THREAD SEARCH (FTS5): '{query}' ({len(rows)} matches)")
+    scope_str = f" [Sphere: {sphere}]" if sphere else ""
+    print(f"🔍 THREAD SEARCH (FTS5): '{query}'{scope_str} ({len(rows)} matches)")
     print("=" * 70)
     if not rows:
+        if sphere:
+            print(f"   No matching threads found within assigned Sphere {sphere} threads.")
+        else:
+            print("   No matching threads found.")
+        return
         print("No matching threads found.")
         return
 

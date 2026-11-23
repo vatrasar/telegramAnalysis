@@ -22,7 +22,8 @@ You are bound by the **strict epistemic invariants, search discipline, and anti-
 - **Primary Evidentiary Baseline:** Audit pre-mapped threads (`--shard-sphere <sphere_letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) FIRST before open searching.
 - **Verification Inheritance & Fact Reuse:** If an assigned or discovered thread already contains pre-extracted facts answering your criteria (`--facts-for-thread <thread_id>`), leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts; facts in SQLite have already passed the mandatory 3-point context audit.
 - **Scoped Vector Gap-Filling:** For criteria lacking definitive evidence after evaluating System-1 pre-mapped threads, execute scoped semantic queries strictly within your sphere's threads (`query_chat.py --semantic "<query>" --sphere <sphere_letter>`).
-- **Ban on Unsubstantiated Absence:** Concluding that an attitude is unevidenced (`no_data`) after running only a superficial keyword search (`-s`) is an epistemic breach. Absence must be verified by auditing all pre-mapped sphere threads and documenting the audit in `--notes`.
+- **Absence of Evidence Protocol (`no_data` as a Legitimate Forensic Finding):** In everyday personal chat logs, many specific life dimensions (e.g. formal tax policy, national pension systems, foreign geopolitics, daily workout routines, or domestic pet keeping) are simply NEVER discussed. When an investigator audits the System-1 pre-mapped threads (`--shard-sphere <sphere_letter>`) and targeted scoped queries (`--sphere <sphere_letter>`) yield no relevant discussions, the investigator **MUST immediately and calmly resolve the criterion to `--set-status no_data`** with clear notes (e.g., `--notes "Audited assigned sphere threads; topic unmentioned in chat archive."`).
+- **Strict Ban on Desperate Out-of-Scope FTS Hunting:** Investigators are strictly forbidden from breaking out of assigned sphere threads to run unconstrained, speculative global lexical searches (`-s "<random keyword>"`) across the entire 6,000+ message archive in a frantic attempt to find stray mentions of unevidenced topics (e.g. searching for random politicians, diseases, or household chores). If a dimension is not present in the dialogue, resolving it as `no_data` is the correct, epistemically sound behavior and 100% satisfies the verification gate (`checklist.py --check`).
 
 ### 1.2 Hybrid Thread Traversal & Directional Investigation Protocol
 - An isolated search hit is never self-explanatory. You are strictly forbidden from drawing psychological conclusions or recording facts from a single detached turn.
@@ -154,10 +155,14 @@ python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive natu
 ```
 **Strict Scoped-Search Invariant (Absolute Ban on Global Vector Probes):** You are strictly forbidden from executing unconstrained global vector queries without `--sphere <sphere_letter>` or `-ts <tids>`. Running global searches across the whole 300+ thread database pulls dozens of irrelevant threads from other life domains, contaminating your context window and causing catastrophic token bloat. Semantic search MUST remain strictly scoped to your assigned sphere's threads.
 
-### Step 3: Execute Targeted Lexical Searches
+### Step 3: Execute Targeted Scoped Lexical Searches (Scoped Only)
+If checking for specific colloquial terms or synonyms within your sphere, ALWAYS keep searches scoped:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -s "<colloquial Polish keyword>" --with-context 5
+python3 project/scripts/query_chat.py -C <chat_id> -s "<keyword>" --sphere <sphere_letter> --with-context 5
+# or scoped to an assigned thread:
+python3 project/scripts/query_chat.py -C <chat_id> -s "<keyword>" -t <thread_id> --with-context 5
 ```
+**Strict Prohibition on Global Lexical Probing:** Do NOT run `-s "<keyword>"` without `--sphere` or `-t`. Unscoped lexical fishing across hundreds of unrelated threads is strictly forbidden.
 
 ### Step 4: Directional Thread Inspection When Substantive
 When a match reveals a substantive discussion or turning point:
@@ -183,11 +188,11 @@ python3 project/scripts/checklist.py -C <chat_id> --update <item_id> \
 # When no evidence exists after comprehensive sphere thread audit and gap probing:
 python3 project/scripts/checklist.py -C <chat_id> --update <item_id> \
   --set-status no_data \
-  --notes "No mentions found across System-1 triaged sphere threads or targeted queries."
+  --notes "Audited assigned sphere threads; dimension unmentioned in chat archive."
 ```
 
-> [!WARNING]
-> **Status Bug Warning:** When no evidence exists after auditing sphere threads and targeted probes, set `--set-status no_data` (**NEVER** `completed`!), and record explanatory notes documenting that the sphere threads and queries confirmed absence. An item marked `no_data` with blank notes will be blocked by the verification gate.
+> [!TIP]
+> **Absence of Evidence is Expected:** Resolving an unmentioned dimension as `--set-status no_data` with explanatory notes is a completely valid, first-class resolution. The verification gate (`checklist.py --check`) fully recognizes `no_data` and exits with code 0. Never invent stray queries or force arbitrary evidence to avoid `no_data`.
 
 ### Step 6.5: Direct Evidence & Fact Persistence (1:N Quote Relations)
 When you discover substantial biographical facts, relational crises, or behavioral patterns, record them directly into the fact repository with all supporting verbatim quotes:

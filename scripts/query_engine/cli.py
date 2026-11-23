@@ -272,6 +272,8 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
     if search_queries:
         search_results: Dict[str, Any] = {}
         with_ctx = getattr(args, "with_context", 0)
+        sph_val = getattr(args, "sphere", None)
+        th_val = getattr(args, "thread", None) or getattr(args, "thread_id", None)
         for q in search_queries:
             msgs = get_search_messages(
                 args.db,
@@ -279,24 +281,35 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
                 limit=limit,
                 chat_id=resolved_chat_id,
                 sender=sender_filter,
-                with_context=with_ctx
+                with_context=with_ctx,
+                sphere=sph_val,
+                thread_id=th_val
             )
             if args.json:
                 search_results[q] = msgs
             else:
-                print_search_messages(q, msgs)
+                print_search_messages(q, msgs, sphere=sph_val)
         if args.json:
             aggregated["search_messages"] = search_results
 
     # 7. Keyword Search (Full Threads)
     if search_thread_queries:
         st_results: Dict[str, Any] = {}
+        sph_val = getattr(args, "sphere", None)
+        th_val = getattr(args, "thread", None) or getattr(args, "thread_id", None)
         for q in search_thread_queries:
-            threads = get_search_threads_fts(args.db, q, limit=limit, chat_id=resolved_chat_id)
+            threads = get_search_threads_fts(
+                args.db,
+                q,
+                limit=limit,
+                chat_id=resolved_chat_id,
+                sphere=sph_val,
+                thread_id=th_val
+            )
             if args.json:
                 st_results[q] = threads
             else:
-                print_search_threads_fts(q, threads)
+                print_search_threads_fts(q, threads, sphere=sph_val)
         if args.json:
             aggregated["search_threads"] = st_results
 

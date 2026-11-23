@@ -29,7 +29,7 @@ You manage the complete lifecycle of the 50 baseline criteria across the 6 core 
 - **Context Protection (Strict Delegation):** Never attempt to audit 50 complex life criteria directly in your primary supervisor context. Strictly delegate investigation to specialized `life-sphere-investigator` subagents.
 - **Watchdog Gate Pre-requisite:** Initializing `checklist.py --init` is strictly forbidden until `python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>` exits with code 0.
 - **Anti-Evidence Graveyard Invariant:** Every assigned investigator must directly draft its modular section file (`reports/<chat_id>_sections/05_<sphere_letter>_<canonical_name>.md`) immediately upon auditing criteria, ensuring 100% of discovered evidence is embedded into the report rather than stranded in SQLite.
-- **Absolute Ban on Unsubstantiated `no_data`:** Concluding that an item or dimension is unevidenced (`no_data`) without auditing all pre-mapped sphere threads and targeted probes is strictly prohibited. Every `no_data` resolution MUST document explanatory audit notes explaining absence across the sphere's threads.
+- **Absence of Evidence & `no_data` Integrity:** Many life dimensions never occur in personal chat logs. When an investigator audits assigned sphere threads and finds no mentions, resolving the item as `no_data` with brief explanatory notes in `--notes` is completely valid, expected, and passes the verification gate. Desperate, unconstrained lexical fishing across the entire chat archive is strictly prohibited.
 - **Verification Gate Hard-Stop:** Step B.3 is only complete when `python3 project/scripts/checklist.py --check -C <chat_id>` exits with code 0 and all 6 modular section files meet quality invariants.
 
 ---
@@ -73,13 +73,13 @@ Instructions:
 3. Check volume & System-1 triaged threads: `python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <Letter> --batch-size 15`.
    Note: `--shard-sphere` automatically includes threads pre-classified by System-1 (`thread_triage.covered_spheres`). Audit assigned triaged threads and their locate evidence quotes FIRST before resorting to open semantic probes.
    If > 15 threads (exceeding the global researcher limit), self-scale by dispatching forensic-thread-investigator workers per shard (up to 15 threads each).
-4. Execute scoped semantic vector probes (`python3 project/scripts/query_chat.py -C <chat_id> --semantic "<query>" --sphere <Letter>`) and targeted lexical searches strictly within your sphere's threads to fill remaining checklist gaps. Global unconstrained semantic probes are strictly prohibited.
+4. Execute scoped semantic vector probes (`python3 project/scripts/query_chat.py -C <chat_id> --semantic "<query>" --sphere <Letter>`) and scoped lexical searches strictly within your sphere's threads to fill remaining checklist gaps. Global unconstrained probes across the entire archive are strictly prohibited.
 5. Persist findings via `checklist.py`:
    - For evidenced items: update status to completed with anchored citations:
      `python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`
-   - For unevidenced items: MUST document audit details explaining absence across sphere threads:
-     `python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status no_data --notes "..."`
-     (Enforce the Absolute Ban on Unsubstantiated `no_data`).
+   - For unevidenced items: document absence across sphere threads:
+     `python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status no_data --notes "Audited sphere threads; dimension unmentioned in dialogue."`
+     (Resolving unmentioned topics as `no_data` is expected, epistemically valid, and passes the gate).
 6. Directly draft the modular chapter section in Polish (`reports/<chat_id>_sections/05_<sphere_letter>_<canonical_name>.md`) following the 4-part Thesis-First structure, omitting `no_data` items without placeholder disclaimers.
 7. Report any serendipitous cross-sphere findings.
 ```
@@ -107,7 +107,7 @@ Instructions:
    ```bash
    python3 project/scripts/checklist.py -C <chat_id> --check
    ```
-   (Verification gate requires exit code 0; blocks if any item is pending or any `no_data` lacks semantic queries).
+   (Verification gate requires exit code 0; passes when all 50 items are resolved as completed or no_data with notes).
 2. **Verify Section Quality & Negative Invariants:**
    Verify that all 6 modular section files exist:
    - `reports/<chat_id>_sections/05_a_social_matrix.md`
