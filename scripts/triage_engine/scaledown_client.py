@@ -137,12 +137,26 @@ def call_openrouter_extraction(
             try:
                 parsed = json.loads(content)
                 if isinstance(parsed, dict):
-                    if "structured_result" in parsed and isinstance(parsed["structured_result"], dict) and "people" in parsed["structured_result"]:
-                        parsed = parsed["structured_result"]["people"]
+                    sr = parsed.get("structured_result")
+                    if isinstance(sr, str):
+                        try:
+                            sr = json.loads(sr)
+                        except Exception:
+                            pass
+                    if isinstance(sr, dict) and "people" in sr:
+                        parsed = sr["people"]
+                    elif isinstance(sr, list) and sr:
+                        parsed = sr
                     elif "people" in parsed:
                         parsed = parsed["people"]
-                    elif "entities" in parsed:
+                    elif parsed.get("entities"):
                         parsed = parsed["entities"]
+                    elif isinstance(sr, dict):
+                        # Any list inside structured_result
+                        for val in sr.values():
+                            if isinstance(val, list):
+                                parsed = val
+                                break
                 return json.dumps(parsed, ensure_ascii=False)
             except Exception:
                 return json.dumps([{"mention": content[:80], "role": "unparsed"}], ensure_ascii=False)
