@@ -145,8 +145,8 @@ python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter
   3. Workers return anchored quotes `[#ID | YYYY-MM-DD]` and observed behavioral dynamics.
   4. Use the returned shard summaries to update your checklist criteria and draft the chapter section in Step 7 without context degradation.
 
-### Step 1: Review Item Criteria & Search Lexicons
-Consult `project/skills/life-spheres-investigation/SKILL.md` for definitions, criteria, and suggested queries for each assigned `item_id`.
+### Step 1: Review Item Criteria
+Consult `project/skills/life-spheres-investigation/SKILL.md` for definitions and criteria for each assigned `item_id`.
 
 ### Step 2: Execute Scoped Semantic Vector Queries (Targeted on Gaps Only)
 For criteria STILL lacking conclusive evidence after auditing the System-1 triaged threads from Step 0.5:

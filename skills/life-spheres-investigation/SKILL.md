@@ -7,7 +7,7 @@ description: >-
 
 # Life Spheres Investigation, Database Checklist & Behavioral Probing Skill
 
-This skill defines the operational workflow, two-tier delegation structure, forensic probing criteria, database checklist management, bilingual search vocabulary, and direct chapter section synthesis used to investigate longitudinal chat logs across foundational life spheres.
+This skill defines the operational workflow, two-tier delegation structure, forensic probing criteria, database checklist management, and direct chapter section synthesis used to investigate longitudinal chat logs across foundational life spheres.
 
 ---
 
@@ -39,7 +39,6 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
      ```
    - The Supervisor monitors progress directly from SQLite via `python3 project/scripts/checklist.py -C <chat_id> --status`.
 4. **Database Checklist Manager (`checklist.py`):** SQLite persistence enforcing 100% resolution and strict semantic vector verification.
-5. **Master Bilingual Search Lexicon:** Polish lexical terms (`-s`, `-st`) and descriptive English vector queries (`--semantic`).
 
 ---
 
@@ -249,42 +248,7 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
 
 ---
 
-## 6. The Master Probing Lexicon & Dynamic Language Adaptation
-
-### Dynamic Language Adaptation Invariant:
-- **Mandatory Target Language Alignment:** Lexical searches (`-s`, `-st`) MUST strictly match the natural language of the chat conversation being analyzed (e.g. French, English, German, Polish, Spanish).
-  - *French Chat Example:* `nourriture`, `manger`, `plat`, `restaurant`, `retraite`, `impôts`, `l'addition`, `payer`, `jean`, `vêtements`, `habitudes`.
-  - *English Chat Example:* `food`, `eating`, `dishes`, `dinner`, `pension`, `taxes`, `bill`, `jeans`, `clothes`, `habits`.
-  - *Polish Chat Example:* `jedzenie`, `obiad`, `danie`, `emerytura`, `podatki`, `rachunek`, `dżinsy`, `ubrania`.
-- **Semantic Vector Queries (`--semantic`):** Semantic queries can be phrased in English (modern embedding models map cross-lingually) OR directly in the conversation's native language.
-- The reference table below provides Polish stems as concrete exemplars alongside universal English semantic queries. Investigators working on non-Polish archives MUST dynamically generate equivalent keywords in the conversation's language.
-
-| Analytical Target | Polish Query Keywords (`-s`, `-st`) | English / Semantic Vector Queries (`--semantic`) | Primary Focus & Diagnostic Questions |
-| :--- | :--- | :--- | :--- |
-| **Ways of Saving & Financial Psychology** | `pieniądze OR oszczędzać OR wydać OR drogo OR tanio OR kupić OR finanse OR kredyt OR OLX OR Allegro OR inwestycje` | `saving money, frugal habits, hunting for bargains, buying used goods, financial anxiety, guilt when spending, reluctance to take loans, debt aversion, financial sovereignty` | Restrictive saver vs. impulsive spender; money as existential security vs. guilt; reluctance to spend on self vs. treating others; private capital strategy. |
-| **Political & Societal Worldview** | `polityka OR wybory OR rząd OR partia OR państwo OR wolność OR urzędy` | `political opinions, voting decisions, attitude towards government policies, societal order, state institutions, civic duty, skepticism of authority` | Socio-political orientation; stance on governance, civic duties, liberty, tradition; empirical debate style vs. moral superiority. |
-| **Socio-Economic Philosophy, Taxes & Pensions** | `podatki OR emerytura OR ZUS OR socjal OR państwo OR wolny rynek OR ustrój OR kapitalizm OR socjalizm OR inflacja OR urzędy OR prawo OR składki OR zapomogi` | `socioeconomic philosophy, attitude towards taxes, tax burden, flat vs progressive tax, state pension vs private capital, retirement age, welfare state vs free market capitalism, institutional trust vs cynicism, social safety net` | Stance on tax burden, citizen/state pensions, ZUS trust vs private retirement, welfare state vs free market capitalism, institutional trust vs systemic cynicism. |
-| **Unfulfilled Ambitions & Dropped Goals** | `marzenie OR chciałem OR planowałem OR rzuciłem OR zrezygnowałem OR nie wyszło OR startup OR studia OR żałuję` | `unfulfilled ambition, abandoned project, dropped out of university, career regret, deferred dreams, failed startup, unfinished creative work` | Catalogue of unrealized dreams; dropped degrees/startups; open psychic wounds vs. mature mourning and recalibration. |
-| **Work Ethic & Diligence** | `praca OR pracować OR nadgodziny OR zapieprz OR harować OR obowiązki OR sumienny OR deadline OR awans` | `work ethic, hardworking grinder, working overtime, professional diligence, conscientiousness, taking ownership vs slacking, coasting, procrastination` | Conscientious grinder ("pracuś") vs. coasting, slacking ("obijanie"), or minimal viable effort. |
-| **Domestic Order & Cleanliness** | `sprzątanie OR bałagan OR porządek OR syf OR kurz OR sprzątać OR myć OR zmywać OR pranie OR czysto OR brudno` | `domestic cleanliness, orderliness, cleaning apartment, doing dishes, messy room, clutter tolerance, household chores as stress coping` | Domestic orderliness vs. chaos/mess tolerance; cleaning as stress coping; environment as psychological mirror. |
-| **Altruism & Helping Others** | `pomoc OR pomóc OR pomagać OR przysługi OR wsparcie OR poradzić OR wolontariat OR bezinteresownie` | `helping others, spontaneous altruism, offering practical assistance, doing favors, giving advice, selfless support vs transactional expectations` | Spontaneous prosocial helpfulness vs. transactional support, savior complex, or boundary avoidance. |
-| **Friendship Cadence & Outings** | `spotkanie OR spotkać OR piwo OR kawa OR wyjście OR znajomi OR przyjaciel OR impreza OR domówka` | `meeting friends in person, offline social hangout, grabbing drinks, pub, coffee meetup, visiting friends, digital-only interaction` | Cadence of offline social meetings; superficial contacts vs. intimate confidants; real-life vs. digital-only interaction. |
-| **Team Player vs. Lone Wolf** | `zespół OR drużyna OR współpraca OR gracz zespołowy OR razem OR samotnik OR indywidualista` | `teamwork, team player, group collaboration, cooperative synergy, shared ownership vs lone wolf, fierce autonomy, working in silos` | Cooperative synergy and credit sharing vs. fierce autonomy, silo working, and distrust of collective efforts. |
-| **Sports & Physical Activity** | `sport OR siłownia OR bieganie OR biegam OR trening OR ćwiczyć OR rower OR basen OR mecz` | `exercise habits, regular gym workout, running, physical fitness discipline, athletic training, sedentary lifestyle, aversion to physical exertion` | Exercise habits and athletic discipline; body image driver vs. sedentary lifestyle and physical apathy. |
-| **Leisure & Hobbies** | `czas wolny OR hobby OR grać OR seriale OR czytać OR odpoczynek OR nudzi mi się` | `discretionary free time, hobbies, video gaming, streaming movies, reading books, creative arts, passive consumption vs active intellectual passions` | Discretionary restoration modes; passive consumption (scrolling, streaming) vs. active passions (gaming, arts, reading, tinkering). |
-| **Vacations & Holidays** | `urlop OR wakacje OR wyjazd OR odpocząć OR plaża OR hotel OR wolne w pracy` | `vacation style, holiday trips, travel planning, spontaneous getaway, ability to unplug from work, carrying anxiety on vacation, resort vs adventure` | Vacation structure (rigid planning vs. spontaneous drifting); psychological ability to unplug vs. persistent hyper-vigilance. |
-| **AI & Modern Technology** | `AI OR sztuczna inteligencja OR ChatGPT OR model OR robot OR technologia` | `attitude toward artificial intelligence, ChatGPT, adopting new technologies, automation, early adopter enthusiasm vs technological skepticism` | Early adopter vs. skeptic vs. apprehensive; daily practical workflow integration vs. resistance to technological shifts. |
-| **Animals & Pets** | `pies OR piesek OR kot OR kotek OR zwierzak OR pupil OR schronisko` | `pet ownership, affection for dogs and cats, emotional bond with animals, animal empathy, sensory boundaries with pets` | Pet ownership; emotional warmth and empathy toward animals; sensory/cleanliness boundaries. |
-| **Travel (Motivations & Style)** | `podróż OR zwiedzać OR samolot OR lot OR zagranica OR walizka OR wycieczka` | `travel motivations, cultural wanderlust, exploring foreign countries, international flights vs domestic weekend getaways, committed homebody` | Motivations (cultural curiosity, routine escape, wanderlust) vs. committed homebody; domestic vs. international travel. |
-| **Romantic Intimacy & Ceilings** | `związek OR randka OR dziewczyna OR chłopak OR miłość OR ślub OR rozstanie` | `romantic relationship, emotional vulnerability, intimacy ceilings, fear of commitment, relationship deactivation, conflict repair vs stonewalling` | Formative relational history; deactivating strategies; conflict resolution vs. dramatic exits. |
-| **Dating Etiquette & Gender Norms** | `randka OR płacić OR rachunek OR facet powinien OR kobieta powinna OR pół na pół OR dżentelmen OR podział ról` | `dating etiquette, who pays on first date, splitting the bill, gender role expectations, courting norms, initiation in relationships` | Norms in romance and dating; who pays on dates; expectations around gender roles and romantic initiation. |
-| **Socio-Economic Philosophy & State Order** | `emerytura OR ZUS OR emerytury obywatelskie OR podatki OR socjal OR wolny rynek OR państwo opiekuńcze OR inflacja` | `pension system reform, universal basic pension, taxation views, free market vs welfare state, economic liberty, institutional trust` | Attitudes toward pensions, taxes, free market vs. state safety net, civil liberties, and institutional authority. |
-| **Personal Creed & Interpersonal Boundaries** | `zasada OR reguła OR pożyczyć OR pożyczka OR szczerość OR kłamstwo OR obietnica OR granice OR honor` | `personal life creed, rules of life, lending money to friends, radical honesty vs diplomatic tact, boundary setting, loyalty tests` | Non-negotiable personal rules; lending money to friends; honesty vs. diplomacy; boundary defense and interpersonal ethics. |
-| **Lifestyle Quirks, Culinary Tastes & Pet Peeves** | `jedzenie OR obiad OR danie OR potrawa OR gotować OR kuchnia OR restauracja OR ubrania OR dżinsy OR dres OR nawyki OR nie znoszę OR uwielbiam OR irytuje OR wkurza` | `culinary preferences, favorite foods, everyday dishes, comfort food vs fine dining, clothing comfort, aversion to formal wear or jeans, daily quirks, pet peeves` | Culinary and dietary preferences (favorite foods, dishes, cuisines), clothing comfort and style habits, daily routines, and minor pet peeves. |
-
----
-
-## 7. Probing Workflow & Step-by-Step Procedure
+## 6. Probing Workflow & Step-by-Step Procedure
 
 0. **Consult Pre-Extracted Evidence & Inspected Threads (Informed Autonomy):**
    Before executing new queries or inspecting raw threads, check what earlier agents have already harvested and tagged for your domain:
@@ -294,12 +258,14 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
    ```
    Directly integrate verified quotes and facts into relevant `item_id`s in `checklist.py`. If cached findings provide sufficient evidence, skip raw transcript re-reads. When deeper context or quote verification is needed (especially for threads marked `coverage: partial`), use `-ts` or `-t --force`.
 1. **Initialize Checklist:** Run `python3 project/scripts/checklist.py --init -C <chat_id>`.
-2. **Execute Primary Semantic Vector Queries:** Run descriptive English semantic queries via `query_chat.py --semantic "<concept>"`. Use batch queries to probe related dimensions simultaneously.
-3. **Execute Targeted Lexical Searches:** If probing for specific named entities (colleges, employers, pet names, devices), execute Polish lexical searches (`-s` / `-st`).
+2. **Audit System-1 Pre-Mapped Sphere Threads (`--shard-sphere` + `-ts`):**
+   Pull the pre-mapped threads for your sphere (`query_chat.py -C <chat_id> --shard-sphere <letter>`) and inspect them via extraction snippets (`query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`).
+3. **Scoped Gap-Filling (Only If Sphere Volume Requires Narrowing):**
+   If a sphere has a large thread cohort and specific criteria remain unclear, run a scoped semantic query (`--sphere <letter> --semantic "<criteria description>"`) or targeted entity lookup (`--sphere <letter> -s "<proper noun>"`). Do NOT hunt globally across unrelated spheres.
 4. **Contextual Verification ($N-5 \dots N+5$):** Inspect candidate matches via `-c <id>` or `-f <id> -w 5` or `-ts <thread_id>`. Verify speaker identity and genuine intent (rule out sarcasm, pasted text, and immediate rebuttals).
 5. **Update Checklist State in Database:**
    - If evidence is found: update item to `completed` with quote anchors `[#ID | YYYY-MM-DD]`, logging substantive notes and citations.
-   - If unmentioned after exhaustive audit of sphere threads: update item to `no_data`, documenting the examined sphere threads and targeted search attempts in `--notes` and `--queries`.
+   - If unmentioned in the audited sphere threads: immediately update item to `no_data`, documenting the examined sphere threads in `--notes`.
 6. **Direct Chapter Section Synthesis (Anti-Evidence Graveyard):**
    Immediately after auditing criteria for a sphere, the investigator writes the modular markdown section:
    `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`
@@ -308,7 +274,7 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
 
 ---
 
-## 8. Verification Checklist
+## 7. Verification Checklist
 
 Before completing an inquiry into lifestyle or behavioral spheres, verify:
 - [ ] Was `python3 project/scripts/checklist.py --init` executed?
