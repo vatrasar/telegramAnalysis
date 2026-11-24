@@ -7,7 +7,7 @@ import glob
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Set, Tuple
 
-DEFAULT_BRAIN_DIR = "/home/vatrasar/.gemini/antigravity/brain"
+DEFAULT_BRAIN_DIR = os.path.expanduser("~/.gemini/antigravity/brain")
 
 
 def resolve_conversation_path(

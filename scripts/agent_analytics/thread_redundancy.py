@@ -1,11 +1,11 @@
 """Thread re-read and cross-agent redundancy analyzer with multi-tier inspection depth classification."""
 
 import re
-from typing import Dict, Any, List, Tuple, Set, Optional
+from typing import Dict, Any, List, Set
 
 # Regex matching various ways threads are referenced in query_chat commands
 THREAD_ARG_REGEX = re.compile(
-    r'(?:-t|--thread|--thread-snippets|--watchdog-check|--skip-thread|--inspect-thread|--mark-inspected)\s+([a-zA-Z0-9_\-]+)'
+    r'(?:-ts|-t|--thread|--thread-snippets|--watchdog-check|--skip-thread|--inspect-thread|--mark-inspected)\s+([a-zA-Z0-9_,\-]+)'
 )
 
 
@@ -18,7 +18,7 @@ def classify_read_type(cmd: str) -> str:
         return "METADATA"
 
     # Partial / snippet queries (only focused 5-10 message windows or snippets)
-    if any(k in cmd_lower for k in ["--thread-snippets", "--inspect-context", "-w ", "--window "]):
+    if any(k in cmd_lower for k in ["--thread-snippets", " -ts ", "--inspect-context", "-w ", "--window "]):
         return "PARTIAL"
 
     # Full dialogue text dump (-t or --thread)
@@ -65,7 +65,12 @@ def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
         conv_id = item["conversation_id"]
 
         raw_matches = THREAD_ARG_REGEX.findall(cmd)
-        matches = [tid for tid in raw_matches if not tid.startswith("-") and len(tid) >= 3]
+        matches = []
+        for raw_m in raw_matches:
+            for tid in raw_m.split(","):
+                tid = tid.strip()
+                if tid and not tid.startswith("-") and len(tid) >= 3:
+                    matches.append(tid)
         if not matches:
             continue
 

@@ -1,7 +1,7 @@
 """Token calculation, cost estimation, duration analysis, and tree aggregation."""
 
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 # Standard Pricing per Million Tokens ($ / 1M tokens)
 # Configurable based on standard Gemini & OpenRouter model tiers
@@ -140,15 +140,15 @@ def aggregate_tree_profile(
     subagents_by_role: Dict[str, Dict[str, Any]] = {}
 
     for child in tree.get("children", []):
-        subagent_count += 1
         child_agg = aggregate_tree_profile(child, cost_model)
+        subagent_count += 1 + child_agg["total_subagents"]
 
         tree_in += child_agg["tree_input_tokens"]
         tree_cache += child_agg["tree_cache_read_tokens"]
         tree_out += child_agg["tree_output_tokens"]
         tree_cost += child_agg["tree_cost_usd"]
         tree_active_duration += child_agg["tree_active_duration_seconds"]
-        all_commands.extend(child.get("commands", []))
+        all_commands.extend(child_agg.get("all_commands", child.get("commands", [])))
 
         # Merge tool counts
         for tool, count in child_agg["all_tool_counts"].items():
@@ -202,6 +202,7 @@ def aggregate_tree_profile(
         "tree_active_duration_formatted": format_duration(tree_active_duration),
         "total_subagents": subagent_count,
         "all_tool_counts": all_tool_counts,
+        "all_commands": all_commands,
         "top_commands": top_commands,
         "subagents_by_role": subagents_by_role
     }
