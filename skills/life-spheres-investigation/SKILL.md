@@ -46,7 +46,7 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
 ## 2. When to Use
 
 Activate this skill whenever:
-- Auditing the **6 Core Life Spheres** during Phase 4 of an in-depth psychological investigation (Mode B).
+- Auditing the **6 Core Life Spheres** during Step B.3 of an in-depth psychological investigation.
 - Executing semantic vector searches (`--semantic`) or lexical searches (`-s` / `-st`) with `query_chat.py` on `chat.db`.
 - Investigating human attitudes: socio-political beliefs, financial psychology and ways of saving, unfulfilled ambitions, and domestic order.
 - Initializing, updating, or verifying the investigation database checklist via `checklist.py`.
@@ -144,7 +144,7 @@ Use these detailed criteria and standardized `item_id`s when auditing the archiv
 
 ## 4. The Database Checklist Manager (`checklist.py`)
 
-During comprehensive profiling (Mode B), every dimension in the database must transition from `pending` to a resolved status (`completed`, `no_data`, or `not_applicable`).
+During comprehensive profiling, every dimension in the database must transition from `pending` to a resolved status (`completed`, `no_data`, or `not_applicable`).
 
 ### Valid Item Statuses:
 - `pending`: Unexamined / audit in progress (initial state).
@@ -184,12 +184,12 @@ python3 project/scripts/checklist.py -C <chat_id> --batch-update item1 item2 \
 # Verifies 100% resolution AND evidentiary audit compliance (rejects completed items with empty notes or unverified no_data):
 python3 project/scripts/checklist.py --check -C <chat_id>
 
-# SAFETY WAIVER / DISABLING (For ad-hoc queries, partial tasks, or Mode A):
+# SAFETY WAIVER / DISABLING (For ad-hoc queries or partial tasks):
 python3 project/scripts/checklist.py -C <chat_id> --waive --reason "Ad-hoc Q&A task"
 # (Or via query_chat):
 python3 project/scripts/query_chat.py -C <chat_id> --waive-checklist --reason "Ad-hoc Q&A task"
 
-# RE-ENABLE CHECKLIST (When comprehensive Mode B profiling is active):
+# RE-ENABLE CHECKLIST (When comprehensive profiling is active):
 python3 project/scripts/checklist.py -C <chat_id> --enable
 ```
 
@@ -293,7 +293,7 @@ python3 project/scripts/query_chat.py --db chat.db -f <message_id> -w 5
    python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
    ```
    Directly integrate verified quotes and facts into relevant `item_id`s in `checklist.py`. If cached findings provide sufficient evidence, skip raw transcript re-reads. When deeper context or quote verification is needed (especially for threads marked `coverage: partial`), use `-ts` or `-t --force`.
-1. **Initialize Checklist (Mode B only):** Run `python3 project/scripts/checklist.py --init -C <chat_id>`.
+1. **Initialize Checklist:** Run `python3 project/scripts/checklist.py --init -C <chat_id>`.
 2. **Execute Primary Semantic Vector Queries:** Run descriptive English semantic queries via `query_chat.py --semantic "<concept>"`. Use batch queries to probe related dimensions simultaneously.
 3. **Execute Targeted Lexical Searches:** If probing for specific named entities (colleges, employers, pet names, devices), execute Polish lexical searches (`-s` / `-st`).
 4. **Contextual Verification ($N-5 \dots N+5$):** Inspect candidate matches via `-c <id>` or `-f <id> -w 5` or `-ts <thread_id>`. Verify speaker identity and genuine intent (rule out sarcasm, pasted text, and immediate rebuttals).
@@ -311,7 +311,7 @@ python3 project/scripts/query_chat.py --db chat.db -f <message_id> -w 5
 ## 8. Verification Checklist
 
 Before completing an inquiry into lifestyle or behavioral spheres, verify:
-- [ ] Was `python3 project/scripts/checklist.py --init` executed (if Mode B)?
+- [ ] Was `python3 project/scripts/checklist.py --init` executed?
 - [ ] Were System-1 triaged threads and pre-extracted facts consulted for the assigned sphere?
 - [ ] Were targeted semantic/lexical queries executed for remaining evidentiary gaps?
 - [ ] Did all items resolved as `completed` have substantive anchored evidence in `--notes`?

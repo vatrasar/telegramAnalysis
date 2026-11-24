@@ -23,7 +23,7 @@ A full personality profile is an extensive, multi-chapter document. To prevent c
 ## 2. When to Use
 
 Activate this skill whenever:
-- Structuring and drafting a comprehensive personality profile or psychological dossier (Mode B).
+- Structuring and drafting a comprehensive personality profile or psychological dossier.
 - Formatting the **Cast of Characters** relational constellation table.
 - Formulating the **Operational User Manual** (Actionable Playbook).
 - Compiling the final **Summary Matrix**.
@@ -31,9 +31,9 @@ Activate this skill whenever:
 
 ---
 
-## 3. The 8 Core Dossier Components
+## 3. The 9 Core Dossier Components
 
-A complete personality dossier report consists of these 8 sequential components:
+A complete personality dossier report consists of these 9 sequential components:
 
 ### 1. Executive Summary & Opening Motto
 - **Opening Motto:** Verbatim quote encapsulating the subject's core philosophy or existential longing.
@@ -163,7 +163,7 @@ Before finalizing the dossier report, verify:
   - Entity Watchdog: `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate`
   - Thread Forensic Checklist: `python3 project/scripts/thread_checklist.py --check -C <chat_id>`
   - Life Spheres Checklist: `python3 project/scripts/checklist.py --check -C <chat_id>`
-- [ ] Are all 10 mandatory components present?
+- [ ] Are all 9 mandatory components present?
 - [ ] Is the document written in Polish by default?
 - [ ] Are all thematic chapters structured with the 4-part Thesis-First headings?
 - [ ] Is the timeline formatted strictly as Markdown bullets (no Mermaid, no ASCII trees)?
