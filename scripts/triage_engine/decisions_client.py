@@ -238,7 +238,7 @@ def call_openrouter_decisions(
             if articulates_stance_or_pref:
                 notes_parts.append("Personal stance or preference")
 
-            sphere_res = parse_sphere_answers(answers, threshold=0.60)
+            sphere_res = parse_sphere_answers(answers, threshold=0.50)
             if sphere_res["covered_spheres"]:
                 notes_parts.append(f"Spheres: {sphere_res['covered_spheres']}")
                 reason_parts.append(f"spheres:{sphere_res['covered_spheres']}")

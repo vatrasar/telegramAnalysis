@@ -74,7 +74,7 @@ def build_sphere_questions() -> Dict[str, Any]:
     return questions
 
 
-def parse_sphere_answers(answers: Dict[str, Any], threshold: float = 0.60) -> Dict[str, Any]:
+def parse_sphere_answers(answers: Dict[str, Any], threshold: float = 0.50) -> Dict[str, Any]:
     """Parse Decisions API answers into spheres (A-F), sections (category), and subsections (item_id)."""
     sphere_max_scores: Dict[str, float] = {}
     subsection_scores: Dict[str, float] = {}
