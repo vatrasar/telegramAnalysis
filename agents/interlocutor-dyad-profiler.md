@@ -3,7 +3,7 @@ name: interlocutor-dyad-profiler
 description: Conducts deep forensic profiling of the Central Relational Dyad (Subject <-> Primary Interlocutor) using macro-communication metrics, System-1 biographical grounding, dyadic episode matrices, and records targeted behavioral facts into SQLite.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, write_file, send_message]
 ---
 

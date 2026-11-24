@@ -3,7 +3,7 @@ name: chapter-drafter
 description: Supervises the drafting of a modular profile chapter, coordinating subsection-drafters, stitching sections, and auditing coherence.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 ---
 
@@ -76,7 +76,7 @@ Create the dedicated subsections staging directory:
 `reports/<subject>_sections/<chapter_name>_subsections/`
 
 ### Step 2: Parallel Subsection Delegation
-Dispatch a dedicated **`subsection-drafter`** (`Model: "flash"`) for each subsection:
+Dispatch a dedicated **`subsection-drafter`** (`Model: "inherit"`) for each subsection:
 * Pass the target `chat_id`, subject alias, chapter name, subsection topic, and assigned output file path:
   `reports/<subject>_sections/<chapter_name>_subsections/<order>_<slug>.md`
 * Pass relevant fact category or subtopic keyword filter.

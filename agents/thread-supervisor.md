@@ -3,7 +3,7 @@ name: thread-supervisor
 description: Supervisory agent coordinating Step B.4 thread delta triage, forensic anomaly audits, and evidence curation.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents, write_file]
 ---
 
@@ -55,13 +55,13 @@ When assigned a `chat_id` by the Main Coordinator:
    This automatically resolves all redundant/corroborating threads in SQLite with saturation notes and leaves truly novel threads open for snipers.
 2. **Fallback / Manual Slicing Path (5 Threads per Worker):**
    - Export delta manifest: `python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest`
-   - Invoke `thread-delta-triage` subagents in parallel (`Model: "flash"`) for slices of up to 5 threads.
+   - Invoke `thread-delta-triage` subagents in parallel (`Model: "inherit"`) for slices of up to 5 threads.
    - Formally resolve redundant threads: `python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <ids...> --reason "<theme>"`
 
 ### Step 3: Phase 2 — Forensic Deep Dives
 For each thread classified as `novel`:
 1. Check if the thread has a **Spotter Target Epicenter** (`key_quotes` or anchor `#ID` from `thread_checklist.py --status` or `--next`).
-2. Dispatch a dedicated `forensic-thread-investigator` subagent (`Model: "flash"`):
+2. Dispatch a dedicated `forensic-thread-investigator` subagent (`Model: "inherit"`):
    - Pass `thread_id` and the **Spotter Epicenter Anchor** (`#<anchor_id>` and quote text) if present.
    - Instruct the worker to start with **Surgical Sniper Reconnaissance**: inspect the anomaly directly via extraction snippets (`query_chat.py -C <chat_id> -ts <thread_id> --anomaly`) or spotter epicenter (`query_chat.py --around <anchor_id> -n 5`) with context audit. If deeper context is needed, the worker has full analytical autonomy to escalate to loading the full thread partition (`-t <thread_id> --force`) or tracing preceding threads (`--backward`).
 3. Worker verifies dialogue context, extracts 2–3 anchored quotes `[#ID | YYYY-MM-DD]`, executes adversarial post-check (`--anomaly-check`), and updates the checklist:
@@ -80,7 +80,7 @@ For each thread classified as `novel`:
 
 ### Step 4: Phase 3 — Evidence Curation & Routing Delegation
 Once all threads in the checklist are resolved:
-1. Invoke the `evidence-curator` subagent (`Model: "flash"`):
+1. Invoke the `evidence-curator` subagent (`Model: "inherit"`):
    ```text
    Review all audited evidence for chat <chat_id>.
    Evaluate evidentiary value-add, route evidence items to target drafter agents/chapters,

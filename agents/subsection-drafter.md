@@ -3,7 +3,7 @@ name: subsection-drafter
 description: Drafts a granular, highly focused chapter subsection in Polish using Thesis-First architecture, the 20-fact threshold, and hypothesis investigation.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 ---
 
@@ -88,7 +88,7 @@ If `needs_clustering` is `true`:
 - **DO NOT flood your prompt with 20+ full verbatim quotes.**
 - Review the 2–3 semantic clusters returned by `cluster_facts.py`:
   - Each cluster has a representative summary, keywords, and specific `fact_ids`.
-- Dispatch a helper worker subagent (`self` or `flash` subagent via `invoke_subagent`) for each cluster:
+- Dispatch a helper worker subagent (`self` or `inherit` subagent via `invoke_subagent`) for each cluster:
   - Pass the cluster's fact IDs and theme.
   - Instruct the helper to return a concise 1-page micro-analysis with anchored quotes.
 - Read the 2–3 micro-analyses returned by your helpers:

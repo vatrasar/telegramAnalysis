@@ -1,12 +1,12 @@
 ---
 name: subagent-thread-delta-audit
 description: >-
-  Delegates thread delta triage and deep forensic verification to Antigravity Flash subagents. Use during post-spheres thread audits.
+  Delegates thread delta triage and deep forensic verification to Antigravity subagents. Use during post-spheres thread audits.
 ---
 
 # Subagent Thread Delta Audit & Forensic Deep Dive Protocol
 
-This skill governs the delegation of high-volume thread audits and entity verifications to Antigravity subagents using the `flash` model. It prevents main-agent context exhaustion while ensuring zero procedural shortcuts.
+This skill governs the delegation of high-volume thread audits and entity verifications to Antigravity subagents using the `inherit` model. It prevents main-agent context exhaustion while ensuring zero procedural shortcuts.
 
 ---
 
@@ -15,7 +15,7 @@ This skill governs the delegation of high-volume thread audits and entity verifi
 Subagent Thread Delta Auditing must occur **strictly after completing Step B.4 Life Spheres**:
 1. **Established Baseline Prerequisite:** The Main Agent must first complete the 50-dimension Life Spheres audit (`checklist.py`), establishing a clear psychological baseline and known entity catalog.
 2. **Delta Principle ($\Delta = \text{Thread} \setminus \text{Baseline}$):** A thread is only evaluated for novelty against the established baseline. Redundant threads that merely confirm known traits are formally resolved without burning deep-dive tokens.
-3. **Subagent Context Isolation:** Subagents run in isolated contexts with `Model: "flash"`. Raw transcripts remain within the subagent sandbox; only concise evidence packets return to the Main Agent.
+3. **Subagent Context Isolation:** Subagents run in isolated contexts with `Model: "inherit"`. Raw transcripts remain within the subagent sandbox; only concise evidence packets return to the Main Agent.
 
 ---
 
@@ -39,7 +39,7 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
 To avoid prompt cold-start token explosion while maintaining attention density, slice pending threads into batches of **12–15 threads per worker** (use $\le 5$ only if fewer than 10 threads remain). Invoke `thread-delta-triage` subagents in parallel using `invoke_subagent`:
 - **TypeName:** `thread-delta-triage`
 - **Role:** `Thread Delta Triage Evaluator (<batch_id>)`
-- **Model:** `flash`
+- **Model:** `inherit`
 - **Prompt Structure:**
   ```text
   You are evaluating a batch of 12-15 pending dialogue threads against an established psychological baseline.
@@ -78,7 +78,7 @@ For each thread identified in `novel` (typically 5–12 threads):
 Invoke the custom Antigravity subagent using `invoke_subagent`:
 - **TypeName:** `forensic-thread-investigator`
 - **Role:** `Forensic Thread Investigator`
-- **Model:** `flash`
+- **Model:** `inherit`
 - **Prompt Structure:**
   ```text
   Perform an exhaustive forensic audit on thread <thread_id> for chat <chat_id>.
@@ -110,7 +110,7 @@ Invoke the custom Antigravity subagent using `invoke_subagent`:
 Once all novel threads are audited and marked `completed`, the Supervisor dispatches the `evidence-curator` subagent:
 - **TypeName:** `evidence-curator`
 - **Role:** `Forensic Evidence Curator`
-- **Model:** `flash`
+- **Model:** `inherit`
 
 ### Step 4.1: Automated System-1 Evidence Triage
 Execute the native System-1 classifier to screen all completed evidence items, discard low-salience noise, and automatically route findings directly to target chapters in SQLite:
@@ -150,7 +150,7 @@ If anomalous evidence reveals high-salience themes that exceed standard chapter 
    This automatically maps matching candidate threads into `custom_report_sections.associated_threads` and extracts candidate anchor quotes (`locate`) into `custom_report_sections.key_quotes`.
    *(Epistemic Invariant: System-1 locate spans are candidate pointers ONLY; they are NEVER committed directly to `discovered_facts`.)*
 3. **Dispatch Scoped Subagent (Strict Assigned-Threads Boundary & Mandatory Verification):**
-   Dispatch a `forensic-thread-investigator` subagent (`Model: "flash"`) for each custom section:
+   Dispatch a `forensic-thread-investigator` subagent (`Model: "inherit"`) for each custom section:
    - **Strict Assigned-Threads Boundary:** The worker is strictly confined to the matched threads (`--section-threads`) plus immediate adjacent boundary seams ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
    - **Absolute Ban on Global Searching:** Global `--semantic` queries and unconstrained `-s` across unrelated threads are strictly prohibited.
    - **Mandatory Contextual Audit & Extraction Snippets:** The subagent audits dialogue context around locate pointers using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>" / --anomaly`), confirms evidence validity, and records verified facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6 drafting begins.

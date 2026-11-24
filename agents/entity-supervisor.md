@@ -3,7 +3,7 @@ name: entity-supervisor
 description: Supervisory agent coordinating the full third-party entity audit, clustering candidates, dispatching parallel investigators, deduplicating findings, and supervising deep relational entity profiling until the complete relational dossier is synthesized.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents, write_file]
 ---
 
@@ -129,7 +129,7 @@ You serve as the **Single Source of Truth and Sole Write Authority** for the ent
 #### Step 3: Dynamic Parallel Investigator Dispatch on Character Clusters
 Dispatch parallel investigator subagents via `invoke_subagent` for all identified candidate clusters simultaneously (dynamically scaling the worker pool to the number of clusters without artificial limits or waves):
 - `TypeName`: `"entity-investigator"`
-- `Model`: `"flash"`
+- `Model`: `"inherit"`
 - `Role`: `"Entity Investigator - Cluster <Cluster_Name>"`
 - `Prompt`: Provide the target character cluster (2–3 candidates) with explicit candidate-to-thread mappings using full canonical thread IDs (e.g. `c_<chat_id>_t<tid>`), associated candidate names/roles, relevant canonical thread IDs, thread summaries, and known entities $S$. Never strip or truncate the `c_<chat_id>_` prefix.
   - **Strict Assigned-Threads Boundary & Ban on Global/Semantic Probing:** Instruct the worker that its operational universe is **strictly limited to the assigned thread IDs**. Explicitly forbid global `--semantic`, unconstrained `-s`, or unconstrained `--candidates` (without `-ts`) queries across unrelated threads.
@@ -214,7 +214,7 @@ Once the complete entity registry is established and the Watchdog Gate is resolv
 #### Step 6: Salience Screening & Queue Formation
 Inspect the complete list of registered entities (`query_chat.py -C <chat_id> --entities`).
 - **Separate Interlocutor Dyad from Third Parties:**
-  1. **The Interlocutor (Rozmówca w czacie):** Dispatch the dedicated **`interlocutor-dyad-profiler`** subagent (`Model: "flash"`). It executes the unified macro-metrics and grounding query (`--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`), synthesizes `reports/<chat_id>_entities/Interlocutor_Dyad.md`, and persists structured macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, and burning days) into `discovered_facts` with targeted downstream routing (`target_agent`).
+  1. **The Interlocutor (Rozmówca w czacie):** Dispatch the dedicated **`interlocutor-dyad-profiler`** subagent (`Model: "inherit"`). It executes the unified macro-metrics and grounding query (`--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`), synthesizes `reports/<chat_id>_entities/Interlocutor_Dyad.md`, and persists structured macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, and burning days) into `discovered_facts` with targeted downstream routing (`target_agent`).
   2. **Third-Party Salient Figures Belonging to the Subject:**
      - Core Family & Relatives: Parents, siblings, domestic caregivers.
      - Romantic Sphere: Ex-partners, current interests, all prospective arranged suitors / matrimonial candidates.
@@ -236,7 +236,7 @@ For each salient third-party entity in the queue:
 Process the salient entity queue in parallel by dispatching concurrent subagents (`entity-deep-profiler`):
 - **Dedicated Subagents:**
   - For the Interlocutor Dyad: exactly ONE `interlocutor-dyad-profiler`.
-  - For each salient third party: exactly ONE `entity-deep-profiler` (`Model: "flash"`).
+  - For each salient third party: exactly ONE `entity-deep-profiler` (`Model: "inherit"`).
 - **Strict Thread Partitioning Mandate:**
   - **STRICT PROHIBITION:** NEVER pass the aggregated cluster thread list (e.g. all threads from Character Cluster C) to individual entity profilers. This poisons individual entity contexts with unrelated family members.
   - You MUST supply ONLY the specific threads returned by `query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` (or `--shard-entity "<Canonical_Name>"`).

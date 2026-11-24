@@ -3,7 +3,7 @@ name: dossier-supervisor
 description: Supervisory agent coordinating Step B.6 modular chapter drafting, custom section synthesis, playbook formulation, and final dossier report assembly.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents, write_file]
 ---
 
@@ -62,7 +62,7 @@ Verify existing sections generated during earlier pipeline steps and establish t
 
 ### Step 2: Parallel Drafter Subagent Delegation
 
-Dispatch worker subagents in parallel (`Model: "flash"`). Note that `chapter-drafter` operates as the **Chapter Supervisor**, deconstructing each chapter into modular subsections, delegating them to `subsection-drafter` subagents (which enforce the 20-fact clustering threshold via `cluster_facts.py`), and assembling them via `stitch_chapter.py`:
+Dispatch worker subagents in parallel (`Model: "inherit"`). Note that `chapter-drafter` operates as the **Chapter Supervisor**, deconstructing each chapter into modular subsections, delegating them to `subsection-drafter` subagents (which enforce the 20-fact clustering threshold via `cluster_facts.py`), and assembling them via `stitch_chapter.py`:
 
 1. **Chapter 1 (Executive Summary & Timeline) & Chapter 2 (Cast of Characters):**
    - Dispatch `chapter-drafter` for `01_dossier.md` (Executive summary, opening motto, chronological life timeline).

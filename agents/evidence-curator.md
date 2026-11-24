@@ -3,7 +3,7 @@ name: evidence-curator
 description: Evaluates completed thread evidence for novelty and value-add, routes evidence to target drafter roles, and proposes custom report sections.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents, write_file]
 ---
 
@@ -85,7 +85,7 @@ For each high-value evidence item, classify into one of three destinations:
   This links all corroborating threads into `custom_report_sections.associated_threads` and extracts candidate anchor quotes (`locate`) into `custom_report_sections.key_quotes`.
   *(Epistemic Invariant: System 1 produces discovery pointers ONLY; it NEVER commits unverified facts into `discovered_facts`.)*
 - **Step 3: Mandatory Subagent Verification (Strict Assigned-Threads Boundary):**
-  For each proposed custom section, dispatch a `forensic-thread-investigator` subagent (`Model: "flash"`) to rigorously verify the candidate threads and locate pointers:
+  For each proposed custom section, dispatch a `forensic-thread-investigator` subagent (`Model: "inherit"`) to rigorously verify the candidate threads and locate pointers:
   - **Strict Assigned-Threads Boundary:** The worker is **strictly confined to the matched threads** returned by System 1 (`associated_threads`, plus adjacent boundary seams $T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
   - **Absolute Ban on Global Searching:** Workers are strictly forbidden from executing global `--semantic` queries or unconstrained keyword digging across unrelated threads.
   - **Contextual Audit & Extraction Snippets:** The subagent reads dialogue turns using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>"` or `--around <id> -n 5`), checks for sarcasm, banter, or retraction, and authenticates the thesis.

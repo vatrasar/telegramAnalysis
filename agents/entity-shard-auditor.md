@@ -3,7 +3,7 @@ name: entity-shard-auditor
 description: Specialized shard worker for entity deep profilers. Audits an assigned partition of 3-5 threads for a specific entity, extracting Module A biographical facts and Module B relational dynamics.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, send_message]
 ---
 

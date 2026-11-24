@@ -82,13 +82,13 @@ When a chat is updated with new messages or threads:
   - **Tier 1 (Immediately After Snippet Batch):** The moment `-ts` returns clear, unambiguous evidence for an entity (identity, role, and quote anchor confirmed without conflict), the agent MUST register/stage that entity immediately in SQLite before moving to the next command or escalating.
   - **Tier 2 (Immediately After Full Thread Escalation):** Whenever escalating to a full thread transcript (`-t`), the moment the transcript is read, the agent MUST immediately register/stage all entities identified in that thread before proceeding to any other thread.
   - **Strict Prohibition on Late Batching:** Deferring entity registrations to the end of a multi-thread audit causes severe memory buffer overflow, attention degradation, and dropped entities across long horizons.
-- Activate `entity-watchdog-audit` skill and invoke the **Entity Registry Supervisor** (`entity-supervisor`, `Model: "flash"`):
+- Activate `entity-watchdog-audit` skill and invoke the **Entity Registry Supervisor** (`entity-supervisor`, `Model: "inherit"`):
   - Manages automated System-1 candidate screening (`--triage-candidates-system1`), parallel snippet investigation (`entity-investigator`), thread audit caching (`--record-thread-audit`), fact persistence (`--record-facts-batch`), entity registration (`--register-entity`), and anti-conflation audits (`--conflation-audit`).
   - Oversees parallel deep relational profiling across salient figures (dispatching `interlocutor-dyad-profiler` for the central dyad via `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes` to synthesize `reports/<chat_id>_entities/Interlocutor_Dyad.md` and persist targeted macro-behavioral facts into `discovered_facts`, and `entity-deep-profiler` for third parties via `--entity-profile-map` with `entity-shard-auditor` helper scaling), synthesizing the complete Relational Dossier (`reports/<chat_id>_entities/`).
 - **Prerequisite Gate:** Step B.2 is complete when `query_chat.py --check-watchdog-gate -C <chat_id>` exits with code 0. Initializing downstream checklists is programmatically blocked until this gate clears.
 
 #### Step B.3: Life Spheres Baseline Investigation (Delegated to `sphere-supervisor`)
-- **Mandatory Supervisory Delegation:** The Main Coordinator delegates Step B.3 entirely to the **Life Spheres Supervisor** (`sphere-supervisor`, `Model: "flash"`).
+- **Mandatory Supervisory Delegation:** The Main Coordinator delegates Step B.3 entirely to the **Life Spheres Supervisor** (`sphere-supervisor`, `Model: "inherit"`).
 - Activate `life-spheres-investigation` skill.
 - The Supervisor initializes `checklist.py -C <chat_id> --init`, partitions the 6 life spheres (A–F) across parallel `life-sphere-investigator` subagents, tracks progress via `checklist.py --status`, and ensures each investigator directly resolves criteria in `checklist.py` and drafts its modular chapter section (`reports/<chat_id>_sections/05_<sphere_letter>_<canonical_name>.md`). Workers return strictly ultra-compact status handshakes.
 - **Direct Worker Persistence & 1:N Evidence Invariant:** In Phase 3 and Phase 4, workers directly persist discovered facts and their supporting quote cascades to SQLite (`query_chat.py --record-fact` with multiple `--quote` flags). System-1 Decider automatically corroborates incoming facts against existing domain facts via dynamic `choice`, attaching new quotes to existing `fact_id`s without creating duplicate entries. Workers return only lightweight status receipts to their supervisors to prevent supervisor prompt bloat.
@@ -98,7 +98,7 @@ When a chat is updated with new messages or threads:
 - Completing the 50 spheres establishes the empirical psychological baseline.
 
 #### Step B.4: Subagent Thread Delta Audit & Evidence Curation (Delegated to `thread-supervisor`)
-- **Mandatory Supervisory Delegation:** The Main Coordinator delegates Step B.4 entirely to the **Thread Audit Supervisor** (`thread-supervisor`, `Model: "flash"`).
+- **Mandatory Supervisory Delegation:** The Main Coordinator delegates Step B.4 entirely to the **Thread Audit Supervisor** (`thread-supervisor`, `Model: "inherit"`).
 - Activate `subagent-thread-delta-audit` skill.
 - Init: `python3 project/scripts/thread_checklist.py --init -C <chat_id>`.
 - The Supervisor exports the delta manifest, executes automated System-1 delta triage (`--auto-triage-delta`) or coordinates parallel worker sweeps in batches of 12–15 threads (avoiding micro-sharding), resolves redundant threads via `thread_checklist.py --resolve-redundant`, dispatches `forensic-thread-investigator` for novel anomalies, and coordinates `evidence-curator` to route findings and propose dynamic custom sections. Workers return strictly ultra-compact status handshakes.
@@ -118,7 +118,7 @@ python3 project/scripts/checklist.py --check -C <chat_id>
    Incorporate approved custom sections into the chapter drafting roadmap for Step B.6.
 
 #### Step B.6: Diagnostic Frameworks & Modular Dossier Assembly (Delegated to `dossier-supervisor`)
-- **Mandatory Supervisory Delegation:** Following gate clearance in Step B.5, the Main Coordinator delegates Step B.6 entirely to the **Dossier Assembly Supervisor** (`dossier-supervisor`, `Model: "flash"`), passing `chat_id`, subject identifier, and approved custom sections.
+- **Mandatory Supervisory Delegation:** Following gate clearance in Step B.5, the Main Coordinator delegates Step B.6 entirely to the **Dossier Assembly Supervisor** (`dossier-supervisor`, `Model: "inherit"`), passing `chat_id`, subject identifier, and approved custom sections.
 - Activate `forensic-personality-frameworks` and `dossier-report-assembly` skills.
 - **Pure Closed Synthesis Invariant:** Stage 6 operates strictly upon pre-verified database facts (`discovered_facts`, `cluster_facts.py`, `--export-chapter-evidence`). Drafters and supervisors are strictly prohibited from executing exploratory searches or chat context queries (`query_chat.py --around`, `-t`, `-s`, `--semantic`).
 - The Supervisor dispatches parallel `chapter-drafter` supervisors (which coordinate `subsection-drafter` workers under the 20-fact clustering rule via `cluster_facts.py` and assemble chapters via `stitch_chapter.py`), integrates pre-synthesized Life Sphere sections (`reports/<subject>_sections/05_*`), drafts the Concluding Summary Matrix (`08_matrix.md`), executes editorial QA, and compiles the final deliverable via `assemble_report.py --check-gates`.

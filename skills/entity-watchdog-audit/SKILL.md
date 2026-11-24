@@ -51,7 +51,7 @@ To maximize throughput while eliminating duplicate registrations and character c
    This automatically forms 2–3 candidate clusters based on shared thread co-occurrence and role match, while highlighting `high_conflation_risks` to prevent accidental merges ($K=1$ vs $K \ge 2$).
 
 ### Step 3: Dynamic Parallel Investigator Dispatch on Clusters
-The Supervisor invokes parallel `entity-investigator` subagents (`Model: "flash"`), dynamically scaled to the number of candidate clusters without artificial limits or wave batching:
+The Supervisor invokes parallel `entity-investigator` subagents (`Model: "inherit"`), dynamically scaled to the number of candidate clusters without artificial limits or wave batching:
 - Each worker receives one specific character cluster (2–3 candidates) with explicit candidate-to-thread mappings (e.g. from `--suggest-clusters`) and associated thread IDs.
 - **Strict Assigned-Threads Boundary:** Workers are strictly confined to their assigned thread IDs. Global vector/semantic queries (`--semantic`), unconstrained keyword digging (`-s`), and unconstrained candidate extractions (`--candidates` without `-ts`) across unrelated threads are strictly prohibited.
 - **Rapid Snippet Reconnaissance Protocol:** Workers execute a single initial call:

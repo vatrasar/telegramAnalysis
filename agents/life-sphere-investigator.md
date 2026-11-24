@@ -3,7 +3,7 @@ name: life-sphere-investigator
 description: Investigates clusters of life spheres in isolated sandboxes using vector and lexical search, updating checklist.py.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 ---
 
@@ -141,7 +141,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter
 - **If `SINGLE_WORKER` ($\le 15$ threads):** In accordance with the global batch rule, investigate directly across these threads without invoking subagents (Steps 1–6).
 - **If `SPLIT_REQUIRED` ($> 15$ threads, exceeding global researcher limit):**
   1. Do NOT dump all threads into your context.
-  2. Launch worker subagents in parallel (`TypeName: "forensic-thread-investigator"`, `Model: "flash"`), assigning one chronological shard conforming to the global batch size (up to 15 threads) to each worker.
+  2. Launch worker subagents in parallel (`TypeName: "forensic-thread-investigator"`, `Model: "inherit"`), assigning one chronological shard conforming to the global batch size (up to 15 threads) to each worker.
   3. Workers return anchored quotes `[#ID | YYYY-MM-DD]` and observed behavioral dynamics.
   4. Use the returned shard summaries to update your checklist criteria and draft the chapter section in Step 7 without context degradation.
 

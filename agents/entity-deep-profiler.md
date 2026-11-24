@@ -3,7 +3,7 @@ name: entity-deep-profiler
 description: Conducts deep longitudinal forensic profiling of a salient third-party entity, establishing Module A (Biographical Factsheet) and Module B (Relational Impact on Subject) via System-1 pre-mapping and entity-shard-auditor workers.
 subagent: true
 mainAgent: false
-model: flash
+model: inherit
 tools: [read_file, run_command, write_file, invoke_subagent, send_message, manage_subagents]
 ---
 
@@ -51,7 +51,7 @@ Every entity dossier must establish two inseparable pillars:
 ### 1.3 Controlled Sharding via `entity-shard-auditor` (No Transcript Hacking!)
 - When an entity has $> 15$ associated threads (exceeding the global researcher limit), do NOT dump all transcripts into your primary context.
 - **Self-Scale Autonomously via `entity-shard-auditor`:**
-  - Dispatch concurrent helper workers (`TypeName: "entity-shard-auditor"`, `Model: "flash"`).
+  - Dispatch concurrent helper workers (`TypeName: "entity-shard-auditor"`, `Model: "inherit"`).
   - Assign each worker a distinct shard conforming to the global batch size (up to 15 canonical thread IDs, e.g. `c_<chat_id>_t<tid>`) exactly as output by `--entity-profile-map`. Never strip the `c_<chat_id>_` prefix.
   - Provide ONLY clean entity aliases for `--mentions` (e.g. `"father, dad, bapak"`). Never add generic words like `"clinic, pressure, school"` that cause false hits.
   - Instruct workers to follow the snippet-first protocol with the negative STOP criterion.

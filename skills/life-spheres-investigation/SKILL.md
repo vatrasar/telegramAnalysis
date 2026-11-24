@@ -16,7 +16,7 @@ This skill defines the operational workflow, two-tier delegation structure, fore
 Longitudinal chat archives contain rich behavioral evidence across 6 life spheres (50 standardized criteria). To conduct a thorough, high-throughput investigation without context exhaustion or stranded findings:
 
 1. **Two-Tier Delegation Structure:**
-   - **Sphere Supervisor (`sphere-supervisor`):** Autonomously coordinates Step B.3, verifies the Watchdog Gate, initializes `checklist.py`, allocates the 6 life spheres (A–F) across dedicated parallel subagents (`life-sphere-investigator`, `Model: "flash"`), routes cross-sphere serendipity, and enforces gate clearance.
+   - **Sphere Supervisor (`sphere-supervisor`):** Autonomously coordinates Step B.3, verifies the Watchdog Gate, initializes `checklist.py`, allocates the 6 life spheres (A–F) across dedicated parallel subagents (`life-sphere-investigator`, `Model: "inherit"`), routes cross-sphere serendipity, and enforces gate clearance.
    - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`05_*`).
 2. **System-1 Pre-Mapping & Informed Autonomy:**
    - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are checked first. System-1 multi-label categorization (`covered_spheres`) directs investigators straight to relevant dialogues, avoiding blind full-archive search.
