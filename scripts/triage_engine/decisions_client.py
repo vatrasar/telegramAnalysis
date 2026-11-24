@@ -242,6 +242,8 @@ def call_openrouter_decisions(
             if sphere_res["covered_spheres"]:
                 notes_parts.append(f"Spheres: {sphere_res['covered_spheres']}")
                 reason_parts.append(f"spheres:{sphere_res['covered_spheres']}")
+            if sphere_res["covered_subsections"]:
+                notes_parts.append(f"Subsections: {sphere_res['covered_subsections']}")
 
             return {
                 "escalate": 1 if should_escalate else 0,
@@ -259,7 +261,10 @@ def call_openrouter_decisions(
                 "is_acute_vulnerability_or_breakdown": is_acute_vulnerability_or_breakdown,
                 "articulates_stance_or_preference": articulates_stance_or_pref,
                 "covered_spheres": sphere_res["covered_spheres"],
+                "covered_sections": sphere_res["covered_sections"],
+                "covered_subsections": sphere_res["covered_subsections"],
                 "sphere_scores": sphere_res["sphere_scores"],
+                "subsection_scores": sphere_res["subsection_scores"],
                 "evidence_quote": sphere_res["evidence_quote"],
                 "evidence_span_start": sphere_res["evidence_span_start"],
                 "evidence_span_end": sphere_res["evidence_span_end"],
@@ -401,7 +406,10 @@ def call_openrouter_chat_completions(
                 "mentions_third_party": 1 if mentions_third_party else 0,
                 "articulates_stance_or_preference": 1 if articulates_stance else 0,
                 "covered_spheres": str(parsed.get("covered_spheres", "")).strip().upper(),
+                "covered_sections": "[]",
+                "covered_subsections": "",
                 "sphere_scores": "{}",
+                "subsection_scores": "{}",
                 "evidence_quote": str(parsed.get("evidence_quote", "")).strip(),
                 "evidence_span_start": None,
                 "evidence_span_end": None,

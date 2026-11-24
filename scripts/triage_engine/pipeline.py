@@ -119,9 +119,10 @@ def run_triage(
                  is_atypical, interlocutor_surprised, emotional_peak, is_advice_seeking, mentions_third_party,
                  is_relational_conflict, is_medical_or_grief_crisis, is_bizarre_or_boundary_violation,
                  is_acute_vulnerability_or_breakdown, articulates_stance_or_preference,
-                 covered_spheres, sphere_scores, evidence_quote, evidence_span_start, evidence_span_end,
+                 covered_spheres, covered_sections, covered_subsections, sphere_scores, subsection_scores,
+                 evidence_quote, evidence_span_start, evidence_span_end,
                  anomaly_notes, raw_response, triaged_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     result["thread_id"],
                     result["chat_id"],
@@ -141,7 +142,10 @@ def run_triage(
                     result.get("is_acute_vulnerability_or_breakdown", 0),
                     result.get("articulates_stance_or_preference", 0),
                     result.get("covered_spheres", ""),
+                    result.get("covered_sections", "[]"),
+                    result.get("covered_subsections", ""),
                     result.get("sphere_scores", "{}"),
+                    result.get("subsection_scores", "{}"),
                     result.get("evidence_quote", ""),
                     result.get("evidence_span_start", None),
                     result.get("evidence_span_end", None),
