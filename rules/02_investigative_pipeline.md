@@ -110,7 +110,7 @@ python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
 python3 project/scripts/thread_checklist.py --check -C <chat_id>
 python3 project/scripts/checklist.py --check -C <chat_id>
 ```
-1. **Lean Coordinator Handshake:** Main Coordinator verifies exit code 0 across all three gates. Manual markdown compilation of intermediate snapshots (`facts_snapshot.md`) by the Coordinator is eliminated—all verified facts, behavioral metrics, and cast entities are already persisted in `discovered_facts` and `chat_entities` for `dossier-supervisor` and downstream chapter drafters to query directly via CLI.
+1. **Lean Coordinator Handshake & Late-Discovery Escalation:** Main Coordinator verifies exit code 0 across all three gates. If `--check-watchdog-gate` exits with code 1 due to late-stage candidate entities staged during Step B.4 (`forensic-thread-investigator`), the Coordinator dispatches `entity-supervisor` to resolve `--pending-entities` (`--approve-entity` / `--merge-entity` / `--reject-entity`) and re-run `--conflation-audit` until `--check-watchdog-gate` exits 0, before proceeding to Step B.6. Manual markdown compilation of intermediate snapshots (`facts_snapshot.md`) by the Coordinator is eliminated—all verified facts, behavioral metrics, and cast entities are already persisted in `discovered_facts` and `chat_entities` for `dossier-supervisor` and downstream chapter drafters to query directly via CLI.
 2. **Review Proposed Custom Sections:** Main Coordinator reviews custom sections registered by the curator:
    ```bash
    python3 project/scripts/thread_checklist.py -C <chat_id> --list-custom-sections

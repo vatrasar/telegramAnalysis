@@ -80,6 +80,10 @@ After identifying and documenting the primary anomaly in a thread, you MUST NOT 
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> --entities
   ```
+- **Staging-Only Authority for Late Entity Discoveries:** You are strictly forbidden from calling `--register-entity` (direct production writes to `chat_entities`). If an unmapped third-party individual is discovered, stage them into `staging_entities` for `entity-supervisor` review:
+  ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <thread_id>
+  ```
 
 ### 1.6 Strict Quote Anchoring Standard
 - Every evidence turn MUST be cited with an exact, anchored timestamp tag:
@@ -191,7 +195,8 @@ python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> -
    ```
 
 ### Step 5: Report Completion to Coordinator
-Return a concise 3-sentence confirmation:
-- Anomaly verified and documented,
+Return a concise, ultra-compact handshake ($\le 5$ lines):
+- Anomaly verified and documented (`<thread_id>`),
 - Result of the Adversarial Anomaly Post-Check,
-- Anchored quote IDs recorded.
+- Anchored quote IDs recorded,
+- `NEW ENTITIES STAGED: <N or None>`.

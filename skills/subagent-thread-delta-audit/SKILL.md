@@ -96,11 +96,11 @@ Invoke the custom Antigravity subagent using `invoke_subagent`:
   3. Extract 2-4 key anchored quotes in [#ID | YYYY-MM-DD] format.
   4. Adversarial Post-Check:
      python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<primary_finding>"
-  5. If any unmapped third-party individual or relational figure is introduced, register them:
-     python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Name/Role>" --role "<Role>" --desc "<Context>"
+  5. If any unmapped third-party individual or relational figure is introduced, stage them into `staging_entities` (NEVER call `--register-entity` directly):
+     python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context>" --source-thread <thread_id>
   6. Update the thread checklist status directly in SQLite:
      python3 project/scripts/thread_checklist.py -C <chat_id> --update <thread_id> --set-status completed --findings "<Dynamics>" --quotes "<Anchored quotes>" --tags "<Tags>"
-  7. Database-First Handshake: Return strictly an ultra-compact status handshake (<= 5 lines, <= 150 tokens) referencing thread_id, recorded findings summary, and status. DO NOT dump narrative essays or raw dialogue transcripts into the conversation.
+  7. Database-First Handshake: Return strictly an ultra-compact status handshake (<= 5 lines, <= 150 tokens) referencing thread_id, recorded findings summary, any staged entities (`NEW ENTITIES STAGED: <N or None>`), and status. DO NOT dump narrative essays or raw dialogue transcripts into the conversation.
   ```
 
 ---
