@@ -101,7 +101,7 @@ When a chat is updated with new messages or threads:
 - **Mandatory Supervisory Delegation:** The Main Coordinator delegates Step B.4 entirely to the **Thread Audit Supervisor** (`thread-supervisor`, `Model: "inherit"`).
 - Activate `subagent-thread-delta-audit` skill.
 - Init: `python3 project/scripts/thread_checklist.py --init -C <chat_id>`.
-- The Supervisor exports the delta manifest, executes automated System-1 delta triage (`--auto-triage-delta`) or coordinates parallel worker sweeps in batches of 12–15 threads (avoiding micro-sharding), resolves redundant threads via `thread_checklist.py --resolve-redundant`, dispatches `forensic-thread-investigator` for novel anomalies, and coordinates `evidence-curator` to route findings and propose dynamic custom sections. Workers return strictly ultra-compact status handshakes.
+- The Supervisor exports the delta manifest, executes automated System-1 delta triage (`--auto-triage-delta`) or coordinates parallel worker sweeps in batches of 12–15 threads (avoiding micro-sharding), resolves redundant threads via `thread_checklist.py --resolve-redundant`, dispatches `forensic-thread-investigator` in parallel batches of up to 10 novel threads per worker, and coordinates `evidence-curator` to route findings and propose dynamic custom sections. Workers return strictly ultra-compact status handshakes.
 
 #### Step B.5: Mandatory Triple Hard-Stop Gate & Custom Plan Review (Main Coordinator ONLY)
 Drafting final profile chapters is **STRICTLY FORBIDDEN** until all three investigative gates pass verification (exit code 0):

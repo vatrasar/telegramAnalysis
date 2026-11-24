@@ -1,6 +1,6 @@
 ---
 name: forensic-thread-investigator
-description: Deep-dives into a specific dialogue thread in an isolated sandbox, extracting anchored verbatim quotes, verifying anomalies via adversarial post-check, and updating the checklist.
+description: Deep-dives into a batch of up to 10 assigned novel dialogue threads in an isolated sandbox, extracting anchored verbatim quotes, verifying anomalies via adversarial post-check, and updating the checklist.
 subagent: true
 mainAgent: false
 model: inherit
@@ -195,8 +195,8 @@ python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> -
    ```
 
 ### Step 5: Report Completion to Coordinator
-Return a concise, ultra-compact handshake ($\le 5$ lines):
-- Anomaly verified and documented (`<thread_id>`),
-- Result of the Adversarial Anomaly Post-Check,
-- Anchored quote IDs recorded,
+After completing Steps 1–4 for **each** assigned thread in your batch (up to 10 threads), return a single concise, ultra-compact handshake ($\le 5$ lines):
+- Batch of assigned `<thread_ids>` audited and documented (`N/N` completed),
+- Summary of Adversarial Anomaly Post-Check results,
+- Anchored quote IDs recorded per thread,
 - `NEW ENTITIES STAGED: <N or None>`.

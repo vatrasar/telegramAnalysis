@@ -70,20 +70,22 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --status
 
 ---
 
-## 3. Phase 2: Forensic Deep Dive Subagent (Per Novel Thread)
+## 3. Phase 2: Forensic Deep Dive Subagents (Up to 10 Novel Threads per Worker)
 
-For each thread identified in `novel` (typically 5–12 threads):
+Partition all `novel` threads into batches of **up to 10 threads per worker** (1 worker if $\le 10$ novel threads; multiple parallel workers if $> 10$):
 
-### Step 2.1: Launch Deep Dive Subagent
-Invoke the custom Antigravity subagent using `invoke_subagent`:
+### Step 2.1: Launch Deep Dive Subagent(s)
+Invoke custom Antigravity subagent(s) in parallel using `invoke_subagent`:
 - **TypeName:** `forensic-thread-investigator`
-- **Role:** `Forensic Thread Investigator`
+- **Role:** `Forensic Thread Investigator (<batch_id>)`
 - **Model:** `inherit`
 - **Prompt Structure:**
   ```text
-  Perform an exhaustive forensic audit on thread <thread_id> for chat <chat_id>.
+  Perform an exhaustive forensic audit on the following batch of novel threads (up to 10):
+  <thread_list with Spotter Epicenter Anchors (#<anchor_id>) if present>
+  for chat <chat_id>.
 
-  EXECUTION INSTRUCTIONS:
+  EXECUTION INSTRUCTIONS (repeat for each assigned thread in your batch):
   1. Spotter-Guided Sniper Reconnaissance & Autonomous Escalation:
      If a Spotter Epicenter Anchor (#<anchor_id>) was identified by System 1 delta triage, begin by inspecting the epicenter directly:
      python3 project/scripts/query_chat.py -C <chat_id> --around <anchor_id> -n 5
