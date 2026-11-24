@@ -214,7 +214,7 @@ Once the complete entity registry is established and the Watchdog Gate is resolv
 #### Step 6: Salience Screening & Queue Formation
 Inspect the complete list of registered entities (`query_chat.py -C <chat_id> --entities`).
 - **Separate Interlocutor Dyad from Third Parties:**
-  1. **The Interlocutor (Rozmówca w czacie):** Dispatch the dedicated **`interlocutor-dyad-profiler`** subagent (`Model: "flash"`). It utilizes `--interlocutor-grounding` and `--dyad-episodes` to synthesize the reality-grounded `reports/<chat_id>_entities/Interlocutor_Dyad.md`.
+  1. **The Interlocutor (Rozmówca w czacie):** Dispatch the dedicated **`interlocutor-dyad-profiler`** subagent (`Model: "flash"`). It executes the unified macro-metrics and grounding query (`--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`), synthesizes `reports/<chat_id>_entities/Interlocutor_Dyad.md`, and persists structured macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, and burning days) into `discovered_facts` with targeted downstream routing (`target_agent`).
   2. **Third-Party Salient Figures Belonging to the Subject:**
      - Core Family & Relatives: Parents, siblings, domestic caregivers.
      - Romantic Sphere: Ex-partners, current interests, all prospective arranged suitors / matrimonial candidates.

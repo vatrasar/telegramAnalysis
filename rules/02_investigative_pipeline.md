@@ -66,8 +66,8 @@ When a chat is updated with new messages or threads:
 
 ### 3.3 Profiling Execution Workflow
 
-#### Step B.1: Macro-Reconnaissance, System-1 Triage & Batch Enrichment
-1. **Quantitative Baselines:** Run `query_chat.py -C <chat_id> --stats --gaps`, `--timeline`, `--burning-days`.
+#### Step B.1: Lean Macro-Reconnaissance, System-1 Triage & Batch Enrichment
+1. **Database & Triage Verification:** Main Coordinator runs lightweight verification of database presence and triage status (`query_chat.py -C <chat_id> --triage-status`). Detailed macro-communication metrics and behavioral fact derivation are delegated to `interlocutor-dyad-profiler` in Step B.2 to keep Coordinator context lean.
 2. **Salience Radars & Multi-Label Sphere Pre-Mapping:** System-1 triage (`triage_threads.py`) evaluates threads via discrete binary propositions (`noul`), tagging multi-label life spheres (`covered_spheres: A-F`) and extracting verbatim evidence anchors (`locate`).
 3. **Batch Enrichment:** Main Coordinator executes enrichment on flagged threads:
    ```bash
@@ -84,7 +84,7 @@ When a chat is updated with new messages or threads:
   - **Strict Prohibition on Late Batching:** Deferring entity registrations to the end of a multi-thread audit causes severe memory buffer overflow, attention degradation, and dropped entities across long horizons.
 - Activate `entity-watchdog-audit` skill and invoke the **Entity Registry Supervisor** (`entity-supervisor`, `Model: "flash"`):
   - Manages automated System-1 candidate screening (`--triage-candidates-system1`), parallel snippet investigation (`entity-investigator`), thread audit caching (`--record-thread-audit`), fact persistence (`--record-facts-batch`), entity registration (`--register-entity`), and anti-conflation audits (`--conflation-audit`).
-  - Oversees parallel deep relational profiling across salient figures (dispatching `interlocutor-dyad-profiler` for the central dyad via `--interlocutor-grounding` and `--dyad-episodes`, and `entity-deep-profiler` for third parties via `--entity-profile-map` with `entity-shard-auditor` helper scaling), synthesizing the complete Relational Dossier (`reports/<chat_id>_entities/`).
+  - Oversees parallel deep relational profiling across salient figures (dispatching `interlocutor-dyad-profiler` for the central dyad via `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes` to synthesize `reports/<chat_id>_entities/Interlocutor_Dyad.md` and persist targeted macro-behavioral facts into `discovered_facts`, and `entity-deep-profiler` for third parties via `--entity-profile-map` with `entity-shard-auditor` helper scaling), synthesizing the complete Relational Dossier (`reports/<chat_id>_entities/`).
 - **Prerequisite Gate:** Step B.2 is complete when `query_chat.py --check-watchdog-gate -C <chat_id>` exits with code 0. Initializing downstream checklists is programmatically blocked until this gate clears.
 
 #### Step B.3: Life Spheres Baseline Investigation (Delegated to `sphere-supervisor`)
@@ -103,15 +103,14 @@ When a chat is updated with new messages or threads:
 - Init: `python3 project/scripts/thread_checklist.py --init -C <chat_id>`.
 - The Supervisor exports the delta manifest, executes automated System-1 delta triage (`--auto-triage-delta`) or coordinates parallel worker sweeps in batches of 12–15 threads (avoiding micro-sharding), resolves redundant threads via `thread_checklist.py --resolve-redundant`, dispatches `forensic-thread-investigator` for novel anomalies, and coordinates `evidence-curator` to route findings and propose dynamic custom sections. Workers return strictly ultra-compact status handshakes.
 
-#### Step B.5: Mandatory Triple Hard-Stop Gate, Fact Blackboard & Custom Plan Review (Main Coordinator ONLY)
+#### Step B.5: Mandatory Triple Hard-Stop Gate & Custom Plan Review (Main Coordinator ONLY)
 Drafting final profile chapters is **STRICTLY FORBIDDEN** until all three investigative gates pass verification (exit code 0):
 ```bash
 python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
 python3 project/scripts/thread_checklist.py --check -C <chat_id>
 python3 project/scripts/checklist.py --check -C <chat_id>
 ```
-1. **Fact Blackboard Generation:** Compile a dense, structured fact snapshot: `reports/<chat_id>_facts_snapshot.md` containing metrics, timeline anchors, and the Cast of Characters (`query_chat.py -C <chat_id> --entities`, `--descriptors`).
-   - *Character Threshold Rule:* If $\le 50$ characters, list all with 1-line verified role/descriptor. If $> 50$, list the most salient characters and add an explicit truncation disclaimer referencing `chat_entities`.
+1. **Lean Coordinator Handshake:** Main Coordinator verifies exit code 0 across all three gates. Manual markdown compilation of intermediate snapshots (`facts_snapshot.md`) by the Coordinator is eliminated—all verified facts, behavioral metrics, and cast entities are already persisted in `discovered_facts` and `chat_entities` for `dossier-supervisor` and downstream chapter drafters to query directly via CLI.
 2. **Review Proposed Custom Sections:** Main Coordinator reviews custom sections registered by the curator:
    ```bash
    python3 project/scripts/thread_checklist.py -C <chat_id> --list-custom-sections
