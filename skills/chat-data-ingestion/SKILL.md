@@ -27,7 +27,7 @@ Activate this skill whenever:
 - Rebuilding or refreshing an analytical database (`chat.db`).
 - Generating semantic vector embeddings (`vector_indexer.py --index`).
 - Running the System-1 thread triage engine (`triage_threads.py`).
-- Writing direct, custom SQLite SQL queries against tables in `chat.db`.
+- Inspecting the `chat.db` SQLite schema reference (all queries and updates MUST use the sanctioned CLI toolchain, never ad-hoc SQL).
 
 ---
 
@@ -101,7 +101,7 @@ The ingestion engine resolves concurrent discussions using **Reply-Anchored Thre
 
 ## 6. Complete SQLite Database Schema Reference
 
-When executing direct SQL queries against `chat.db`:
+Reference schema for `chat.db` (access and mutate strictly via the sanctioned CLI scripts — never ad-hoc SQL):
 
 ### `chats` Table (Catalog of all indexed contacts / conversations)
 - `chat_id` (TEXT PRIMARY KEY): Unique chat slug (e.g. `c_11111` or `c_mama`).
@@ -175,6 +175,58 @@ When executing direct SQL queries against `chat.db`:
 - `evidence_msg_ids` (TEXT): Anchors demonstrating plurality or singleton identity.
 - `needs_recheck` (INTEGER DEFAULT 0): Automatically set to 1 on chat file manifest refresh.
 - `audited_at` (TEXT ISO8601).
+
+### `staging_entities` Table (Worker-Proposed Entities Awaiting Supervisor Review)
+- `staging_id` (INTEGER PRIMARY KEY AUTOINCREMENT): Staging proposal ID.
+- `chat_id` (TEXT NOT NULL): Scoped conversation stream.
+- `proposed_name` (TEXT NOT NULL): Candidate name or alias.
+- `proposed_role` (TEXT): Candidate relational role.
+- `anchors`, `context_notes` (TEXT): Supporting quote anchors and context.
+- `source_thread_id` (TEXT): Originating thread ID.
+- `proposed_by` (TEXT NOT NULL DEFAULT `'entity-investigator'`): Submitting worker.
+- `status` (TEXT NOT NULL DEFAULT `'pending'`): `pending`, `approved`, `merged`, `rejected`.
+- `reviewed_at`, `resolution_notes`, `created_at` (TEXT).
+
+### `thread_entity_audit` Table (Incremental Delta Entity Scan State)
+- `thread_id` (TEXT PRIMARY KEY): Audited thread ID.
+- `chat_id` (TEXT NOT NULL): Scoped conversation stream.
+- `status` (TEXT NOT NULL): Audit resolution status.
+- `last_known_count` (INTEGER DEFAULT 0), `probability` (REAL), `notes` (TEXT).
+- `audited_at` (TEXT NOT NULL).
+
+### `inspected_threads` Table (Cross-Stage Thread Audit Cache)
+- `chat_id` (TEXT NOT NULL), `thread_id` (TEXT NOT NULL): `PRIMARY KEY (chat_id, thread_id)`.
+- `inspected_by` (TEXT NOT NULL), `stage` (TEXT NOT NULL).
+- `findings_summary`, `thematic_tags`, `covered_spheres` (TEXT).
+- `coverage` (TEXT DEFAULT `'full'`), `entities_detected`, `unresolved_pronouns` (TEXT).
+- `inspected_at` (TEXT NOT NULL).
+
+### `discovered_facts` Table (Verified Psychological & Biographical Facts)
+- `fact_id` (INTEGER PRIMARY KEY AUTOINCREMENT): Unique fact ID.
+- `chat_id` (TEXT NOT NULL), `thread_id` (TEXT), `anchor_msg_id` (INTEGER).
+- `category` (TEXT NOT NULL), `sphere_id` (TEXT), `target_agent` (TEXT), `subject` (TEXT DEFAULT `''`).
+- `fact_summary` (TEXT NOT NULL), `verbatim_quote` (TEXT NOT NULL).
+- `discovered_by` (TEXT), `created_at` (TEXT NOT NULL).
+
+### `fact_quotes` Table (1:N Corroborating Quote Cascades for Facts)
+- `quote_id` (INTEGER PRIMARY KEY AUTOINCREMENT): Unique quote ID.
+- `fact_id` (INTEGER NOT NULL REFERENCES `discovered_facts(fact_id)` ON DELETE CASCADE).
+- `chat_id` (TEXT NOT NULL), `thread_id` (TEXT), `msg_id` (INTEGER NOT NULL).
+- `sender`, `timestamp` (TEXT), `verbatim_quote` (TEXT NOT NULL).
+- `evidence_role` (TEXT DEFAULT `'core_evidence'`), `created_at` (TEXT NOT NULL).
+
+### `custom_report_sections` Table (Curator-Proposed Dynamic Chapters)
+- `section_id` (INTEGER PRIMARY KEY AUTOINCREMENT): Unique section ID.
+- `chat_id` (TEXT NOT NULL), `section_title` (TEXT NOT NULL).
+- `section_type` (TEXT NOT NULL DEFAULT `'chapter'`), `target_filename` (TEXT NOT NULL).
+- `rationale` (TEXT NOT NULL), `suggested_target_agent` (TEXT NOT NULL DEFAULT `'chapter-drafter'`).
+- `associated_threads`, `key_quotes` (TEXT).
+- `status` (TEXT NOT NULL DEFAULT `'pending'`), `created_at` (TEXT NOT NULL).
+
+### `report_citations` Table (Stage 6 Citation Tracking)
+- `citation_id` (INTEGER PRIMARY KEY AUTOINCREMENT): Unique citation record ID.
+- `chat_id` (TEXT NOT NULL), `anchor_msg_id` (INTEGER NOT NULL).
+- `chapter` (TEXT NOT NULL), `section_file` (TEXT), `created_at` (TEXT NOT NULL).
 
 ---
 
