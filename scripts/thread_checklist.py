@@ -354,7 +354,7 @@ def main():
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(f"[✓] Proposed custom report section #{res['section_id']}: \"{res['section_title']}\"")
-            print(f"    Target File:  reports/<subject>_sections/{res['target_filename']}")
+            print(f"    Target File:  reports/{chat_id}_sections/{res['target_filename']}")
             print(f"    Drafter:      {res['suggested_target_agent']}")
             print(f"    Rationale:    {res['rationale']}")
         sys.exit(0)
@@ -389,7 +389,7 @@ def main():
                 print(f"\n--- MATCHED CORROBORATING THREADS & QUOTES ---")
                 for s_id, s_data in res.get("matches_by_section", {}).items():
                     print(f"  • Section #{s_id:02d}: \"{s_data['title']}\"")
-                    print(f"    Target File:  reports/<subject>_sections/{s_data['filename']}")
+                    print(f"    Target File:  reports/{chat_id}_sections/{s_data['filename']}")
                     tids = s_data['matched_threads']
                     print(f"    Matched:      {len(tids)} threads: {', '.join(tids) if tids else 'None'}")
                     quotes = s_data['extracted_quotes']

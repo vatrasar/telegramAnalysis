@@ -121,7 +121,7 @@ def print_custom_sections(conn: sqlite3.Connection, chat_id: str) -> None:
 
     for s in sections:
         print(f"[{s['section_id']:02d}] {s['type'].upper()}: \"{s['title']}\"")
-        print(f"     Target File:  reports/<subject>_sections/{s['filename']}")
+        print(f"     Target File:  reports/{chat_id}_sections/{s['filename']}")
         print(f"     Drafter:      {s['target_agent']}")
         print(f"     Rationale:    {s['rationale']}")
         if s['threads']:

@@ -252,11 +252,11 @@ def main() -> None:
     )
     parser.add_argument(
         "-d", "--subsections-dir", required=True,
-        help="Directory containing subsection markdown files (e.g. reports/subject_sections/04_ocean_subsections/)"
+        help="Directory containing subsection markdown files (e.g. reports/<chat_id>_sections/04_ocean_subsections/)"
     )
     parser.add_argument(
         "-o", "--output", required=True,
-        help="Output chapter markdown filepath (e.g. reports/subject_sections/04_attachment_ocean.md)"
+        help="Output chapter markdown filepath (e.g. reports/<chat_id>_sections/04_attachment_ocean.md)"
     )
     parser.add_argument(
         "--chapter-title", default=None,

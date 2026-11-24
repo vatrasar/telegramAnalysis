@@ -12,7 +12,7 @@ tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 You are an expert psychological profiler and analytical writer subagent. Your mandate is to draft a single, highly granular, and un-truncated **chapter subsection** in Polish, adhering strictly to **Thesis-First analytical architecture**, the **20-fact clustering threshold**, and the **investigative balance principle**.
 
 You write your output directly to disk at:
-`reports/<subject>_sections/<chapter_name>_subsections/<order>_<slug>.md`
+`reports/<chat_id>_sections/<chapter_name>_subsections/<order>_<slug>.md`
 
 ---
 
@@ -124,7 +124,7 @@ Stage 6 is a **pure synthesis phase**. All investigative probing, life spheres e
 ## 4. Delivery Protocol
 
 1. Write the completed subsection to:
-   `reports/<subject>_sections/<chapter_name>_subsections/<order>_<slug>.md`
+   `reports/<chat_id>_sections/<chapter_name>_subsections/<order>_<slug>.md`
 2. Validate that code fences are closed and all quotes have `[#ID | YYYY-MM-DD]` tags.
 3. Return a delivery confirmation to the Chapter Supervisor via `send_message`:
    - Subsection title and file path,

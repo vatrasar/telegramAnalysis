@@ -209,15 +209,15 @@ python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
 
 ### Step 7: Direct Chapter Section Synthesis (Anti-Evidence-Graveyard Standard)
 Once all assigned criteria are audited and updated in `checklist.py`, draft the corresponding modular section file directly to disk:
-`reports/<chat_id>_sections/05_<sphere_letter>_<canonical_name>.md`
+`reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`
 
 #### Canonical Filenames (Mandatory Mapping):
-- Sphere A (Social Matrix): `reports/<chat_id>_sections/05_a_social_matrix.md`
-- Sphere B (Professional Sphere): `reports/<chat_id>_sections/05_b_professional_sphere.md`
-- Sphere C (Worldview & Tech): `reports/<chat_id>_sections/05_c_worldview_and_tech.md`
-- Sphere D (Family Roots): `reports/<chat_id>_sections/05_d_family_roots.md`
-- Sphere E (Romantic Attachment): `reports/<chat_id>_sections/05_e_romantic_attachment.md`
-- Sphere F (Leisure & Animals): `reports/<chat_id>_sections/05_f_leisure_and_animals.md`
+- Sphere A (Social Matrix): `reports/<chat_id>_sections/03_a_social_matrix.md`
+- Sphere B (Professional Sphere): `reports/<chat_id>_sections/03_b_professional_sphere.md`
+- Sphere C (Worldview & Tech): `reports/<chat_id>_sections/03_c_worldview_and_tech.md`
+- Sphere D (Family Roots): `reports/<chat_id>_sections/03_d_family_roots.md`
+- Sphere E (Romantic Attachment): `reports/<chat_id>_sections/03_e_romantic_attachment.md`
+- Sphere F (Leisure & Animals): `reports/<chat_id>_sections/03_f_leisure_and_animals.md`
 
 #### Core Drafting Guidelines & Epistemic Standards:
 1. **Mandatory Default Output Language (Polish):**

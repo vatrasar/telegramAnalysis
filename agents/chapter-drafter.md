@@ -73,20 +73,20 @@ When assigned a chapter, identify its mandatory subsections:
 
 ### Step 1: Initialize Subsections Directory
 Create the dedicated subsections staging directory:
-`reports/<subject>_sections/<chapter_name>_subsections/`
+`reports/<chat_id>_sections/<chapter_name>_subsections/`
 
 ### Step 2: Parallel Subsection Delegation
 Dispatch a dedicated **`subsection-drafter`** (`Model: "inherit"`) for each subsection:
 * Pass the target `chat_id`, subject alias, chapter name, subsection topic, and assigned output file path:
-  `reports/<subject>_sections/<chapter_name>_subsections/<order>_<slug>.md`
+  `reports/<chat_id>_sections/<chapter_name>_subsections/<order>_<slug>.md`
 * Pass relevant fact category or subtopic keyword filter.
 
 ### Step 3: Automated Chapter Stitching & Duplicate QA
 Once all subsection drafters report completion, execute the automated chapter stitcher with System-1 epistemic audit:
 ```bash
 python3 project/scripts/stitch_chapter.py \
-  -d reports/<subject>_sections/<chapter_name>_subsections/ \
-  -o reports/<subject>_sections/<chapter_filename>.md \
+  -d reports/<chat_id>_sections/<chapter_name>_subsections/ \
+  -o reports/<chat_id>_sections/<chapter_filename>.md \
   --chapter-title "<Full Chapter Title in Polish>" \
   --audit-epistemic
 ```
@@ -104,6 +104,6 @@ Inspect the stitched chapter and subsection drafts against non-negotiable criter
 
 ### Step 5: Delivery to Dossier Supervisor
 Return a concise delivery receipt:
-* Output file path (`reports/<subject>_sections/<chapter_filename>.md`),
+* Output file path (`reports/<chat_id>_sections/<chapter_filename>.md`),
 * Subsection count and total word count,
 * Confirmation of substantive evidence alignment, citation review, and clean coherence check.

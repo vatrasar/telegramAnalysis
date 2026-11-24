@@ -14,7 +14,7 @@ This skill defines the complete document architecture, chapter templates, markdo
 ## 1. Overview
 
 A full personality profile is an extensive, multi-chapter document. To prevent context window exhaustion during generation and ensure structural consistency:
-1. Profiles are drafted modularly into section files (`reports/<subject>_sections/`).
+1. Profiles are drafted modularly into section files (`reports/<chat_id>_sections/`).
 2. Final compilation is automated via `assemble_report.py`.
 3. Standardized Markdown schemas are applied for relational constellations, playbooks, and summary matrices.
 
@@ -112,12 +112,12 @@ A structured markdown synthesis table:
 To prevent context exhaustion and ensure strict quality control during deep profiling, the drafting and compilation phase (Step B.6) is orchestrated by the **Dossier Assembly Supervisor** (`dossier-supervisor`) after the Main Coordinator clears Step B.5 (Triple Hard-Stop Gate verification & custom section approval):
 
 ### Step 1: Section Roadmap Initialization
-The `dossier-supervisor` receives the target `chat_id`, subject identifier, and approved custom sections from the Main Coordinator, auditing existing modular sections (e.g. Life Spheres `05_*` from Step B.3) to establish the roadmap:
+The `dossier-supervisor` receives the target `chat_id`, subject identifier, and approved custom sections from the Main Coordinator, auditing existing modular sections (e.g. Life Spheres `03_<letter>_*` from Step B.3) to establish the roadmap:
 ```
-reports/<subject>_sections/
+reports/<chat_id>_sections/
 ├── 01_dossier.md                 # Executive summary & biographical timeline
 ├── 02_cast.md                    # Cast of characters relational constellation table
-├── 03_thematic_spheres.md        # Core life spheres (social, work, worldview, family, leisure)
+├── 03_<letter>_<name>.md         # Core life spheres (pre-synthesized in Step B.3)
 ├── 03_custom_<slug>.md           # Approved custom sections passed by Main Coordinator
 ├── 04_attachment_ocean.md        # Attachment style diagnosis & Big Five ratings
 ├── 05_tactical_playbook.md       # Tactical Communication & De-escalation Playbook (Ch. 7)
@@ -128,25 +128,25 @@ reports/<subject>_sections/
 ### Step 2: Parallel Chapter Drafting & Subsection Stitching
 The `dossier-supervisor` dispatches specialized worker subagents in parallel (`Model: "inherit"`):
 - `chapter-drafter`: Operates as the **Chapter Supervisor** for all assigned narrative, clinical, tactical, and custom chapters.
-  - Deconstruct each chapter into 4–6 modular subsections staged under `reports/<subject>_sections/<chapter_name>_subsections/`.
+  - Deconstruct each chapter into 4–6 modular subsections staged under `reports/<chat_id>_sections/<chapter_name>_subsections/`.
   - Dispatch `subsection-drafter` for each subpoint.
   - Enforce the **20-fact threshold** via `cluster_facts.py` (partitioning facts into semantic clusters when facts > 20).
   - Integrate and audit subsections using `stitch_chapter.py`:
     ```bash
     python3 project/scripts/stitch_chapter.py \
-      -d reports/<subject>_sections/<chapter_name>_subsections/ \
-      -o reports/<subject>_sections/<chapter_filename>.md \
+      -d reports/<chat_id>_sections/<chapter_name>_subsections/ \
+      -o reports/<chat_id>_sections/<chapter_filename>.md \
       --chapter-title "<Title>" \
       --audit-epistemic
     ```
 
 ### Step 3: Synthesis, QA & Gate-Checked Assembly
-1. The supervisor synthesizes the Concluding Summary Matrix (`08_matrix.md`) and audits all drafts for code fence closure, anchored citations, and absence of Mermaid/ASCII trees.
+1. The supervisor synthesizes the Concluding Summary Matrix (`07_matrix.md`) and audits all drafts for code fence closure, anchored citations, and absence of Mermaid/ASCII trees.
 2. Execute the automated assembly script:
 ```bash
 python3 project/scripts/assemble_report.py \
-  --sections-dir reports/<subject>_sections/ \
-  -o reports/<subject>_personality_analysis.md \
+  --sections-dir reports/<chat_id>_sections/ \
+  -o reports/<chat_id>_personality_analysis.md \
   --check-gates
 ```
 - The script automatically verifies all 3 investigative gates as a programmatic safety net.

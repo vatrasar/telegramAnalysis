@@ -17,7 +17,7 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
 
 1. **Two-Tier Delegation Structure:**
    - **Sphere Supervisor (`sphere-supervisor`):** Autonomously coordinates Step B.3, verifies the Watchdog Gate, initializes `checklist.py`, allocates the 6 life spheres (A–F) across dedicated parallel subagents (`life-sphere-investigator`, `Model: "inherit"`), routes cross-sphere serendipity, and enforces gate clearance.
-   - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`05_*`).
+   - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`03_*`).
 2. **System-1 Pre-Mapping & Informed Autonomy:**
    - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are checked first. System-1 multi-label categorization (`covered_spheres`) directs investigators straight to relevant dialogues, avoiding blind full-archive search.
    - **MANDATORY Extraction Snippet Protocol:** When auditing assigned threads from a shard, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, ALWAYS inspect the whole thread cohort at once using extraction-driven snippets powered by `scaledown/extract` and SQLite anchoring:
@@ -29,12 +29,12 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
      This invokes background extraction, anchors quotes in SQLite, cuts away non-relevant dialogue, and outputs dense, fact-rich snippets saving up to 70% context while preserving 100% of critical biographical milestones. Investigators escalate to full continuous dialogue (`-t <tid> --force`) ONLY if the snippet explicitly reveals that broader causal antecedents or complex narrative turns cannot be evaluated from the focused window.
 3. **Direct Chapter Section Synthesis & Database-First IPC:**
    - As soon as a sphere's criteria are audited, the investigator directly resolves items in SQLite (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`) and immediately drafts the corresponding modular report section on disk:
-     `reports/<chat_id>_sections/05_<sphere_letter>_<sphere_name>.md`
+     `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`
    - **Absolute Ban on Conversational Text Dumps:** Investigators are strictly forbidden from dumping chapter drafts, raw quotes, or analytical essays into conversational messages back to `sphere-supervisor`. The completion handshake is strictly an ultra-compact message ($\le 5$ lines, $\le 150$ tokens):
      ```text
      SPHERE AUDIT COMPLETE: Sphere <Letter> (<Name>).
      SQLITE CHECKLIST: <N>/<Total> criteria resolved via checklist.py.
-     SECTION WRITTEN: reports/<chat_id>_sections/05_<letter>_<name>.md (<size> KB).
+     SECTION WRITTEN: reports/<chat_id>_sections/03_<letter>_<name>.md (<size> KB).
      SERENDIPITY NOTED: <cross-sphere observations noted in DB or 'None'>.
      ```
    - The Supervisor monitors progress directly from SQLite via `python3 project/scripts/checklist.py -C <chat_id> --status`.
@@ -302,7 +302,7 @@ python3 project/scripts/query_chat.py --db chat.db -f <message_id> -w 5
    - If unmentioned after exhaustive audit of sphere threads: update item to `no_data`, documenting the examined sphere threads and targeted search attempts in `--notes` and `--queries`.
 6. **Direct Chapter Section Synthesis (Anti-Evidence Graveyard):**
    Immediately after auditing criteria for a sphere, the investigator writes the modular markdown section:
-   `reports/<chat_id>_sections/05_<sphere_letter>_<sphere_name>.md`
+   `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`
    Incorporate exact anchored quotes (`[#ID | YYYY-MM-DD]`), diagnostic analysis, behavioral patterns, and unfulfilled ambitions directly while context is fresh.
 7. **Run Gate Verification:** Run `python3 project/scripts/checklist.py --check -C <chat_id>`. Ensure exit code 0 before proceeding to Step B.5. The gate rejects completed items with empty notes or unverified `no_data` claims.
 
