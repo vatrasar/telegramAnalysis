@@ -48,13 +48,16 @@ python3 project/scripts/setup_config.py
 
 ## 4. Database Ingestion Pipeline
 
+> [!CAUTION]
+> **Mandatory Clean Slate Before a New Analysis:** When starting a **new** analysis on different chat data (as opposed to an incremental update of the *same* ongoing conversation), you **MUST** purge the existing SQLite database first (pass `--clean` to `db_builder.py`, which deletes the previous `chat.db`, or target a fresh isolated DB file). Never ingest a new subject/dataset into a leftover `chat.db` from a prior run, as stale messages, threads, entities, facts, checklists, and embeddings will contaminate the analysis.
+
 ### Step 4.1: Parse & Build Analytical Database (`db_builder.py`)
 ```bash
-# Standard incremental build (detects file changes via SHA-256 manifests):
-python3 project/scripts/db_builder.py rozmowy/*.json -o chat.db
-
-# Clean rebuild (purges previous messages, threads, and embeddings):
+# Clean rebuild — MANDATORY when starting a new analysis on different data (deletes existing chat.db):
 python3 project/scripts/db_builder.py rozmowy/new_chat.json -o chat.db --clean
+
+# Standard incremental build (ONLY for updating the same ongoing chat; detects changes via SHA-256 manifests):
+python3 project/scripts/db_builder.py rozmowy/*.json -o chat.db
 
 # Isolated database per subject:
 python3 project/scripts/db_builder.py rozmowy/subject.json -o chat_subject.db
@@ -233,6 +236,7 @@ Reference schema for `chat.db` (access and mutate strictly via the sanctioned CL
 ## 7. Verification Checklist
 
 Before using the generated database for analysis, verify:
+- [ ] If starting a new analysis on different data, was the previous `chat.db` purged with `--clean` (or an isolated DB created)?
 - [ ] Has `setup_config.py` returned exit code 0?
 - [ ] Did `db_builder.py` complete without errors?
 - [ ] Were dialogue threads vectorized using `vector_indexer.py --index`?
