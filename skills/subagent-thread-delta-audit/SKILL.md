@@ -143,17 +143,17 @@ If anomalous evidence reveals high-salience themes that exceed standard chapter 
      --target-agent "chapter-drafter"
    ```
 2. **Execute Automated System-1 Multi-Theme Corroboration Scan:**
-   Run the System-1 multi-theme scan across candidate threads to discover all candidate threads and anchor quotes across the longitudinal archive using `locate`:
+   Run the System-1 multi-theme scan across candidate threads to discover matching candidate threads across the longitudinal archive:
    ```bash
    python3 project/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
    ```
-   This automatically maps matching candidate threads into `custom_report_sections.associated_threads` and extracts candidate anchor quotes (`locate`) into `custom_report_sections.key_quotes`.
-   *(Epistemic Invariant: System-1 locate spans are candidate pointers ONLY; they are NEVER committed directly to `discovered_facts`.)*
+   This automatically maps matching candidate threads into `custom_report_sections.associated_threads`.
+   *(Epistemic Invariant: System-1 thread matches are candidate discovery pointers ONLY; they are NEVER committed directly to `discovered_facts`, and verbatim quotes must be extracted and audited downstream via SQLite CLI.)*
 3. **Dispatch Scoped Subagent (Strict Assigned-Threads Boundary & Mandatory Verification):**
    Dispatch a `forensic-thread-investigator` subagent (`Model: "inherit"`) for each custom section:
    - **Strict Assigned-Threads Boundary:** The worker is strictly confined to the matched threads (`--section-threads`) plus immediate adjacent boundary seams ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$).
    - **Absolute Ban on Global Searching:** Global `--semantic` queries and unconstrained `-s` across unrelated threads are strictly prohibited.
-   - **Mandatory Contextual Audit & Extraction Snippets:** The subagent audits dialogue context around locate pointers using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>" / --anomaly`), confirms evidence validity, and records verified facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6 drafting begins.
+   - **Mandatory Contextual Audit & Extraction Snippets:** The subagent audits dialogue context and extracts verbatim quotes using extraction snippets (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>" / --anomaly`), confirms evidence validity, and records verified facts into `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6 drafting begins.
 
 ---
 

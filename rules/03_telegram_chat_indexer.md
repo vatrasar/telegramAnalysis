@@ -21,30 +21,14 @@ These rules govern database access, macro-analytical exploration tools, diagnost
 
 The Main Coordinator executes the following CLI tools during session execution:
 
-### 2.1 Step B.1: Quantitative Relational Mining & Time Metrics
+### 2.1 Step B.1: Lean Database Verification & Batch Enrichment (Coordinator ONLY)
+To protect the Main Coordinator's primary context, macro-relational metrics (`--stats --gaps --timeline --burning-days`) are delegated to `interlocutor-dyad-profiler` in Step B.2, and salience radar sweeps / deep inspections are executed by subagents in Steps B.2–B.4. The Coordinator executes only:
 ```bash
-# Global baselines & dyadic breakdown:
-python3 project/scripts/query_chat.py -C "<chat_id>" --stats --gaps
+# Verify database presence and System-1 triage status:
+python3 project/scripts/query_chat.py -C "<chat_id>" --triage-status
 
-# Silence gaps & tiered initiative tracking (filter for prolonged pauses >= 7 days or >= 30 days):
-python3 project/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 7
-python3 project/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 30
-
-# Longitudinal density & crisis spike detection:
-python3 project/scripts/query_chat.py -C "<chat_id>" --timeline
-python3 project/scripts/query_chat.py -C "<chat_id>" --burning-days
-```
-
-### 2.2 Step B.1: Diagnostic Salience Radars & Batch Enrichment
-```bash
-# Salience radar sweeps (System-1 triage orientation):
-python3 project/scripts/query_chat.py -C "<chat_id>" --anomalies-only   # Interlocutor shock, call-outs, friction
-python3 project/scripts/query_chat.py -C "<chat_id>" --emotional-peaks  # Intense sadness, joy, rage
-python3 project/scripts/query_chat.py -C "<chat_id>" --advice-seeking   # Existential dilemmas, intimate confessions
-python3 project/scripts/query_chat.py -C "<chat_id>" --triaged-threads --limit 25  # Top scored salience threads
-
-# Scaledown batch enrichment (Extraction for third parties, short summaries for anomalies):
-python3 project/scripts/triage_threads.py -C <chat_id> --enrich
+# Scaledown batch enrichment (candidate entity extraction & short summaries for anomaly threads):
+python3 project/scripts/triage_threads.py -C "<chat_id>" --enrich
 ```
 
 ### 2.3 Step B.5: Programmatic Hard-Stop Gates & Fact Blackboard Inspection

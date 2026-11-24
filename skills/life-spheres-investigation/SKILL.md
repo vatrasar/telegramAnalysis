@@ -148,7 +148,7 @@ During comprehensive profiling (Mode B), every dimension in the database must tr
 
 ### Valid Item Statuses:
 - `pending`: Unexamined / audit in progress (initial state).
-- `completed`: Audited, evidence found, analyzed and documented with citations (`[#ID | YYYY-MM-DD]`). Evidence originates from System-1 triage (`covered_spheres`, `locate` quotes), pre-extracted facts, or targeted dialogue inspection/queries.
+- `completed`: Audited, evidence found, analyzed and documented with citations (`[#ID | YYYY-MM-DD]`). Evidence originates from System-1 triaged threads (`covered_spheres`), pre-extracted facts, or targeted `-ts` extraction snippets / dialogue inspection.
 - `no_data`: Audited across System-1 triaged sphere threads and scoped probes, but unmentioned / absent in archive. **MANDATORY:** Must document brief audit rationale in `--notes` (e.g. `--notes "Audited assigned sphere threads; topic unmentioned in chat archive."`). A bare unevidenced claim without notes is blocked by the gate, but documenting absence with notes fully passes the gate (code 0).
 - `not_applicable`: Explicitly outside the scope of analysis.
 

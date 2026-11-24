@@ -68,7 +68,7 @@ When a chat is updated with new messages or threads:
 
 #### Step B.1: Lean Macro-Reconnaissance, System-1 Triage & Batch Enrichment
 1. **Database & Triage Verification:** Main Coordinator runs lightweight verification of database presence and triage status (`query_chat.py -C <chat_id> --triage-status`). Detailed macro-communication metrics and behavioral fact derivation are delegated to `interlocutor-dyad-profiler` in Step B.2 to keep Coordinator context lean.
-2. **Salience Radars & Multi-Label Sphere Pre-Mapping:** System-1 triage (`triage_threads.py`) evaluates threads via discrete binary propositions (`noul`), tagging multi-label life spheres (`covered_spheres: A-F`) and extracting verbatim evidence anchors (`locate`).
+2. **Salience Radars & Multi-Label Sphere Pre-Mapping:** System-1 triage (`triage_threads.py`) evaluates threads via discrete binary propositions (`noul`), tagging multi-label life spheres (`covered_spheres: A-F`) and conflict/salience flags. Verbatim evidence anchors are extracted downstream from SQLite via CLI (`-ts` / `-t` / `--around`).
 3. **Batch Enrichment:** Main Coordinator executes enrichment on flagged threads:
    ```bash
    python3 project/scripts/triage_threads.py -C <chat_id> --enrich

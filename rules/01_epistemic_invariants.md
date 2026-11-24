@@ -23,9 +23,9 @@ Deriving analytical conclusions, biographical traits, or psychodynamic claims fr
 - Text teasers or bare search match previews from CLI outputs are discovery pointers ONLY, NEVER admissible evidence.
 - Quoting or extracting claims directly from search previews without inspecting dialogue context is unconditionally forbidden.
 
-### 1.1a System-1 Extraction & `locate` Span Invariant
-- Spans and quotes extracted by System-1 models (e.g., the `locate` primitive in OpenRouter Decisions API or regex matchers) are discovery pointers / candidate spotters ONLY.
-- Under NO circumstances may an extracted `locate` span or single-turn snippet be committed directly into `discovered_facts` or cited as validated psychological proof without an unconditional System-2 contextual audit ($N-5 \dots N+5$, sender vs. author verification, conversational tone, and actuation checks).
+### 1.1a System-1 Pointers & SLM Extraction Span Invariant
+- System-1 Decisions API models (`noul`, `choice`, `score`) output thread-level classification/scoring pointers ONLY (the `locate` primitive is unsupported). Candidate spans/quotes extracted by Scaledown SLMs, `-ts` snippets, or regex matchers are discovery pointers / candidate spotters ONLY.
+- Under NO circumstances may an unverified SLM span or single-turn snippet be committed directly into `discovered_facts` or cited as validated psychological proof without an unconditional System-2 contextual audit ($N-5 \dots N+5$, sender vs. author verification, conversational tone, and actuation checks).
 
 ### 1.1b Admissibility of Compiled SQLite Facts & Cache Anchors
 - **Satisfied Anchoring Condition:** When `query_chat.py -t <id>` outputs `📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE` containing `[#ID | YYYY-MM-DD]` tags, the Verbatim Quote Anchoring Standard is **100% satisfied**. The presence of these tags confirms that the underlying evidence has undergone System-2 contextual audit and is permanently registered in SQLite.
