@@ -222,29 +222,29 @@ python3 project/scripts/query_chat.py -C <chat_id> --sphere B \
 ```
 
 ### 5.2 Lexical Keyword Search (`-s` / `-st`) — Reserved for Concrete Entities
-Use FTS5 lexical search for specific proper nouns, names, and concrete items:
+Use scoped FTS5 lexical search (`--sphere <Letter>` or `-ts <tids>`) for specific proper nouns, names, and concrete items:
 ```bash
-# Search individual messages for specific nouns:
-python3 project/scripts/query_chat.py --db chat.db -s "OLX OR Allegro OR iPhone"
+# Search individual messages for specific nouns (scoped to Sphere B):
+python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "OLX OR Allegro OR iPhone"
 
-# Search within sender:
-python3 project/scripts/query_chat.py --db chat.db -s "studia OR uczelnia" -S "<SenderName>"
+# Search within sender (scoped to Sphere B):
+python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "studia OR uczelnia" -S "<SenderName>"
 
-# Search full reconstructed dialogue threads:
-python3 project/scripts/query_chat.py --db chat.db -st "kot OR pies OR schronisko"
+# Search full reconstructed dialogue threads (scoped to Sphere F):
+python3 project/scripts/query_chat.py -C <chat_id> --sphere F -st "kot OR pies OR schronisko"
 ```
 
 ### 5.3 Context Verification ($N-5 \dots N+5$)
 Before adopting any search result as evidence, inspect surrounding context:
 ```bash
 # Inspect the direct causal reply chain:
-python3 project/scripts/query_chat.py --db chat.db -c <message_id>
+python3 project/scripts/query_chat.py -C <chat_id> -c <message_id>
 
 # Inspect full dialogue thread transcript:
-python3 project/scripts/query_chat.py --db chat.db -t <thread_id>
+python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id>
 
 # Inspect local context window around a specific message:
-python3 project/scripts/query_chat.py --db chat.db -f <message_id> -w 5
+python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
 ```
 
 ---

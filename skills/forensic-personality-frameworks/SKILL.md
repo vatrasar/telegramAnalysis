@@ -114,14 +114,14 @@ Cross-examine how Big Five traits interact with Attachment Style and relational 
 
 Psychological defenses, attachment postures, and OCEAN traits cannot be discovered via literal keywords. Dense vector search is mandatory:
 ```bash
-# Attachment & Deactivating Maneuvers:
-python3 project/scripts/query_chat.py --db chat.db \
+# Attachment & Deactivating Maneuvers (scoped to Sphere E):
+python3 project/scripts/query_chat.py -C <chat_id> --sphere E \
   --semantic "compulsive self-reliance, discomfort with vulnerability, shutting down when intimacy deepens" \
   --semantic "fear of abandonment, reassurance seeking, panicking during silence gaps" \
   --semantic "volatile push-pull dynamic, craving closeness then panicking, sudden withdrawal"
 
-# Big Five Extremes (OCEAN):
-python3 project/scripts/query_chat.py --db chat.db \
+# Big Five Extremes (OCEAN, scoped to target sphere <A-F> or -ts <tids>):
+python3 project/scripts/query_chat.py -C <chat_id> --sphere <A-F> \
   --semantic "structural discipline, work ethic, conscientious follow-through, disciplined saving" \
   --semantic "procrastination, slacking at work, abandoned projects, impulsive spending" \
   --semantic "philosophical curiosity, abstract debates, experimenting with tech" \

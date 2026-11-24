@@ -18,7 +18,7 @@ In longitudinal chat archives, participants frequently discuss dozens of third-p
 To maximize throughput while eliminating duplicate registrations and character conflation:
 1. **Main Agent (Coordinator):** Fully delegates the entity audit milestone to the dedicated **Entity Registry Supervisor** (`entity-supervisor`).
 2. **Entity Supervisor (`entity-supervisor`):** Acts as the **Single Source of Truth and Sole Write Authority**. It groups extracted candidates into logical character clusters, dispatches parallel investigator subagents, enforces immediate anti-conflation audits, and clears the watchdog gate. **The Supervisor NEVER reads raw thread transcripts directly (`-t`) — thread reconnaissance belongs strictly to `entity-investigator`.**
-3. **Investigator Subagents (`entity-investigator`):** Up to 4 parallel read-only analysts. They inspect threads assigned to character clusters, verify real identity, and return structured findings. **Workers do not write to SQLite.**
+3. **Investigator Subagents (`entity-investigator`):** Parallel read-only analysts dynamically scaled to candidate clusters (without artificial concurrency caps). They inspect threads assigned to character clusters, verify real identity, and return structured findings. **Workers do not write to SQLite.**
 4. **Immediate Anti-Conflation Guard:** The Supervisor immediately audits colliding entities (sharing names, roles, or nationalities) to prevent attribute bleeding before deep profiling.
 
 ---
@@ -93,14 +93,14 @@ The Supervisor invokes parallel `entity-investigator` subagents (`Model: "inheri
    - **Approve New Entity:** `query_chat.py -C <chat_id> --approve-entity <id> [--canonical-name "<Name>"]`
    - **Merge Duplicate / Alias:** `query_chat.py -C <chat_id> --merge-entity <id> --into-entity "<Target_Name>" --reason "<reason>"`
    - **Reject Noise / Bystander:** `query_chat.py -C <chat_id> --reject-entity <id> --reason "<explicit_reason>"`
-3. **Ingest Discovered Facts Tagged for Downstream Specialists:**
+2. **Ingest Discovered Facts Tagged for Downstream Specialists:**
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> \
      --record-facts-batch '<json_facts_array>' \
      --fact-thread <thread_id> \
      --discovered-by "entity-investigator"
    ```
-4. **🚨 Consolidated Anti-Conflation Audit & Disambiguation Scans:**
+3. **🚨 Consolidated Anti-Conflation Audit & Disambiguation Scans:**
    Once initial staging review is completed, run the audit across the entire cast:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit

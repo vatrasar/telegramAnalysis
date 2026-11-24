@@ -29,7 +29,7 @@ Deriving analytical conclusions, biographical traits, or psychodynamic claims fr
 
 ### 1.1b Admissibility of Compiled SQLite Facts & Cache Anchors
 - **Satisfied Anchoring Condition:** When `query_chat.py -t <id>` outputs `📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE` containing `[#ID | YYYY-MM-DD]` tags, the Verbatim Quote Anchoring Standard is **100% satisfied**. The presence of these tags confirms that the underlying evidence has undergone System-2 contextual audit and is permanently registered in SQLite.
-- **Strict Ban on `--force` Escalation:** Agents, profilers, and drafters are strictly forbidden from appending `--force` (or `--force-full`) solely to re-read raw message text when verified anchors exist in the cache. Re-reading raw dialogue on anchored threads is treated as an epistemic violation and context waste. `--force` is reserved exclusively for unmapped third-party entities or resolving documented factual contradictions.
+- **Strict Ban on `--force` Escalation:** Agents, profilers, and drafters are strictly forbidden from appending `--force` solely to re-read raw message text when verified anchors exist in the cache. Re-reading raw dialogue on anchored threads is treated as an epistemic violation and context waste. `--force` is reserved exclusively for unmapped third-party entities or resolving documented factual contradictions.
 - **Direct Citation from Anchors:** Drafters and profilers cite the anchor tags `[#ID | YYYY-MM-DD]` and fact summaries directly in dossiers, section drafts, and checklist updates without raw chat re-hunting.
 
 ### 1.2 Bare-Pronoun Attribution Ban & Sender != Author

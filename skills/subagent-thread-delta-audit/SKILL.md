@@ -12,7 +12,7 @@ This skill governs the delegation of high-volume thread audits and entity verifi
 
 ## 1. Architectural Timing & Operational Prerequisites
 
-Subagent Thread Delta Auditing must occur **strictly after completing Step B.4 Life Spheres**:
+Subagent Thread Delta Auditing must occur **strictly after completing Step B.3 Life Spheres**:
 1. **Established Baseline Prerequisite:** The Main Agent must first complete the 50-dimension Life Spheres audit (`checklist.py`), establishing a clear psychological baseline and known entity catalog.
 2. **Delta Principle ($\Delta = \text{Thread} \setminus \text{Baseline}$):** A thread is only evaluated for novelty against the established baseline. Redundant threads that merely confirm known traits are formally resolved without burning deep-dive tokens.
 3. **Subagent Context Isolation:** Subagents run in isolated contexts with `Model: "inherit"`. Raw transcripts remain within the subagent sandbox; only concise evidence packets return to the Main Agent.
@@ -35,7 +35,7 @@ If manual inspection is required:
 python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
 ```
 
-### Step 1.2: Launch Delta Triage Subagents in Batches of 12–15 Threads
+### Step 1.3: Launch Delta Triage Subagents in Batches of 12–15 Threads
 To avoid prompt cold-start token explosion while maintaining attention density, slice pending threads into batches of **12–15 threads per worker** (use $\le 5$ only if fewer than 10 threads remain). Invoke `thread-delta-triage` subagents in parallel using `invoke_subagent`:
 - **TypeName:** `thread-delta-triage`
 - **Role:** `Thread Delta Triage Evaluator (<batch_id>)`
@@ -62,7 +62,7 @@ To avoid prompt cold-start token explosion while maintaining attention density, 
      READY FOR STATUS CHECK.
   ```
 
-### Step 1.3: Verification of Redundant Threads
+### Step 1.4: Verification of Redundant Threads
 The Supervisor verifies resolutions directly from SQLite:
 ```bash
 python3 project/scripts/thread_checklist.py -C <chat_id> --status
