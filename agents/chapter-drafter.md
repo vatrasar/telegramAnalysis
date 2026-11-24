@@ -43,10 +43,24 @@ When assigned a chapter, identify its mandatory subsections:
   - `01_motto_header.md`: Opening motto, case file header, diagnostic overview.
   - `02_executive_summary.md`: Core defense architecture, central intrapsychic conflicts, primary relational thesis.
   - `03_chronological_timeline.md`: Origin story, formative crucibles, chronological life phases.
-* **For Chapter 2 (`02_cast.md` - Cast of Characters):**
-  - `01_family_constellation.md`: Primary family figures, developmental anchors.
-  - `02_romantic_relational.md`: Ex-partners, intimate dynamics, attachment triggers.
-  - `03_social_professional.md`: Friends, mentors, collaborators, adversaries.
+* **For Chapter 2 (`02_cast.md` - Cast of Characters — SQLite-Staged & System-1 Verified):**
+  - **STRICT PROHIBITION:** NEVER write or hand-edit the `02_cast.md` Markdown table directly. Large tables drafted freehand cause severe entity misattribution and ID hallucinations.
+  - Instead, stage every character row into SQLite (`cast_table_drafts`) via `cast_table.py`, linking each row unambiguously to its `entity_id` from `chat_entities`:
+    1. Fetch verified entities: `python3 project/scripts/query_chat.py -C <chat_id> --entities --json`
+    2. For each entity (in small batches or via `subsection-drafter`), stage the row:
+       ```bash
+       python3 project/scripts/cast_table.py -C <chat_id> --upsert \
+         --entity-id "<entity_id>" \
+         --display-name "<Name>" \
+         --role-pl "<Polish role>" \
+         --status-text "<Verified facts & [#ID | YYYY-MM-DD]>" \
+         --motifs-text "<Relational dynamics & [#ID | YYYY-MM-DD]>" \
+         --msg-ids "<id1,id2>"
+       ```
+    3. Run deterministic SQLite + System-1 Decisions API verification:
+       `python3 project/scripts/cast_table.py -C <chat_id> --verify`
+    4. Fix any `[🚨 FAIL]` rows (re-run `--upsert` + `--verify`), then deterministically render `02_cast.md`:
+       `python3 project/scripts/cast_table.py -C <chat_id> --render`
 * **For Chapter 4 (`04_attachment_ocean.md` - Attachment & Big Five):**
   - `01_attachment_style.md`: Primary & secondary attachment diagnosis, deactivating strategies, protest behaviors.
   - `02_openness_intellect.md`: Openness to experience, intellectualization, abstract cognition.

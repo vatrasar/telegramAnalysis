@@ -210,24 +210,27 @@ def main():
                     from checklist import check_gate as check_spheres_gate
                     from thread_checklist import check_gate as check_threads_gate
                     from query_chat import check_watchdog_gate
+                    from cast_engine import check_cast_gate
                 except ImportError:
                     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
                     from checklist import check_gate as check_spheres_gate
                     from thread_checklist import check_gate as check_threads_gate
                     from query_chat import check_watchdog_gate
+                    from cast_engine import check_cast_gate
 
-                print(f"[*] Verifying Mandatory Triple Hard-Stop Blocking Gates for chat '{cid}' in '{db_path}'...")
+                print(f"[*] Verifying Mandatory Hard-Stop Blocking Gates for chat '{cid}' in '{db_path}'...")
                 watchdog_code = check_watchdog_gate(conn, cid)
                 spheres_res = check_spheres_gate(conn, cid)
                 spheres_code = spheres_res[0] if isinstance(spheres_res, tuple) else spheres_res
                 threads_code = check_threads_gate(conn, cid)
+                cast_code = check_cast_gate(conn, cid)
                 conn.close()
 
-                if watchdog_code != 0 or spheres_code != 0 or threads_code != 0:
-                    print("\n[!] ASSEMBLY BLOCKED: One or more investigative gates failed!", file=sys.stderr)
-                    print("    You must resolve 100% of Entity Watchdog audits, Life Spheres dimensions, and Thread audits before assembling.", file=sys.stderr)
+                if watchdog_code != 0 or spheres_code != 0 or threads_code != 0 or cast_code != 0:
+                    print("\n[!] ASSEMBLY BLOCKED: One or more investigative/verification gates failed!", file=sys.stderr)
+                    print("    You must resolve 100% of Entity Watchdog audits, Life Spheres dimensions, Thread audits, and Cast Table verifications before assembling.", file=sys.stderr)
                     sys.exit(1)
-                print("[✓] All 3 investigative gates passed successfully.\n")
+                print("[✓] All investigative and verification gates passed successfully.\n")
             else:
                 conn.close()
 

@@ -52,7 +52,8 @@ A complete personality dossier report consists of these 9 sequential components:
   ```
 
 ### 3. Cast of Characters (Relational Constellation)
-- Mandatory 3-column Markdown table:
+- **SQLite-Staged & System-1 Verified Generation (Mandatory):** Never draft the Cast of Characters Markdown table freehand. Stage each entity row into `cast_table_drafts` via `cast_table.py -C <chat_id> --upsert --entity-id <id> ...`, run `cast_table.py -C <chat_id> --verify` (which validates `#ID`/dates against `messages` and runs System-1 Decisions API ownership/context checks against `chat_entities`), and render `02_cast.md` deterministically via `cast_table.py -C <chat_id> --render`.
+- Rendered 3-column Markdown table format:
   ```markdown
   | Postać / Rola | Identyfikacja i Status | Główne Motywy i Dynamika Relacyjna |
   | :--- | :--- | :--- |

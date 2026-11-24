@@ -66,7 +66,7 @@ Dispatch worker subagents in parallel (`Model: "inherit"`). Note that `chapter-d
 
 1. **Chapter 1 (Executive Summary & Timeline) & Chapter 2 (Cast of Characters):**
    - Dispatch `chapter-drafter` for `01_dossier.md` (Executive summary, opening motto, chronological life timeline).
-   - Dispatch `chapter-drafter` for `02_cast.md` (Cast of Characters 3-column table grounded in `query_chat.py --entities` and `reports/<chat_id>_entities/`).
+   - Dispatch `chapter-drafter` for `02_cast.md` using the mandatory SQLite-staged workflow (`cast_table.py --upsert` -> `--verify` -> `--render`); direct hand-writing of the Markdown table is strictly prohibited.
 2. **Chapter 4 (Attachment Style & Big Five OCEAN):**
    - Dispatch `chapter-drafter` for `04_attachment_ocean.md`:
      - Routes facts and evidence to subsections (`attachment_style`, `ocean_facets`).

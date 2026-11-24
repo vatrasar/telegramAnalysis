@@ -1,0 +1,224 @@
+"""SQLite CRUD operations for cast_table_drafts staging table."""
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+
+def ensure_cast_table(conn: sqlite3.Connection) -> None:
+    """Create cast_table_drafts table if it does not exist (safe migration for existing DBs)."""
+    cur = conn.cursor()
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS cast_table_drafts (
+        chat_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        display_role_pl TEXT,
+        status_text TEXT NOT NULL,
+        motifs_text TEXT NOT NULL,
+        evidence_msg_ids TEXT NOT NULL,
+        verification_status TEXT NOT NULL DEFAULT 'pending',
+        verification_notes TEXT,
+        verified_at TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (chat_id, entity_id),
+        FOREIGN KEY (chat_id, entity_id) REFERENCES chat_entities(chat_id, entity_id)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cast_drafts_chat_status "
+        "ON cast_table_drafts(chat_id, verification_status);"
+    )
+    conn.commit()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def upsert_cast_row(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    entity_id: str,
+    display_name: str,
+    status_text: str,
+    motifs_text: str,
+    evidence_msg_ids: List[int],
+    display_role_pl: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Insert or update a cast table draft row, resetting verification status to pending."""
+    ensure_cast_table(conn)
+    conn.execute("PRAGMA foreign_keys = ON;")
+    cur = conn.cursor()
+
+    # Validate foreign key explicitly for clear error message
+    cur.execute(
+        "SELECT name_or_alias, confidence FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
+        (chat_id, entity_id),
+    )
+    ent = cur.fetchone()
+    if not ent:
+        raise ValueError(
+            f"Entity '{entity_id}' does not exist in chat_entities for chat '{chat_id}'. "
+            "Provide a valid entity_id from `query_chat.py -C <chat_id> --entities --json`."
+        )
+    if str(ent[1]).lower() == "rejected":
+        raise ValueError(
+            f"Entity '{entity_id}' has confidence='rejected' in chat_entities and cannot be added to cast table."
+        )
+
+    clean_ids = sorted({int(mid) for mid in evidence_msg_ids})
+    if not clean_ids:
+        raise ValueError("evidence_msg_ids must contain at least one integer message ID.")
+
+    now = _now_iso()
+    cur.execute(
+        """
+        INSERT INTO cast_table_drafts (
+            chat_id, entity_id, display_name, display_role_pl,
+            status_text, motifs_text, evidence_msg_ids,
+            verification_status, verification_notes, verified_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)
+        ON CONFLICT(chat_id, entity_id) DO UPDATE SET
+            display_name = excluded.display_name,
+            display_role_pl = excluded.display_role_pl,
+            status_text = excluded.status_text,
+            motifs_text = excluded.motifs_text,
+            evidence_msg_ids = excluded.evidence_msg_ids,
+            verification_status = 'pending',
+            verification_notes = NULL,
+            verified_at = NULL,
+            updated_at = excluded.updated_at;
+        """,
+        (
+            chat_id,
+            entity_id,
+            display_name.strip(),
+            display_role_pl.strip() if display_role_pl else None,
+            status_text.strip(),
+            motifs_text.strip(),
+            json.dumps(clean_ids),
+            now,
+        ),
+    )
+    conn.commit()
+    return {
+        "chat_id": chat_id,
+        "entity_id": entity_id,
+        "display_name": display_name.strip(),
+        "evidence_msg_ids": clean_ids,
+        "verification_status": "pending",
+        "updated_at": now,
+    }
+
+
+def list_cast_rows(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    status_filter: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return cast_table_drafts rows for a chat, optionally filtered by verification_status."""
+    ensure_cast_table(conn)
+    cur = conn.cursor()
+    query = """
+        SELECT d.chat_id, d.entity_id, d.display_name, d.display_role_pl,
+               d.status_text, d.motifs_text, d.evidence_msg_ids,
+               d.verification_status, d.verification_notes, d.verified_at, d.updated_at,
+               e.name_or_alias, e.verified_role
+        FROM cast_table_drafts d
+        LEFT JOIN chat_entities e
+          ON d.chat_id = e.chat_id AND d.entity_id = e.entity_id
+        WHERE d.chat_id = ?
+    """
+    params: List[Any] = [chat_id]
+    if status_filter:
+        query += " AND d.verification_status = ?"
+        params.append(status_filter)
+    query += " ORDER BY d.display_name COLLATE NOCASE ASC;"
+
+    cur.execute(query, params)
+    rows = []
+    for r in cur.fetchall():
+        try:
+            msg_ids = json.loads(r[6]) if r[6] else []
+        except json.JSONDecodeError:
+            msg_ids = []
+        rows.append({
+            "chat_id": r[0],
+            "entity_id": r[1],
+            "display_name": r[2],
+            "display_role_pl": r[3],
+            "status_text": r[4],
+            "motifs_text": r[5],
+            "evidence_msg_ids": msg_ids,
+            "verification_status": r[7],
+            "verification_notes": r[8],
+            "verified_at": r[9],
+            "updated_at": r[10],
+            "entity_name_or_alias": r[11],
+            "entity_verified_role": r[12],
+        })
+    return rows
+
+
+def delete_cast_row(conn: sqlite3.Connection, chat_id: str, entity_id: str) -> bool:
+    """Delete a row from cast_table_drafts."""
+    ensure_cast_table(conn)
+    cur = conn.cursor()
+    cur.execute(
+        "DELETE FROM cast_table_drafts WHERE chat_id = ? AND entity_id = ?;",
+        (chat_id, entity_id),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def list_missing_entities(conn: sqlite3.Connection, chat_id: str) -> List[Dict[str, Any]]:
+    """Return verified chat_entities that do not yet have a row in cast_table_drafts."""
+    ensure_cast_table(conn)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT e.entity_id, e.name_or_alias, e.verified_role, e.confidence
+        FROM chat_entities e
+        LEFT JOIN cast_table_drafts d
+          ON e.chat_id = d.chat_id AND e.entity_id = d.entity_id
+        WHERE e.chat_id = ?
+          AND LOWER(COALESCE(e.confidence, '')) != 'rejected'
+          AND d.entity_id IS NULL
+        ORDER BY e.name_or_alias COLLATE NOCASE ASC;
+        """,
+        (chat_id,),
+    )
+    return [
+        {
+            "entity_id": r[0],
+            "name_or_alias": r[1],
+            "verified_role": r[2],
+            "confidence": r[3],
+        }
+        for r in cur.fetchall()
+    ]
+
+
+def check_cast_gate(conn: sqlite3.Connection, chat_id: str) -> int:
+    """Gate check for assemble_report.py: returns 0 if no unverified/failed cast rows exist, 1 otherwise."""
+    ensure_cast_table(conn)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT entity_id, verification_status, verification_notes
+        FROM cast_table_drafts
+        WHERE chat_id = ? AND verification_status != 'verified';
+        """,
+        (chat_id,),
+    )
+    bad = cur.fetchall()
+    if bad:
+        print(f"[!] Cast Table Gate FAILED for chat '{chat_id}': {len(bad)} row(s) not verified:")
+        for eid, st, notes in bad:
+            print(f"    - {eid}: status={st} ({notes or 'run cast_table.py --verify'})")
+        return 1
+    return 0
