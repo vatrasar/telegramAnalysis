@@ -185,8 +185,9 @@ python3 project/scripts/checklist.py -C <chat_id> --update <item_id> \
   --set-status completed \
   --notes "<Rigorous clinical synthesis of behavioral patterns, tensions, or declared vs actual habits with [#ID | YYYY-MM-DD]>"
 
-# When no evidence exists after comprehensive sphere thread audit and gap probing:
-python3 project/scripts/checklist.py -C <chat_id> --update <item_id> \
+# When no evidence exists after comprehensive sphere thread audit and gap probing
+# (batch all homogeneous no_data items in one call via --batch-update):
+python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... \
   --set-status no_data \
   --notes "Audited assigned sphere threads; dimension unmentioned in chat archive."
 ```
@@ -204,6 +205,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
   --quote "[#ID1 | YYYY-MM-DD] \"<verbatim quote 1>\"" \
   --quote "[#ID2 | YYYY-MM-DD] \"<verbatim quote 2>\""
 ```
+- **In-Flight Per-Thread Batching:** If you uncover multiple distinct facts within the **same** thread or step, persist them together immediately via `--record-facts-batch '<json_facts_array>' --fact-thread <thread_id>` instead of issuing separate turns—never postpone fact persistence until the end of the entire sphere investigation.
 - **Automated System-1 Corroboration:** If this fact was already partially known from earlier phases, the engine automatically detects it via System-1 `choice` and attaches your new quotes to the existing fact without creating duplicates!
 - **Direct Persistence Principle:** As a Phase 3 worker, you are authorized to persist facts directly to SQLite, returning only a lightweight receipt (`fact_id`, quotes count) to your supervisor so their prompt context does not bloat.
 
