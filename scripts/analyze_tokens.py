@@ -100,17 +100,26 @@ def resolve_analysis_dir(explicit_dir: str = None) -> str:
 
 
 def save_analysis_json(tree: dict, explicit_dir: str = None) -> str:
-    """Save token analysis tree to analysis/analiza_tokenow_YYYY-MM-DD.json."""
+    """Save token analysis tree to analysis/json_analysis/analiza_tokenow_YYYY-MM-DD_HH-MM.json."""
+    from datetime import datetime, timezone
+
     analysis_dir = resolve_analysis_dir(explicit_dir)
     start_time = tree.get("start_time") or ""
-    if start_time and len(start_time) >= 10:
-        date_str = start_time[:10]
-    else:
-        from datetime import datetime, timezone
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    dt_str = ""
+    if start_time:
+        try:
+            dt = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
+            dt_str = dt.strftime("%Y-%m-%d_%H-%M")
+        except ValueError:
+            if len(start_time) >= 16:
+                dt_str = f"{start_time[:10]}_{start_time[11:16].replace(':', '-')}"
+            elif len(start_time) >= 10:
+                dt_str = start_time[:10]
+    if not dt_str:
+        dt_str = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M")
 
     conv_id = tree.get("conversation_id", "session")
-    base_name = f"analiza_tokenow_{date_str}.json"
+    base_name = f"analiza_tokenow_{dt_str}.json"
     target_path = os.path.join(analysis_dir, base_name)
 
     if os.path.exists(target_path):
@@ -119,7 +128,7 @@ def save_analysis_json(tree: dict, explicit_dir: str = None) -> str:
                 existing_data = json.load(existing_f)
                 existing_cid = existing_data.get("conversation_id") or existing_data.get("session_metadata", {}).get("conversation_uuid")
                 if existing_cid and existing_cid != conv_id:
-                    target_path = os.path.join(analysis_dir, f"analiza_tokenow_{date_str}_{conv_id[:8]}.json")
+                    target_path = os.path.join(analysis_dir, f"analiza_tokenow_{dt_str}_{conv_id[:8]}.json")
         except Exception:
             pass
 
