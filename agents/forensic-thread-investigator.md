@@ -80,10 +80,11 @@ After identifying and documenting the primary anomaly in a thread, you MUST NOT 
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> --entities
   ```
-- **Staging-Only Authority for Late Entity Discoveries:** You are strictly forbidden from calling `--register-entity` (direct production writes to `chat_entities`). If an unmapped third-party individual is discovered, stage them into `staging_entities` for `entity-supervisor` review:
+- **Staging-Only Authority for Late Entity Discoveries:** You are strictly forbidden from calling `--register-entity` (direct production writes to `chat_entities`). If an unmapped third-party individual is discovered during Stage 3 or Stage 4, immediately stage them into `staging_entities` for Stage 5 `entity-supervisor` reconciliation:
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <thread_id>
   ```
+  Stage 5 (`--check-watchdog-gate`) will automatically detect queued late-discovered entities and wake up `entity-supervisor` to audit conflations and decide on deep profiling before Stage 6.
 
 ### 1.6 Strict Quote Anchoring Standard
 - Every evidence turn MUST be cited with an exact, anchored timestamp tag:

@@ -259,3 +259,34 @@ As each profiler returns its structured Relational Dossier Markdown:
 
 #### Step 10: Final Report & Hand-off to Main Coordinator
 Output a structured summary of Phase A & B results and proceed to Life Spheres Investigation.
+
+---
+
+### LATE-DISCOVERY RECONCILIATION MODE (Stage 5 Wake-Up)
+
+When invoked by the Main Coordinator at **Stage 5 (Step B.5)** because `query_chat.py -C <chat_id> --check-watchdog-gate` returned exit code `1` (late-discovered characters staged into `staging_entities` during Stage 3 Life Spheres or Stage 4 Thread Delta Audit), execute **ONLY** this targeted reconciliation loop — **DO NOT** re-run global Stage 2 candidate screening (`--triage-candidates-system1`), global clustering, or `interlocutor-dyad-profiler`:
+
+1. **Inspect Queued Late Discoveries & Existing Registry:**
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --pending-entities
+   python3 project/scripts/query_chat.py -C <chat_id> --entities
+   ```
+2. **Resolve Every Pending Proposal:**
+   - **Genuine New Third Party:** `--approve-entity <staging_id> --canonical-name "<Canonical_Name>"`
+   - **Alias / Duplicate of Existing Entity:** `--merge-entity <staging_id> --into-entity "<Existing_Name>" --reason "<evidence>"`
+   - **False Positive / Bystander / Irrealis:** `--reject-entity <staging_id> --reason "<evidence>"`
+3. **Anti-Conflation & Collision Check (Sklejenia):**
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit
+   ```
+   If any `HIGH_RISK` collision is flagged against existing entities, resolve via `--auto-triage-conflation`, dispatch a scoped disambiguation `entity-investigator`, or record `--record-distinct-pair "<EntityA>" "<EntityB>"` / `--merge-entity`.
+4. **Salience Decision & Targeted Deep Profiling (Newly Approved Entities ONLY):**
+   For each newly approved entity, run:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
+   ```
+   Evaluate strictly against the **Phase B Salience Gate** (Step 6):
+   - **Qualifies (Core family, key romantic/matrimonial figure, or $\ge 2$ salient threads / 1 high-impact thread):** Dispatch a targeted `entity-deep-profiler` batch for **ONLY** these newly approved qualifying entities to synthesize `reports/<chat_id>_entities/<Name>.md`, update `--update-entity-notes`, and persist atomic facts into `discovered_facts`.
+   - **Does NOT Qualify (one-off anecdotal mention or interlocutor-only peer):** Keep in `chat_entities` only (no deep profiling).
+5. **Clear Watchdog Gate & Return Compact Receipt:**
+   Verify `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` exits with code `0`, then return an ultra-compact $\le 5$-line handshake reporting approved/merged/rejected counts, conflation status, and any new entity dossiers created.

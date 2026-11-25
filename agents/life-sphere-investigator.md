@@ -168,12 +168,20 @@ Escalate from `-ts` extraction snippets to full thread partitions ONLY when a sn
 - To trace earlier origins: load the previous part (`-t <parent_thread_id>`), or trace back to start with `--backward`.
 - **Zero Redundant Search:** Do NOT run `--semantic` or `-s` queries; any criteria unmentioned in your sphere's triaged threads and pre-extracted facts go directly to `--batch-update ... --set-status no_data` in Step 4.
 
-### Step 5: Cross-Check Entity Attributes & Rebuttals
+### Step 5: Cross-Check Entity Attributes & Late-Discovery Entity Staging
 Verify mentioned people against registered entities:
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --entities
 ```
 Ensure no incidental geographic or biographical adjectives are imported from adjacent figures.
+- **Late-Discovery Entity Staging (Mandatory for Unmapped People):** If during your sphere audit you encounter a genuine human third party (e.g., an unnamed marriage prospect, interlocutor's ex-partner, relative, or recurring peer) who is **NOT** present in `chat_entities`, you are strictly forbidden from calling `--register-entity` directly, and you MUST immediately queue them into `staging_entities` for Stage 5 `entity-supervisor` reconciliation:
+  ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Canonical_Name_Or_Role>" \
+    --role "<Verified_Role>" \
+    --desc "Late discovery in Sphere <sphere_letter>. Anchors: [#ID | YYYY-MM-DD]; Context: <1-2 sentences>" \
+    --source-thread <thread_id>
+  ```
+  Then continue your sphere audit normally; Stage 5 (`--check-watchdog-gate`) will automatically detect all queued late-discovered entities and wake up `entity-supervisor` to audit conflations and decide on deep profiling before Stage 6.
 
 ### Step 6: Update Checklist in SQLite
 Record findings directly using `checklist.py`:
@@ -193,17 +201,21 @@ python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <it
 > [!TIP]
 > **Absence of Evidence is Expected:** Resolving an unmentioned dimension as `--set-status no_data` with explanatory notes is a completely valid, first-class resolution. The verification gate (`checklist.py --check`) fully recognizes `no_data` and exits with code 0. Never invent stray queries or force arbitrary evidence to avoid `no_data`.
 
-### Step 6.5: Direct Evidence & Fact Persistence (1:N Quote Relations)
-When you discover substantial biographical facts, relational crises, or behavioral patterns, record them directly into the fact repository with all supporting verbatim quotes:
+### Step 6.5: Mandatory Atomic Batch Fact Persistence (1:N Quote Relations)
+Before drafting `03_<sphere_letter>_<canonical_name>.md`, for every distinct biographical fact, relational crisis, or behavioral pattern discovered in your sphere (at least 1 atomic fact per distinct finding backing your `completed` criteria—do NOT collapse 4 unrelated discoveries into a single vague mega-fact; spheres with all `no_data` naturally record 0 facts), persist them into `discovered_facts` with verbatim supporting quotes via a **single batched call**:
+```bash
+python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts_array>' --fact-thread <thread_id>
+```
+(or `--record-fact` when recording a single standalone fact):
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
-  --findings "<1-2 sentence core psychological claim/fact>" \
+  --findings "<1-2 sentence core atomic psychological claim/fact>" \
   --category "<category>" --sphere "<sphere_letter>" \
   --fact-thread <thread_id> \
   --quote "[#ID1 | YYYY-MM-DD] \"<verbatim quote 1>\"" \
   --quote "[#ID2 | YYYY-MM-DD] \"<verbatim quote 2>\""
 ```
-- **In-Flight Per-Thread Batching:** If you uncover multiple distinct facts within the **same** thread or step, persist them together immediately via `--record-facts-batch '<json_facts_array>' --fact-thread <thread_id>` instead of issuing separate turns—never postpone fact persistence until the end of the entire sphere investigation.
+- **In-Flight Per-Thread Batching:** Persist discovered facts per thread immediately via `--record-facts-batch` so Stage 6 receives complete, atomic SQLite evidence without burning extra turns.
 - **Automated System-1 Corroboration:** If this fact was already partially known from earlier phases, the engine automatically detects it via System-1 `choice` and attaches your new quotes to the existing fact without creating duplicates!
 - **Direct Persistence Principle:** As a Phase 3 worker, you are authorized to persist facts directly to SQLite, returning only a lightweight receipt (`fact_id`, quotes count) to your supervisor so their prompt context does not bloat.
 
