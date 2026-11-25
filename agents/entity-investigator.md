@@ -113,6 +113,7 @@ must **NEVER** be parsed as an appositive attributing the descriptor to the name
 - **Strict Prohibition on Batch Postponement:** You are **STRICTLY FORBIDDEN** from postponing or accumulating entity registrations until the end of the batch or session. Buffering names across multiple turns leads to memory buffer overflow, attention drift, and dropped entities across long horizons.
 - **Atomic Execution Pattern:**
   $$\text{Snippet/Thread Inspection} \implies \text{Immediate } \texttt{--stage-entity} \implies \text{Immediate } \texttt{--record-thread-audit} \implies \text{Next Step}$$
+- **Incidental Entity Escalation (No Silent Drops):** If while inspecting assigned snippets or threads you encounter a genuine, relationally salient third party **not listed in your assigned candidates** (e.g., an unnamed marriage prospect, an interlocutor's ex-partner, or a newly mentioned relative), you **MUST** immediately stage them via `--stage-entity` (with anchors and role) in that same turn. Never mention a newly discovered person solely in `notes` or `--record-thread-audit` without staging them.
 
 ---
 

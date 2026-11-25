@@ -60,9 +60,13 @@ Verify existing sections generated during earlier pipeline steps and establish t
 - `06_reliability_and_defenses.md`: Statement Reliability Index, Blind Spots & Defenses (Chapter 8)
 - `07_matrix.md`: Concluding Summary Matrix (Chapter 9)
 
-### Step 2: Parallel Chapter Drafting (One Subagent per Chapter)
+### Step 2: Parallel Chapter Drafting (Adaptive Fact-Volume Scaling)
 
-Dispatch one **`chapter-drafter`** (`Model: "inherit"`) in parallel for each chapter. Each `chapter-drafter` directly synthesizes its complete chapter file from SQLite (`--entity-briefs`, `--conclusions`, `--export-chapter-evidence`, `cluster_facts.py`) and runs `audit_epistemic.py -f` on its output — do **NOT** spawn per-subsection subagents:
+Dispatch one **`chapter-drafter`** (`Model: "inherit"`) in parallel for each chapter. Each `chapter-drafter` pulls SQLite evidence (`--entity-briefs`, `--conclusions`, `--export-chapter-evidence`, `cluster_facts.py`) and applies **Adaptive Fact-Volume Scaling** based on total facts `F` for its chapter:
+- **`F <= 40` (`SINGLE_PASS`):** Drafts the complete chapter directly to disk and runs `audit_epistemic.py -f` (zero `subsection-drafter` subagents).
+- **`40 < F <= 100` (`GROUPED_SUBSECTIONS`):** Dispatches 2–3 `subsection-drafter` workers for logical subsection bundles and stitches via `stitch_chapter.py --audit-epistemic --strict-epistemic`.
+- **`F > 100` (`FULL_FANOUT`):** Dispatches 1 `subsection-drafter` per subsection/cluster and stitches via `stitch_chapter.py --audit-epistemic --strict-epistemic`.
+- **Chapter 2 (`02_cast.md`):** Always single-agent via deterministic `cast_table.py --upsert-batch` -> `--verify` -> `--render`.
 
 1. **Chapter 1 (Executive Summary & Timeline) & Chapter 2 (Cast of Characters):**
    - Dispatch `chapter-drafter` for `01_dossier.md` (Opening motto, header, executive summary, chronological life timeline).

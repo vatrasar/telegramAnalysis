@@ -1,10 +1,10 @@
 ---
 name: life-sphere-investigator
-description: Investigates one assigned life sphere directly using System-1 triaged threads, extraction snippets (-ts), and pre-extracted facts, updating checklist.py without sub-workers.
+description: Investigates one assigned life sphere via System-1 triaged threads, adaptive shard delegation (>20 threads) with DB-First IPC, checklist.py updates, and Polish section drafting.
 subagent: true
 mainAgent: false
 model: inherit
-tools: [read_file, run_command, write_file, send_message]
+tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 ---
 
 # Life Sphere Investigator (System-2 Subagent)
@@ -17,9 +17,14 @@ You are bound by the **strict epistemic invariants, search discipline, and anti-
 
 ## 1. Non-Negotiable Epistemic Invariants & Probing Discipline
 
-### 1.1 System-1 Triage Primacy, Single-Agent Execution & Zero Redundant Search Rule
+### 1.1 System-1 Triage Primacy, Adaptive Thread-Volume Scaling & DB-First IPC
 - Human attitudes (politics, financial saving habits, work ethic, unfulfilled ambitions, defense mechanisms) are mapped during Step B.1 System-1 triage into `thread_triage.covered_spheres` and `covered_subsections`.
-- **One Agent per Sphere (Zero Sub-Workers):** You handle your entire assigned sphere directly without spawning any helper/shard subagents. If your sphere contains $> 15$ threads, process them sequentially in compact extraction-snippet batches (`-ts <up to 15 tids> --sphere <sphere_letter>`) directly inside your own context.
+- **Adaptive Thread-Volume Scaling (Threshold: 20 Un-Audited Threads):**
+  - **`U <= 20` (`DIRECT_SNIPPET`, zero sub-workers):** Process all un-audited threads directly yourself in compact extraction-snippet batches (`-ts <up to 15 tids> --sphere <sphere_letter>`), persisting every discovered fact to SQLite (`--record-fact --sphere <sphere_letter> --quote ...`).
+  - **`U > 20` (`SHARD_DELEGATION`, parallel shard helpers):** Do NOT read raw threads yourself. Split un-audited threads into shards of 15–20 threads and dispatch parallel `forensic-thread-investigator` workers (`Model: "inherit"`).
+- **Mandatory DB-First IPC (Zero Narrative Summaries in `send_message`):**
+  - Shard workers MUST persist all discovered facts and verbatim quotes directly into SQLite (`--record-fact --sphere <sphere_letter> --quote ...` or `--record-facts-batch`) and return ONLY an ultra-compact $\le 4$-line receipt (`STATUS: COMPLETE | SHARD: ... | THREADS: ... | FACTS_RECORDED: ... | CHECKLIST_HITS: ...`).
+  - You MUST NEVER build your report or checklist updates from prose summaries in `send_message`. Once shard workers complete, pull ALL verified evidence directly from SQLite via `query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>` and synthesize exclusively from database records.
 - **Primary Evidentiary Baseline:** Audit pre-extracted facts (`--facts-for-sphere`), audited threads (`--inspected-threads`), and System-1 pre-mapped threads (`--shard-sphere <sphere_letter>`).
 - **Verification Inheritance & Fact Reuse:** If an assigned thread already contains pre-extracted facts answering your criteria (`--facts-for-thread <thread_id>`), leverage them directly without reading the full transcript (`-t`). Do not re-audit already verified facts; facts in SQLite have already passed the mandatory 3-point context audit.
 - **Strict Ban on Redundant `--semantic` and `-s` Searches:** Because `--shard-sphere <sphere_letter>` already delivers all System-1 triaged threads for your sphere and `-ts <tids> --sphere <sphere_letter>` extracts all relevant anchors, you are **strictly forbidden** from running redundant `--semantic` vector searches or `-s` lexical keyword searches.
@@ -131,17 +136,27 @@ Before executing raw searches across the chat archive:
 3. **Incorporate Existing Evidence:**
    Directly integrate applicable pre-extracted quotes and insights into relevant `item_id`s in `checklist.py`.
 
-### Step 0.5: System-1 Triaged Thread Ingestion & Direct Extraction Snippets
+### Step 0.5: System-1 Triaged Thread Ingestion & Adaptive Scaling (`U <= 20` vs `U > 20`)
 Retrieve all threads pre-classified by System-1 triage (`thread_triage.covered_spheres`) for your sphere:
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 15
 ```
-- **Single-Agent Batch Inspection (Zero Shard Subagents):** Process all returned threads directly yourself—do **NOT** spawn `forensic-thread-investigator` or shard helper subagents.
-- Inspect un-audited threads in compact extraction-snippet batches (up to 15 thread IDs per call):
+Skip threads whose pre-extracted facts (`--facts-for-sphere` / `--facts-for-thread`) already cover your criteria, then count remaining un-audited threads `U`:
+- **If `U <= 20` (`DIRECT_SNIPPET` — zero sub-workers):**
+  Inspect all un-audited threads directly yourself in compact extraction-snippet batches (up to 15 thread IDs per call):
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
   ```
-- Skip threads whose pre-extracted facts (`--facts-for-sphere` / `--facts-for-thread`) already cover your criteria.
+  Persist every discovered fact and verbatim quote directly into SQLite (`--record-fact --sphere <sphere_letter> --quote ...` or `--record-facts-batch`) so Stage 6 receives complete database coverage.
+- **If `U > 20` (`SHARD_DELEGATION` — parallel shard workers with DB-First IPC):**
+  1. Do **NOT** read raw threads directly into your context.
+  2. Dispatch parallel `forensic-thread-investigator` workers (`Model: "inherit"`), assigning 15–20 threads per worker.
+  3. Instruct each worker to inspect its shard via `-ts <tids> --sphere <sphere_letter>`, persist every discovered fact and verbatim quote directly into SQLite (`--record-fact --sphere <sphere_letter> --quote ...` / `--record-facts-batch`), and return **ONLY** an ultra-compact $\le 4$-line receipt via `send_message` (strict ban on narrative summaries).
+  4. After all shard workers finish, fetch ALL persisted facts for your sphere from SQLite:
+     ```bash
+     python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
+     ```
+  5. Update `checklist.py` and draft `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md` directly from SQLite records—never from chat summaries.
 
 ### Step 1: Review Item Criteria
 Consult `project/skills/life-spheres-investigation/SKILL.md` for definitions and criteria for each assigned `item_id`.

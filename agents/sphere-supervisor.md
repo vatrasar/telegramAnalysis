@@ -63,7 +63,7 @@ The 6 life spheres are partitioned into focused investigative domains with canon
 - **Sphere E:** Romantic Attachment, Intimacy Dynamics & Erotic Boundaries (`rom_*`) -> `reports/<chat_id>_sections/03_e_romantic_attachment.md`
 - **Sphere F:** Leisure, Hobbies, Travel & Relationship with Animals (`leis_*`) -> `reports/<chat_id>_sections/03_f_leisure_and_animals.md`
 
-For each sphere cluster (A through F), dispatch exactly ONE `life-sphere-investigator` subagent in parallel (`Model: "inherit"`, zero sub-workers):
+For each sphere cluster (A through F), dispatch one `life-sphere-investigator` subagent in parallel (`Model: "inherit"`):
 ```text
 Role: Life Sphere Investigator - Sphere <Letter> (<Domain Name>)
 Assign: Sphere <Letter> criteria for chat <chat_id>.
@@ -71,7 +71,10 @@ Instructions:
 1. Retrieve pre-extracted facts: `python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <Letter>`.
 2. Check audited threads: `python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <Letter>`.
 3. Retrieve System-1 triaged threads: `python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <Letter> --batch-size 15`.
-   Inspect all un-audited threads directly yourself in extraction-snippet batches (`query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --sphere <Letter>`), escalating to `-t <tid>` ONLY when a snippet needs broader context. Do NOT spawn shard subagents, and do NOT run redundant `--semantic` or `-s` searches.
+   Apply Adaptive Thread-Volume Scaling on un-audited threads U:
+   - If U <= 20 (`DIRECT_SNIPPET`): inspect all un-audited threads directly in extraction-snippet batches (`-ts <tids> --sphere <Letter>`), escalating to `-t <tid>` ONLY when needed, and persist all discovered facts directly to SQLite (`--record-fact --sphere <Letter> --quote ...` or `--record-facts-batch`). Zero sub-workers.
+   - If U > 20 (`SHARD_DELEGATION`): do NOT read raw threads yourself. Dispatch parallel `forensic-thread-investigator` shard workers (15–20 threads per worker). Workers MUST persist all discovered facts and verbatim quotes directly into SQLite (`--record-fact --sphere <Letter> --quote ...`) and return ONLY an ultra-compact <=4-line receipt (NO prose summaries). After workers finish, read ALL persisted evidence from SQLite via `query_chat.py -C <chat_id> --facts-for-sphere <Letter>`.
+   Do NOT run redundant `--semantic` or `-s` searches.
 4. Persist findings via `checklist.py`:
    - For evidenced items: update status to completed with anchored citations:
      `python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`
@@ -79,7 +82,7 @@ Instructions:
      `python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... --set-status no_data --notes "Audited sphere threads; dimension unmentioned in dialogue."`
      (Resolving unmentioned topics as `no_data` is expected, epistemically valid, and passes the gate).
 5. Directly draft the modular chapter section in Polish (`reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`) following the 4-part Thesis-First structure, omitting `no_data` items without placeholder disclaimers (skip creating the file if all items in the sphere are `no_data`).
-6. Report any serendipitous cross-sphere findings in an ultra-compact receipt (<=5 lines).
+6. Return ONLY an ultra-compact receipt (<=4 lines) with status, checklist counts, facts recorded, and section path (no prose essays).
 ```
 
 ### Step 3: Serendipity Routing, Fact Quality Filtering & Progress Tracking
