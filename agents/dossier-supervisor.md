@@ -60,24 +60,20 @@ Verify existing sections generated during earlier pipeline steps and establish t
 - `06_reliability_and_defenses.md`: Statement Reliability Index, Blind Spots & Defenses (Chapter 8)
 - `07_matrix.md`: Concluding Summary Matrix (Chapter 9)
 
-### Step 2: Parallel Drafter Subagent Delegation
+### Step 2: Parallel Chapter Drafting (One Subagent per Chapter)
 
-Dispatch worker subagents in parallel (`Model: "inherit"`). Note that `chapter-drafter` operates as the **Chapter Supervisor**, deconstructing each chapter into modular subsections, delegating them to `subsection-drafter` subagents (which enforce the 20-fact clustering threshold via `cluster_facts.py`), and assembling them via `stitch_chapter.py`:
+Dispatch one **`chapter-drafter`** (`Model: "inherit"`) in parallel for each chapter. Each `chapter-drafter` directly synthesizes its complete chapter file from SQLite (`--entity-briefs`, `--conclusions`, `--export-chapter-evidence`, `cluster_facts.py`) and runs `audit_epistemic.py -f` on its output — do **NOT** spawn per-subsection subagents:
 
 1. **Chapter 1 (Executive Summary & Timeline) & Chapter 2 (Cast of Characters):**
-   - Dispatch `chapter-drafter` for `01_dossier.md` (Executive summary, opening motto, chronological life timeline).
-   - Dispatch `chapter-drafter` for `02_cast.md` using the mandatory SQLite-staged workflow (`cast_table.py --upsert` -> `--verify` -> `--render`); direct hand-writing of the Markdown table is strictly prohibited.
+   - Dispatch `chapter-drafter` for `01_dossier.md` (Opening motto, header, executive summary, chronological life timeline).
+   - Dispatch `chapter-drafter` for `02_cast.md` using the mandatory SQLite-staged workflow (`query_chat.py --entity-briefs` -> `cast_table.py --upsert-batch` -> `--verify` -> `--render`); direct hand-writing of the Markdown table is strictly prohibited.
 2. **Chapter 4 (Attachment Style & Big Five OCEAN):**
-   - Dispatch `chapter-drafter` for `04_attachment_ocean.md`:
-     - Routes facts and evidence to subsections (`attachment_style`, `ocean_facets`).
-     - Stitches subsections using `stitch_chapter.py`.
+   - Dispatch one `chapter-drafter` for `04_attachment_ocean.md` (Attachment style diagnosis, all 5 OCEAN dimensions, triangulation/archetypes).
 3. **Approved Custom Sections:**
-   - For each approved custom section, dispatch a dedicated `chapter-drafter` subagent to draft `reports/<chat_id>_sections/03_custom_<slug>.md`.
-4. **Chapters 7, 8 (Tactical Playbook, Statement Reliability):**
-   - Dispatch `chapter-drafter` for:
-     - `05_tactical_playbook.md` (Triggers, de-escalation protocols, Do's & Don'ts case studies, boundaries).
-     - `06_reliability_and_defenses.md` (Statement reliability index, blind spots, unspoken core need, defusing distortions).
-     - Each chapter deconstructs into 4 subsections delegated to `subsection-drafter` and assembled via `stitch_chapter.py`.
+   - For each approved custom section, dispatch one `chapter-drafter` to draft `reports/<chat_id>_sections/03_custom_<slug>.md`.
+4. **Chapters 7 & 8 (Tactical Playbook, Statement Reliability & Defenses):**
+   - Dispatch one `chapter-drafter` for `05_tactical_playbook.md` (Triggers, acute de-escalation, Do's & Don'ts case studies, boundary enforcement).
+   - Dispatch one `chapter-drafter` for `06_reliability_and_defenses.md` (Statement reliability index, blind spots, unspoken core need, defusing distortions).
 
 ### Step 3: Concluding Summary Matrix & Editorial QA
 

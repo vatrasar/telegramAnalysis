@@ -52,7 +52,7 @@ A complete personality dossier report consists of these 9 sequential components:
   ```
 
 ### 3. Cast of Characters (Relational Constellation)
-- **SQLite-Staged & System-1 Verified Generation (Mandatory):** Never draft the Cast of Characters Markdown table freehand. Stage each entity row into `cast_table_drafts` via `cast_table.py -C <chat_id> --upsert --entity-id <id> ...`, run `cast_table.py -C <chat_id> --verify` (which validates `#ID`/dates against `messages` and runs System-1 Decisions API ownership/context checks against `chat_entities`), and render `02_cast.md` deterministically via `cast_table.py -C <chat_id> --render`.
+- **SQLite-Staged & System-1 Verified Generation (Mandatory):** Never draft the Cast of Characters Markdown table freehand. Fetch entity briefs via `query_chat.py -C <chat_id> --entity-briefs [--ids ...]`, batch-stage entity rows into `cast_table_drafts` via `cast_table.py -C <chat_id> --upsert-batch ...`, run `cast_table.py -C <chat_id> --verify` (which validates `#ID`/dates against `messages` and runs System-1 Decisions API ownership/context checks against `chat_entities`), and render `02_cast.md` deterministically via `cast_table.py -C <chat_id> --render`.
 - Rendered 3-column Markdown table format:
   ```markdown
   | Postać / Rola | Identyfikacja i Status | Główne Motywy i Dynamika Relacyjna |
@@ -126,20 +126,12 @@ reports/<chat_id>_sections/
 └── 07_matrix.md                  # Concluding Summary Matrix (Ch. 9)
 ```
 
-### Step 2: Parallel Chapter Drafting & Subsection Stitching
-The `dossier-supervisor` dispatches specialized worker subagents in parallel (`Model: "inherit"`):
-- `chapter-drafter`: Operates as the **Chapter Supervisor** for all assigned narrative, clinical, tactical, and custom chapters.
-  - Deconstruct each chapter into 4–6 modular subsections staged under `reports/<chat_id>_sections/<chapter_name>_subsections/`.
-  - Dispatch `subsection-drafter` for each subpoint.
-  - Enforce the **20-fact threshold** via `cluster_facts.py` (partitioning facts into semantic clusters when facts > 20).
-  - Integrate and audit subsections using `stitch_chapter.py`:
-    ```bash
-    python3 project/scripts/stitch_chapter.py \
-      -d reports/<chat_id>_sections/<chapter_name>_subsections/ \
-      -o reports/<chat_id>_sections/<chapter_filename>.md \
-      --chapter-title "<Title>" \
-      --audit-epistemic
-    ```
+### Step 2: Parallel Chapter Drafting (One `chapter-drafter` per Chapter)
+The `dossier-supervisor` dispatches one **`chapter-drafter`** subagent in parallel (`Model: "inherit"`) for each narrative, clinical, tactical, and custom chapter (no per-subsection subagents):
+- Each `chapter-drafter` pulls pre-verified SQLite data (`--entity-briefs`, `checklist.py --conclusions`, `--export-chapter-evidence`, and `cluster_facts.py --threshold 20 --json` when needed), drafts the complete chapter directly into `reports/<chat_id>_sections/<chapter_filename>.md`, and runs the System-1 epistemic audit:
+  ```bash
+  python3 project/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
+  ```
 
 ### Step 3: Synthesis, QA & Gate-Checked Assembly
 1. The supervisor synthesizes the Concluding Summary Matrix (`07_matrix.md`) and audits all drafts for code fence closure, anchored citations, and absence of Mermaid/ASCII trees.
