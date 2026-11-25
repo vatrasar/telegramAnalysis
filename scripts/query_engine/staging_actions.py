@@ -13,6 +13,7 @@ from .staging_entities import (
     reject_staging_entity,
     record_distinct_pair,
 )
+from .staging_batch import resolve_entities_batch
 
 
 def handle_staging_cli_actions(
@@ -132,6 +133,25 @@ def handle_staging_cli_actions(
                 print(f"[!] Error: {res['error']}")
             else:
                 print(f"[✓] {res.get('resolution')}")
+        return True
+
+    if getattr(args, "resolve_entities_batch", None):
+        res = resolve_entities_batch(
+            db_path=args.db,
+            chat_id=resolved_chat_id,
+            raw_payload=args.resolve_entities_batch,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if "error" in res:
+                print(f"[!] Error: {res['error']}")
+                sys.exit(1)
+            print(f"[✓] Batch resolved {res.get('resolved_count', 0)} staged entities (errors: {res.get('error_count', 0)}).")
+            for item in res.get("results", []):
+                print(f"    - [#{item.get('staging_id')}] {item.get('resolution')}")
+            for err in res.get("errors", []):
+                print(f"    [!] Error (staging_id={err.get('staging_id')}): {err.get('error')}")
         return True
 
     if getattr(args, "record_distinct_pair", None):

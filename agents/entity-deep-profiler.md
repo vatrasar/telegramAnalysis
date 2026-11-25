@@ -116,7 +116,7 @@ For **each** entity in your assigned batch, combine Module A (Bio Grounding) and
 | #12345 | YYYY-MM-DD | [Sender] | "[Quote]" | [Why this quote is diagnostic] |
 
 ## 5. Serendipitous Cross-Entity Discoveries
-- Discovered facts about other family members, suitors, or the Subject to route to Supervisor.
+- Discovered facts about other resolved entities or the Subject (persist directly via `--record-facts-batch`; do not route back to Supervisor).
 ```
 
 ### Step 4: Persist Facts & Hand-off (For Every Entity in Batch)

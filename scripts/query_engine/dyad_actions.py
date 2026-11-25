@@ -13,6 +13,8 @@ from .interlocutor_dyad import (
 from .entity_profile_decider import (
     map_entity_profile_system1,
     print_entity_profile_map_report,
+    build_entity_profile_queue,
+    print_entity_profile_queue_report,
 )
 
 
@@ -21,12 +23,13 @@ def handle_dyad_and_profile_actions(
     batch_config: Dict[str, Any],
     resolved_chat_id: Optional[str]
 ) -> bool:
-    """Handle CLI dispatch for --interlocutor-grounding, --dyad-episodes, and --entity-profile-map."""
+    """Handle CLI dispatch for --interlocutor-grounding, --dyad-episodes, --entity-profile-map, and --entity-profile-queue."""
     do_grounding = getattr(args, "interlocutor_grounding", False) or batch_config.get("interlocutor_grounding", False)
     do_dyad_episodes = getattr(args, "dyad_episodes", False) or batch_config.get("dyad_episodes", False)
     entity_map_target = getattr(args, "entity_profile_map", None) or batch_config.get("entity_profile_map")
+    do_profile_queue = getattr(args, "entity_profile_queue", False) or batch_config.get("entity_profile_queue", False)
 
-    if not do_grounding and not do_dyad_episodes and not entity_map_target:
+    if not do_grounding and not do_dyad_episodes and not entity_map_target and not do_profile_queue:
         return False
 
     if not resolved_chat_id:
@@ -55,6 +58,19 @@ def handle_dyad_and_profile_actions(
                 conn, resolved_chat_id, entity_map_target, batch_size=batch_size, min_salience=min_salience
             )
             print_entity_profile_map_report(profile_map)
+
+        if do_profile_queue:
+            batch_size = getattr(args, "batch_size", 15) or 15
+            min_sal = getattr(args, "min_salience", None)
+            min_salience = min_sal if (min_sal is not None and min_sal > 0.0) else 0.8
+            queue = build_entity_profile_queue(
+                conn, resolved_chat_id, batch_size=batch_size, min_salience=min_salience
+            )
+            if getattr(args, "json", False):
+                import json
+                print(json.dumps(queue, indent=2, ensure_ascii=False))
+            else:
+                print_entity_profile_queue_report(queue)
 
     finally:
         conn.close()

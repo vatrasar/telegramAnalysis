@@ -87,13 +87,17 @@ The Supervisor invokes parallel `entity-investigator` subagents (`Model: "inheri
   READY FOR REVIEW.
   ```
 
-### Step 4: Wave-1 Barrier, Candidate Staging Review & Consolidated Anti-Conflation Audit
-1. **Wave-1 Synchronization Barrier & Supervisor Staging Review:**
-   Wait until **ALL** dispatched Wave-1 `entity-investigator` workers have returned their $\le 5$-line handshakes before querying staging. Then inspect pending proposals directly from SQLite (`python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` returning a compact ~300-token table) and resolve each proposal individually:
-   - **Approve New Entity:** `query_chat.py -C <chat_id> --approve-entity <id> [--canonical-name "<Name>"]`
-   - **Merge Duplicate / Alias:** `query_chat.py -C <chat_id> --merge-entity <id> --into-entity "<Target_Name>" --reason "<reason>"`
-   - **Reject Noise / Bystander:** `query_chat.py -C <chat_id> --reject-entity <id> --reason "<explicit_reason>"`
-   *(Note: Workers persist thread audits via `--record-thread-audit` and incidental Subject facts directly via `--record-facts-batch`; the Supervisor never ingests worker JSONs).*
+### Step 4: Wave-1 Barrier, Batch Staging Review & Consolidated Anti-Conflation Audit
+1. **Wave-1 Synchronization Barrier & Supervisor Batch Staging Review (Max 10 per Call):**
+   Wait until **ALL** dispatched Wave-1 `entity-investigator` workers have returned their $\le 5$-line handshakes before querying staging. Then inspect pending proposals directly from SQLite (`python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` returning a compact ~300-token table) and resolve them in batches of **at most 10 entities per call** via `--resolve-entities-batch`:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
+     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
+     {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
+     {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
+   ]'
+   ```
+   *(Single-item flags `--approve-entity`, `--merge-entity`, `--reject-entity` remain available for 1–2 items. Workers persist thread audits via `--record-thread-audit` and incidental Subject facts directly via `--record-facts-batch`; the Supervisor never ingests worker JSONs).*
 2. **🚨 Consolidated Anti-Conflation Audit & Disambiguation Scans:**
    Once initial staging review is completed, run the audit across the entire cast:
    ```bash
@@ -148,7 +152,8 @@ python3 project/scripts/query_chat.py -C <chat_id> --candidates --json
 python3 project/scripts/query_chat.py -C <chat_id> --interlocutor-grounding
 python3 project/scripts/query_chat.py -C <chat_id> --dyad-episodes
 
-# Third-Party Entity Pre-Mapping & Shard Packaging (System-1):
+# Third-Party Entity Pre-Mapping & Batch Queue (System-1):
+python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-queue
 python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
 
 # Query dynamic candidate entity shard for screener subagents:
@@ -164,7 +169,8 @@ python3 project/scripts/query_chat.py -C <chat_id> --stage-entities-batch '<json
 # Inspect pending candidate entities in staging (Supervisor ONLY):
 python3 project/scripts/query_chat.py -C <chat_id> --pending-entities
 
-# Approve, merge, or reject a staged candidate entity (Supervisor ONLY):
+# Approve, merge, or reject staged candidate entities (Supervisor ONLY; max 10 per batch call):
+python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '<json_array>'
 python3 project/scripts/query_chat.py -C <chat_id> --approve-entity <staging_id> --canonical-name "<Canonical_Name>"
 python3 project/scripts/query_chat.py -C <chat_id> --merge-entity <staging_id> --into-entity "<Target_Name>" --reason "<reason>"
 python3 project/scripts/query_chat.py -C <chat_id> --reject-entity <staging_id> --reason "<explicit_reason>"

@@ -96,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--merge-entity", type=int, metavar="STAGING_ID", help="Merge a staged entity into an existing registered entity (supervisor)")
     parser.add_argument("--into-entity", type=str, help="Target registered entity name for --merge-entity")
     parser.add_argument("--reject-entity", type=int, metavar="STAGING_ID", help="Reject a staged candidate entity as bystander/false positive (supervisor)")
+    parser.add_argument("--resolve-entities-batch", type=str, metavar="FILE_OR_JSON", help="Batch approve/merge/reject up to 10 staged entities from JSON string or file (supervisor)")
     parser.add_argument("--record-distinct-pair", nargs=2, metavar=("ENTITY_A", "ENTITY_B"), help="Record an audited distinct entity pair with negative boundaries (supervisor)")
     parser.add_argument("--resolve-cluster", type=str, metavar="CLUSTER_KEY", help="Resolve all pairwise collisions in a named thematic cluster (supervisor)")
     parser.add_argument("--resolve-distinct-batch", type=str, metavar="FILE_OR_JSON", help="Batch record audited distinct entity pairs from JSON file/string")
@@ -173,5 +174,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--interlocutor-grounding", action="store_true", help="Extract verified 6-vector biographical grounding facts and chronology for the primary chat partner via System-1")
     parser.add_argument("--dyad-episodes", action="store_true", help="Extract and classify pivotal interaction episodes of the central relational dyad via System-1")
     parser.add_argument("--entity-profile-map", type=str, metavar="NAME", help="Pre-map threads and extract Module A (Bio) & Module B (Relational) facts for target entity via System-1")
+    parser.add_argument("--entity-profile-queue", action="store_true", help="Batch pre-map all registered entities via System-1 dual-gate into a compact Phase B dispatch queue")
 
     return parser

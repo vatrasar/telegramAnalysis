@@ -287,3 +287,69 @@ def print_entity_profile_map_report(profile_map: Dict[str, Any]) -> None:
             print(f"  • Shard {s['shard_id']} (Avg Salience: {avg_s}): {tids}")
 
     print("=" * 95 + "\n")
+
+
+def _extract_negative_boundaries(notes: Optional[str]) -> List[str]:
+    """Extract 'NOT <Other>' disambiguation boundaries from entity notes."""
+    if not notes:
+        return []
+    return re.findall(r"NOT\s+[^;(]+", notes)
+
+
+def build_entity_profile_queue(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    batch_size: int = 15,
+    min_salience: float = 0.8
+) -> Dict[str, Any]:
+    """Batch pre-map all registered third-party entities into a compact Phase B dispatch queue."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT entity_id, name_or_alias, verified_role, notes
+        FROM chat_entities
+        WHERE chat_id = ? AND LOWER(name_or_alias) != 'interlocutor_dyad'
+        ORDER BY name_or_alias ASC;
+        """,
+        (chat_id,),
+    )
+    rows = cur.fetchall()
+
+    queue: List[Dict[str, Any]] = []
+    for entity_id, name, role, notes in rows:
+        pm = map_entity_profile_system1(
+            conn, chat_id, name, batch_size=batch_size, min_salience=min_salience
+        )
+        tids = [t["thread_id"] for t in pm.get("threads", [])]
+        queue.append({
+            "entity_id": entity_id,
+            "name": name,
+            "role": role or "unknown",
+            "salient_count": len(tids),
+            "salient_thread_ids": tids,
+            "aliases": pm.get("aliases", []),
+            "negative_boundaries": _extract_negative_boundaries(notes),
+        })
+
+    return {
+        "chat_id": chat_id,
+        "min_salience_threshold": min_salience,
+        "entity_count": len(queue),
+        "queue": queue,
+    }
+
+
+def print_entity_profile_queue_report(queue_data: Dict[str, Any]) -> None:
+    """Print a compact Phase B dispatch queue table for entity-supervisor."""
+    items = queue_data.get("queue", [])
+    print(f"\n📋 PHASE B SALIENCE QUEUE [Chat: {queue_data['chat_id']} | Entities: {len(items)} | MinSalience: {queue_data.get('min_salience_threshold', 0.8)}]")
+    print("-" * 100)
+    if not items:
+        print("  (No registered third-party entities found.)")
+    for item in items:
+        tids = ", ".join(item["salient_thread_ids"]) if item["salient_thread_ids"] else "NONE"
+        aliases = ", ".join(item["aliases"]) if item["aliases"] else "-"
+        bounds = "; ".join(item["negative_boundaries"]) if item["negative_boundaries"] else "None"
+        print(f"• {item['name']} [id={item['entity_id']} | role={item['role']}] -> {item['salient_count']} salient threads: [{tids}]")
+        print(f"  aliases: [{aliases}] | boundaries: {bounds}")
+    print("-" * 100 + "\n")

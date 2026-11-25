@@ -146,19 +146,15 @@ Dispatch parallel investigator subagents via `invoke_subagent` for all identifie
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --pending-entities
    ```
-   For each pending staged proposal, execute the appropriate supervisory resolution (do NOT approve blindly in bulk):
-   - **Approve as New Entity:** If verified as an authentic, unique third party:
-     ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --approve-entity <staging_id> [--canonical-name "<Name>"] [--role "<Role>"]
-     ```
-   - **Merge Duplicate / Alias:** If the proposal is an alternative mention or alias of an existing registered entity:
-     ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --merge-entity <staging_id> --into-entity "<Target_Name>" --reason "<reason>"
-     ```
-   - **Reject Noise / Bystander / False Alarm:** If the proposal is a one-off transactional contact, non-human token, or disproven hypothesis:
-     ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --reject-entity <staging_id> --reason "<explicit_reason>"
-     ```
+   Resolve pending proposals in batches of **at most 10 entities per call** via `--resolve-entities-batch` (do NOT approve blindly in bulk; use individual `--approve-entity`, `--merge-entity`, `--reject-entity` only when 1–2 items remain):
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
+     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
+     {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
+     {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
+   ]'
+   ```
+   *(If >10 pending proposals exist, split into sequential `--resolve-entities-batch` calls of $\le 10$ items each).*
 
 #### Step 5: Consolidated Anti-Conflation Audit, Disambiguation Scans & Gate Clearance
 1. **Run Conflation Audit & Resolve Collision Risks:**
@@ -214,23 +210,23 @@ Inspect the complete list of registered entities (`query_chat.py -C <chat_id> --
   - **One-Off Anecdotal / Illustrative Mentions:** Acquaintances, friends, or former roommates mentioned once in passing as an anecdote or example without deep relational/emotional impact on the Subject.
   - **Exclusive Interlocutor Sphere:** Third parties belonging *solely* to the Interlocutor's personal circle (mutual connections engaging with both qualify if they pass the Salience Gate).
 
-#### Step 7: Pre-Mapping & Collision Reflection
-For each salient third-party entity in the queue:
-- Run pre-mapping to filter candidate threads via System-1 dual-gate (`relational_depth` and `biographical_salience` >= 0.8) and extract verified language patterns:
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
-  ```
-- Formulate negative disambiguation boundaries against confusable figures.
+#### Step 7: Batch Pre-Mapping & Collision Reflection
+Run the **single** batch pre-mapping queue command to evaluate all registered third-party entities via System-1 dual-gate (`relational_depth` and `biographical_salience` >= 0.8) and retrieve compact thread lists, aliases, and negative boundaries in one call:
+```bash
+python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-queue
+```
+*(Use `--entity-profile-map "<Canonical_Name>"` only if re-evaluating a single newly approved entity in isolation).*
+- Apply the Phase B Salience Gate (Step 6) to the returned queue and formulate negative disambiguation boundaries against confusable figures.
 
 #### Step 8: Batched Parallel Profiling Dispatch (Up to 5 Entities & $\le 15$ Combined Threads per Worker)
 Process the salient entity queue in parallel by dispatching batched `entity-deep-profiler` subagents (NEVER spawn 1 subagent per light entity—packing them eliminates cold-start token waste and cross-agent thread re-reads):
 - **Interlocutor Dyad:** Exactly ONE `interlocutor-dyad-profiler` (`Model: "inherit"`).
 - **Third-Party Batching Rules (`entity-deep-profiler`, `Model: "inherit"`):**
-  1. **Heavy Entities ($> 10$ salient threads from `--entity-profile-map`):** Assign a dedicated `entity-deep-profiler` (which self-scales autonomously via `entity-shard-auditor` if $> 15$ threads).
+  1. **Heavy Entities ($> 10$ salient threads from `--entity-profile-queue`):** Assign a dedicated `entity-deep-profiler` (which self-scales autonomously via `entity-shard-auditor` if $> 15$ threads).
   2. **Standard / Light Entities ($\le 10$ salient threads each):** Pack into cohesive thematic batches (e.g. *Family Batch*, *Romantic/Suitors Batch*, *Friends Batch*) of **up to 5 entities per `entity-deep-profiler`**, keeping the **union of unique salient threads per worker $\le 15$**.
 - **Strict Per-Entity Thread Mapping & Anti-Conflation Mandate:**
   - **STRICT PROHIBITION:** NEVER pass an undifferentiated cluster thread dump without per-entity attribution.
-  - Inside each batched worker prompt, provide an **explicit per-entity mapping** listing each entity's canonical name, verified role, negative disambiguation boundaries (`NOT <Other>`), verified aliases, and exact pre-mapped thread IDs returned by `query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"`.
+  - Inside each batched worker prompt, provide an **explicit per-entity mapping** listing each entity's canonical name, verified role, negative disambiguation boundaries (`NOT <Other>`), verified aliases, and exact pre-mapped thread IDs returned by `--entity-profile-queue`.
   - When multiple entities in the same batch share a thread ID, the worker reads that shared thread **ONCE** and writes one separate dossier file per entity (`reports/<chat_id>_entities/<Entity_Name>.md`).
 - **Autonomous Helper Sharding:** For prominent single entities with $> 15$ associated threads (exceeding the global researcher limit), the `entity-deep-profiler` self-scales autonomously by spawning specialized **`entity-shard-auditor`** subagents across the pre-mapped shards (up to 15 threads each), synthesizing their structured `send_message` reports.
 
