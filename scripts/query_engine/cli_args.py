@@ -70,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Entity Disambiguation, Descriptor Registry & Staging Review flags
     parser.add_argument("--entities", action="store_true", help="Display catalog of registered third-party entities for the selected chat")
+    parser.add_argument("--entity-briefs", action="store_true", help="Display 1-line situational index of all entities, or full details when paired with --ids")
+    parser.add_argument("--ids", type=str, help="Comma-separated entity_ids for --entity-briefs detail retrieval")
+    parser.add_argument("--update-entity-notes", type=str, metavar="ENTITY_ID", help="Persist concise clinical summary into chat_entities.notes")
+    parser.add_argument("--notes", type=str, help="Concise clinical notes for --update-entity-notes")
+    parser.add_argument("--verified-role", type=str, help="Optional updated verified_role for --update-entity-notes")
     parser.add_argument("--descriptors", action="store_true", help="Display catalog of audited role/geographic descriptors and their cardinality")
     parser.add_argument("--audit-descriptor", type=str, help="Run lazy cardinality audit on a descriptor (e.g. 'sister', 'US guy')")
     parser.add_argument("--register-entity", type=str, help="Register or update a third-party entity (provide name/alias)")

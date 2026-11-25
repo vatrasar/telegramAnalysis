@@ -44,22 +44,17 @@ When assigned a chapter, identify its mandatory subsections:
   - `02_executive_summary.md`: Core defense architecture, central intrapsychic conflicts, primary relational thesis.
   - `03_chronological_timeline.md`: Origin story, formative crucibles, chronological life phases.
 * **For Chapter 2 (`02_cast.md` - Cast of Characters — SQLite-Staged & System-1 Verified):**
-  - **STRICT PROHIBITION:** NEVER write or hand-edit the `02_cast.md` Markdown table directly. Large tables drafted freehand cause severe entity misattribution and ID hallucinations.
-  - Instead, stage every character row into SQLite (`cast_table_drafts`) via `cast_table.py`, linking each row unambiguously to its `entity_id` from `chat_entities`:
-    1. Fetch verified entities: `python3 project/scripts/query_chat.py -C <chat_id> --entities --json`
-    2. For each entity (in small batches or via `subsection-drafter`), stage the row:
+  - **STRICT PROHIBITION:** NEVER write or hand-edit the `02_cast.md` Markdown table directly, and NEVER read `reports/*_entities/*.md` files one-by-one.
+  - Instead, fetch all entity data directly from SQLite and batch-stage rows via `cast_table.py`:
+    1. Fetch situational index: `python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs`
+    2. Fetch full SQLite details for all entity IDs in batches: `python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>`
+    3. Batch-stage all character rows in one command via `--upsert-batch`:
        ```bash
-       python3 project/scripts/cast_table.py -C <chat_id> --upsert \
-         --entity-id "<entity_id>" \
-         --display-name "<Name>" \
-         --role-pl "<Polish role>" \
-         --status-text "<Verified facts & [#ID | YYYY-MM-DD]>" \
-         --motifs-text "<Relational dynamics & [#ID | YYYY-MM-DD]>" \
-         --msg-ids "<id1,id2>"
+       python3 project/scripts/cast_table.py -C <chat_id> --upsert-batch '[{"entity_id":"...","display_name":"...","role_pl":"...","status_text":"... [#ID | YYYY-MM-DD]","motifs_text":"... [#ID | YYYY-MM-DD]","msg_ids":[123]}]'
        ```
-    3. Run deterministic SQLite + System-1 Decisions API verification:
+    4. Run deterministic SQLite + System-1 Decisions API verification:
        `python3 project/scripts/cast_table.py -C <chat_id> --verify`
-    4. Fix any `[🚨 FAIL]` rows (re-run `--upsert` + `--verify`), then deterministically render `02_cast.md`:
+    5. Fix any `[🚨 FAIL]` rows (re-run `--upsert` / `--upsert-batch` + `--verify`), then deterministically render `02_cast.md`:
        `python3 project/scripts/cast_table.py -C <chat_id> --render`
 * **For Chapter 4 (`04_attachment_ocean.md` - Attachment & Big Five):**
   - `01_attachment_style.md`: Primary & secondary attachment diagnosis, deactivating strategies, protest behaviors.
@@ -84,6 +79,10 @@ When assigned a chapter, identify its mandatory subsections:
 ---
 
 ## 3. Operational Supervision & Drafting Workflow
+
+### 3.0 Known Life Spheres & SQLite-First Rule
+- **Known Life Spheres (A–F):** **A** Social Matrix, **B** Professional/Finance, **C** Worldview/Tech, **D** Family Roots, **E** Romantic Attachment, **F** Leisure/Animals.
+- **Zero-Report-Bloat Rule:** Do NOT read `reports/*_entities/*.md` or `reports/*_sections/03_*.md` via `read_file`. You may read ONLY your own chapter's subsection files (`reports/<chat_id>_sections/<chapter_name>_subsections/*.md`) and stitched chapter file (`reports/<chat_id>_sections/<chapter_filename>.md`). For entities and sphere conclusions, use `query_chat.py --entity-briefs [--ids ...]` and `checklist.py --conclusions [--sphere ...]`.
 
 ### Step 1: Initialize Subsections Directory
 Create the dedicated subsections staging directory:

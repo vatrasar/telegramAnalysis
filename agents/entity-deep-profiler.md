@@ -128,4 +128,8 @@ Combine Module A (Bio Grounding) and Module B (Relational Dynamic) into:
      --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""
    ```
    *Auto-Feedback Benefit:* This automatically registers the thread in `inspected_threads` and stores quotes in `fact_quotes`, allowing downstream chapter drafters to cite them without re-opening raw chat dialogues.
-2. Notify the Entity Supervisor via `send_message` with the generated file path.
+2. **Persist Concise Entity Essence to SQLite (Mandatory):** Save a 2–3 sentence clinical synthesis (biographical role + relational dynamic + key anchor `[#ID]`) directly into `chat_entities.notes` so downstream drafters never need to read your full `.md` dossier:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-3 sentence concise synthesis with [#ID]>"
+   ```
+3. Notify the Entity Supervisor via `send_message` with the generated file path.

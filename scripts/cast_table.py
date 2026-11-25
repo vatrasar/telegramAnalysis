@@ -16,6 +16,7 @@ from cast_engine import (
     list_cast_rows,
     list_missing_entities,
     upsert_cast_row,
+    upsert_cast_rows_batch,
     verify_cast_rows,
     write_cast_markdown,
 )
@@ -36,6 +37,7 @@ def main() -> None:
 
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--upsert", action="store_true", help="Insert or update a cast table row in SQLite")
+    action.add_argument("--upsert-batch", type=str, metavar="JSON_OR_PATH", help="Batch upsert cast table rows from JSON array string or file")
     action.add_argument("--list", action="store_true", help="List staged cast table rows")
     action.add_argument("--missing", action="store_true", help="List chat_entities missing from cast_table_drafts")
     action.add_argument("--verify", action="store_true", help="Verify staged rows (SQLite + System-1 Decisions API)")
@@ -86,6 +88,21 @@ def main() -> None:
                 print(json.dumps(res, indent=2, ensure_ascii=False))
             else:
                 print(f"[✓] Staged cast row for entity '{res['entity_id']}' (status: pending verification).")
+
+        elif args.upsert_batch:
+            raw_arg = args.upsert_batch
+            if os.path.exists(raw_arg):
+                with open(raw_arg, "r", encoding="utf-8") as f:
+                    rows_payload = json.load(f)
+            else:
+                rows_payload = json.loads(raw_arg)
+            if not isinstance(rows_payload, list):
+                parser.error("--upsert-batch expects a JSON array of row objects.")
+            res_list = upsert_cast_rows_batch(conn, args.chat_id, rows_payload)
+            if args.json:
+                print(json.dumps({"staged_count": len(res_list), "rows": res_list}, indent=2, ensure_ascii=False))
+            else:
+                print(f"[✓] Batch-staged {len(res_list)} cast rows (status: pending verification).")
 
         elif args.list:
             rows = list_cast_rows(conn, args.chat_id)

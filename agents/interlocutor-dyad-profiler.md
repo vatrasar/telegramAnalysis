@@ -138,4 +138,5 @@ Your final output file `reports/<chat_id>_entities/Interlocutor_Dyad.md` must ad
        --discovered-by "interlocutor-dyad-profiler"
      ```
 5. Persist pivotal qualitative dyadic facts & quote cascades directly to SQLite (`--record-fact` or `--record-facts-batch`), which automatically registers inspected threads and quotes for downstream chapter drafters.
-6. Send completion receipt to the Entity Supervisor via `send_message`.
+6. **Persist Concise Dyad Essence to SQLite:** Register or update a concise 2–3 sentence dyadic summary in `chat_entities` (`--register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-3 sentence dyadic summary with [#ID]>"` or `--update-entity-notes`) so downstream drafters can retrieve it via `--entity-briefs` without reading `Interlocutor_Dyad.md`.
+7. Send completion receipt to the Entity Supervisor via `send_message`.

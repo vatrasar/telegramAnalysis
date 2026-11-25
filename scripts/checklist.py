@@ -34,7 +34,7 @@ from checklist_engine.spheres_db import (
     list_checklist_items,
 )
 from checklist_engine.spheres_gate import check_gate
-from checklist_engine.spheres_view import print_status_summary, print_items_list
+from checklist_engine.spheres_view import print_status_summary, print_items_list, print_conclusions
 
 DEFAULT_DB_PATH = get_default_db_path()
 
@@ -130,6 +130,11 @@ def main():
         metavar="SPHERE_OR_NAME",
         help="Display pre-extracted facts and evidence tagged for a specific life sphere (A-F or name)"
     )
+    action_group.add_argument(
+        "--conclusions",
+        action="store_true",
+        help="Display distilled completed conclusions from life_spheres_checklist (omitting no_data)"
+    )
 
     parser.add_argument(
         "--reason",
@@ -176,7 +181,12 @@ def main():
     parser.add_argument(
         "--sphere",
         type=str,
-        help="Filter items by sphere ID (A, B, C, D, E, F) or name for --list"
+        help="Filter items by sphere ID (A, B, C, D, E, F; comma-separated for --conclusions) or name"
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Force full output for --conclusions even when total volume exceeds auto-index threshold"
     )
     parser.add_argument(
         "--detailed",
@@ -300,6 +310,20 @@ def main():
         else:
             lbl = f"Sphere {canon_sph}" if canon_sph else f"Category {canon_cat}"
             print_discovered_facts(facts, filter_label=lbl)
+        conn.close()
+        sys.exit(0)
+
+    if args.conclusions:
+        all_items = list_checklist_items(conn, chat_id, status_filter="completed")
+        if args.sphere:
+            wanted_spheres = {s.strip().upper() for s in args.sphere.split(",") if s.strip()}
+            filtered = [it for it in all_items if it["sphere_id"].upper() in wanted_spheres]
+        else:
+            filtered = all_items
+        if args.json:
+            print(json.dumps({"chat_id": chat_id, "sphere": args.sphere, "conclusions": filtered}, indent=2, ensure_ascii=False))
+        else:
+            print_conclusions(filtered, chat_id, sphere_filter=args.sphere, force_all=args.all)
         conn.close()
         sys.exit(0)
 

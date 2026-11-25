@@ -3,6 +3,7 @@
 from .store import (
     ensure_cast_table,
     upsert_cast_row,
+    upsert_cast_rows_batch,
     list_cast_rows,
     delete_cast_row,
     list_missing_entities,
@@ -20,6 +21,7 @@ from .renderer import (
 __all__ = [
     "ensure_cast_table",
     "upsert_cast_row",
+    "upsert_cast_rows_batch",
     "list_cast_rows",
     "delete_cast_row",
     "list_missing_entities",

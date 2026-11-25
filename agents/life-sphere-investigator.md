@@ -151,7 +151,7 @@ Consult `project/skills/life-spheres-investigation/SKILL.md` for definitions and
 ### Step 2: Execute Scoped Semantic Vector Queries (Targeted on Gaps Only)
 For criteria STILL lacking conclusive evidence after auditing the System-1 triaged threads from Step 0.5:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive natural language query>" --sphere <sphere_letter> -k 5
+python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive natural language query>" --sphere <sphere_letter> --limit 5
 ```
 **Strict Scoped-Search Invariant (Absolute Ban on Global Vector Probes):** You are strictly forbidden from executing unconstrained global vector queries without `--sphere <sphere_letter>` or `-ts <tids>`. Running global searches across the whole 300+ thread database pulls dozens of irrelevant threads from other life domains, contaminating your context window and causing catastrophic token bloat. Semantic search MUST remain strictly scoped to your assigned sphere's threads.
 

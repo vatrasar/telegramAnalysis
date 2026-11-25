@@ -1,0 +1,264 @@
+"""SQLite-backed concise entity briefs, full entity detail retrieval, and notes persistence."""
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+
+def _first_sentence(text: str, max_len: int = 120) -> str:
+    """Return a concise one-line summary from role or notes."""
+    clean = " ".join((text or "").split())
+    if not clean:
+        return "No summary recorded"
+    for sep in (". ", "; "):
+        idx = clean.find(sep)
+        if 10 < idx <= max_len:
+            return clean[: idx + 1]
+    if len(clean) <= max_len:
+        return clean
+    return clean[: max_len - 3].rstrip() + "..."
+
+
+def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
+    """Return a lightweight 1-line situational index of all non-rejected entities."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, notes
+        FROM chat_entities
+        WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected'
+        ORDER BY name_or_alias COLLATE NOCASE ASC;
+        """,
+        (chat_id,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+
+    index: List[Dict[str, Any]] = []
+    for r in rows:
+        role = (r["verified_role"] or "").strip()
+        notes = (r["notes"] or "").strip()
+        one_liner = _first_sentence(role if role else notes)
+        index.append({
+            "entity_id": r["entity_id"],
+            "name_or_alias": r["name_or_alias"],
+            "one_liner": one_liner,
+            "is_romantic": bool(r["is_romantic"]),
+            "is_ex_partner": bool(r["is_ex_partner"]),
+        })
+    return index
+
+
+def get_entity_briefs_detail(
+    db_path: str,
+    chat_id: str,
+    entity_ids: List[str],
+) -> List[Dict[str, Any]]:
+    """Return full SQLite records, descriptors, and linked facts for selected entities."""
+    if not entity_ids:
+        return []
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+
+    wanted_lower = [eid.strip().lower() for eid in entity_ids if eid.strip()]
+    cur.execute(
+        """
+        SELECT entity_id, name_or_alias, verified_role, associated_descriptors,
+               is_ex_partner, is_romantic, confidence, first_msg_id, notes, updated_at
+        FROM chat_entities
+        WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected';
+        """,
+        (chat_id,),
+    )
+    all_ents = cur.fetchall()
+
+    matched = [
+        r for r in all_ents
+        if r["entity_id"].lower() in wanted_lower
+        or (r["name_or_alias"] or "").lower() in wanted_lower
+    ]
+
+    results: List[Dict[str, Any]] = []
+    for ent in matched:
+        eid = ent["entity_id"]
+        alias = ent["name_or_alias"] or eid
+
+        # Linked descriptors
+        cur.execute(
+            """
+            SELECT descriptor, cardinality, evidence_msg_ids
+            FROM chat_descriptors
+            WHERE chat_id = ? AND LOWER(COALESCE(mapped_entity_ids, '')) LIKE ?;
+            """,
+            (chat_id, f"%{eid.lower()}%"),
+        )
+        descs = [dict(d) for d in cur.fetchall()]
+
+        # Linked discovered_facts mentioning entity_id or alias
+        cur.execute(
+            """
+            SELECT fact_id, category, sphere_id, fact_summary, anchor_msg_id
+            FROM discovered_facts
+            WHERE chat_id = ?
+              AND (LOWER(fact_summary) LIKE ? OR LOWER(fact_summary) LIKE ? OR LOWER(category) LIKE ?)
+            ORDER BY fact_id ASC;
+            """,
+            (chat_id, f"%{alias.lower()}%", f"%{eid.lower()}%", f"%{eid.lower()}%"),
+        )
+        facts: List[Dict[str, Any]] = []
+        for f_row in cur.fetchall():
+            cur.execute(
+                "SELECT msg_id, evidence_role, verbatim_quote FROM fact_quotes WHERE fact_id = ? ORDER BY rowid ASC;",
+                (f_row["fact_id"],),
+            )
+            quotes = [dict(q) for q in cur.fetchall()]
+            f_dict = dict(f_row)
+            f_dict["quotes"] = quotes
+            facts.append(f_dict)
+
+        results.append({
+            "entity_id": eid,
+            "name_or_alias": alias,
+            "verified_role": ent["verified_role"],
+            "is_romantic": bool(ent["is_romantic"]),
+            "is_ex_partner": bool(ent["is_ex_partner"]),
+            "confidence": ent["confidence"],
+            "first_msg_id": ent["first_msg_id"],
+            "notes": ent["notes"],
+            "associated_descriptors": ent["associated_descriptors"],
+            "descriptors": descs,
+            "facts": facts,
+            "updated_at": ent["updated_at"],
+        })
+
+    conn.close()
+    return results
+
+
+def update_entity_notes(
+    db_path: str,
+    chat_id: str,
+    entity_id: str,
+    notes: str,
+    verified_role: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist concise clinical synthesis into chat_entities.notes (and optionally verified_role)."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT entity_id, name_or_alias FROM chat_entities WHERE chat_id = ? AND LOWER(entity_id) = LOWER(?);",
+        (chat_id, entity_id.strip()),
+    )
+    row = cur.fetchone()
+    if not row:
+        conn.close()
+        raise ValueError(f"Entity '{entity_id}' not found in chat_entities for chat '{chat_id}'.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    if verified_role:
+        cur.execute(
+            "UPDATE chat_entities SET notes = ?, verified_role = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
+            (notes.strip(), verified_role.strip(), now, chat_id, row[0]),
+        )
+    else:
+        cur.execute(
+            "UPDATE chat_entities SET notes = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
+            (notes.strip(), now, chat_id, row[0]),
+        )
+    conn.commit()
+    conn.close()
+    return {"chat_id": chat_id, "entity_id": row[0], "name_or_alias": row[1], "updated_at": now}
+
+
+def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None:
+    """Print ultra-compact 1-line entity index for situational awareness."""
+    print("=" * 80)
+    print(f"👥 ENTITY BRIEFS INDEX ({len(index)} entities | Chat: {chat_id})")
+    print("=" * 80)
+    if not index:
+        print("  (No entities registered)")
+    for item in index:
+        tags = []
+        if item["is_romantic"]:
+            tags.append("romantic")
+        if item["is_ex_partner"]:
+            tags.append("ex")
+        tag_str = f" [{','.join(tags)}]" if tags else ""
+        print(f"  • {item['entity_id']:<28} | {item['name_or_alias']}{tag_str} — {item['one_liner']}")
+    print("-" * 80)
+    print("⚠️  SITUATIONAL INDEX ONLY: Before writing about ANY character in a chapter,")
+    print("    fetch full details via: --entity-briefs --ids <id1,id2,...>")
+    print("=" * 80)
+
+
+def print_entity_briefs_detail(details: List[Dict[str, Any]]) -> None:
+    """Print full SQLite details and linked facts for selected entities."""
+    if not details:
+        print("[!] No matching entities found for the requested --ids.")
+        return
+    print("=" * 80)
+    print(f"👤 ENTITY FULL DETAILS ({len(details)} selected)")
+    print("=" * 80)
+    for d in details:
+        print(f"\n[{d['entity_id']}] {d['name_or_alias']} | Role: {d['verified_role'] or 'N/A'}")
+        print(f"  Flags: romantic={d['is_romantic']}, ex_partner={d['is_ex_partner']}, confidence={d['confidence']}")
+        if d.get("notes"):
+            print(f"  Notes: {d['notes']}")
+        if d.get("descriptors"):
+            desc_str = ", ".join(f"{x['descriptor']} ({x['cardinality']})" for x in d["descriptors"])
+            print(f"  Descriptors: {desc_str}")
+        if d.get("facts"):
+            print(f"  Linked Facts ({len(d['facts'])}):")
+            for f in d["facts"]:
+                sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
+                print(f"    - [Fact #{f['fact_id']}]{sph} {f['fact_summary']}")
+                for q in f.get("quotes", []):
+                    print(f"      ↳ [#{q['msg_id']}] {q['verbatim_quote']}")
+        print("-" * 80)
+
+
+def handle_entity_briefs_action(args: Any, resolved_chat_id: Optional[str]) -> bool:
+    """Handle --entity-briefs and --update-entity-notes CLI flags."""
+    if getattr(args, "entity_briefs", False):
+        if not resolved_chat_id:
+            raise ValueError("Please specify chat using -C <chat_id> for --entity-briefs.")
+        raw_ids = getattr(args, "ids", None)
+        if raw_ids:
+            id_list = [x.strip() for x in raw_ids.split(",") if x.strip()]
+            details = get_entity_briefs_detail(args.db, resolved_chat_id, id_list)
+            if getattr(args, "json", False):
+                print(json.dumps({"entities": details}, indent=2, ensure_ascii=False))
+            else:
+                print_entity_briefs_detail(details)
+        else:
+            index = get_entity_briefs_index(args.db, resolved_chat_id)
+            if getattr(args, "json", False):
+                print(json.dumps({"entity_index": index}, indent=2, ensure_ascii=False))
+            else:
+                print_entity_briefs_index(index, resolved_chat_id)
+        return True
+
+    if getattr(args, "update_entity_notes", None):
+        if not resolved_chat_id:
+            raise ValueError("Please specify chat using -C <chat_id> for --update-entity-notes.")
+        notes_val = getattr(args, "notes", None) or getattr(args, "desc", None)
+        if not notes_val:
+            raise ValueError("--notes is required with --update-entity-notes.")
+        res = update_entity_notes(
+            args.db,
+            resolved_chat_id,
+            args.update_entity_notes,
+            notes_val,
+            verified_role=getattr(args, "verified_role", None),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"[✓] Updated chat_entities.notes for '{res['entity_id']}' ({res['name_or_alias']}).")
+        return True
+
+    return False

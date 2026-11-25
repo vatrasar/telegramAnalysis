@@ -63,7 +63,38 @@ Every subsection MUST strictly follow the 4-part structure:
 
 ---
 
-## 2. The 20-Fact Threshold Protocol
+## 2. SQLite-First Evidence Retrieval & Domain Map
+
+### 2.0 Known Life Spheres & Fact Categories (System Reference)
+You already know the 6 analytical life spheres in `life_spheres_checklist` and `discovered_facts`:
+- **A**: Social Matrix & Friendship Dynamics (`soc_*`)
+- **B**: Professional Sphere, Work Ethic, Ambitions & Financial Psychology (`prof_*`)
+- **C**: Worldview, Politics & Technology Stance (`world_*`)
+- **D**: Family Roots, Parental Imprints & Domestic Environment (`fam_*`)
+- **E**: Romantic Attachment, Conflict & Relational Patterns (`rom_*`)
+- **F**: Leisure, Hobbies, Travel & Animals (`leis_*`)
+
+### 2.1 Zero-Report-Bloat Rule (SQLite-Only Source Data)
+- **STRICT PROHIBITION on Reading Other Reports:** You are **strictly forbidden** from calling `read_file` on `reports/*_entities/*.md` or `reports/*_sections/03_*.md`. Those narrative files contain redundant prose bloat.
+- **Own-Files Exception:** You may use `read_file` ONLY on your own assigned subsection file (`reports/<chat_id>_sections/<chapter_name>_subsections/<order>_<slug>.md`) if verifying or editing your own draft.
+- **Entities (Situational Index → Mandatory Detail Fetch):**
+  1. Fetch a compact 1-line index of all registered characters for situational awareness:
+     ```bash
+     python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
+     ```
+  2. **MANDATORY:** Before writing about **ANY** character in your subsection, you MUST fetch their full SQLite record, notes, descriptors, and linked facts:
+     ```bash
+     python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <entity_id_1>,<entity_id_2>
+     ```
+- **Life Sphere Conclusions (Distilled SQLite Summaries):**
+  Pull `completed` sphere conclusions directly from SQLite (`no_data` items are automatically omitted; if large, an index is returned so you can select specific spheres):
+  ```bash
+  python3 project/scripts/checklist.py -C <chat_id> --conclusions
+  # Or targeted spheres only (e.g. D and E):
+  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere D,E
+  ```
+
+### 2.2 The 20-Fact Threshold Protocol
 
 Before loading raw facts into your active prompt, check the volume of available evidence:
 

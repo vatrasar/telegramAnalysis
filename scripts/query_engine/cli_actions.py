@@ -65,6 +65,14 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             print_chat_entities(entities, chat_name=resolved_chat_name)
         return True
 
+    if getattr(args, "entity_briefs", False) or getattr(args, "update_entity_notes", None):
+        from .entity_briefs import handle_entity_briefs_action
+        try:
+            return handle_entity_briefs_action(args, resolved_chat_id)
+        except ValueError as exc:
+            print(f"[!] Error: {exc}")
+            sys.exit(1)
+
     if args.descriptors or batch_config.get("descriptors", False):
         descriptors = get_chat_descriptors(args.db, chat_id=resolved_chat_id)
         if args.json:

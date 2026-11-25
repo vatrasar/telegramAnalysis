@@ -114,6 +114,33 @@ def upsert_cast_row(
     }
 
 
+def upsert_cast_rows_batch(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Batch upsert multiple cast table draft rows in one call."""
+    results: List[Dict[str, Any]] = []
+    for row in rows:
+        raw_ids = row.get("msg_ids") or row.get("evidence_msg_ids") or []
+        if isinstance(raw_ids, str):
+            msg_ids = [int(p.strip().lstrip("#")) for p in raw_ids.split(",") if p.strip()]
+        else:
+            msg_ids = [int(x) for x in raw_ids]
+        res = upsert_cast_row(
+            conn=conn,
+            chat_id=chat_id,
+            entity_id=row["entity_id"],
+            display_name=row["display_name"],
+            status_text=row["status_text"],
+            motifs_text=row["motifs_text"],
+            evidence_msg_ids=msg_ids,
+            display_role_pl=row.get("role_pl") or row.get("display_role_pl"),
+        )
+        results.append(res)
+    return results
+
+
 def list_cast_rows(
     conn: sqlite3.Connection,
     chat_id: str,
