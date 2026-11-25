@@ -129,6 +129,7 @@ For **each** entity in your assigned batch, combine Module A (Bio Grounding) and
      --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""
    ```
    *Auto-Feedback Benefit:* This automatically registers the thread in `inspected_threads` and stores quotes in `fact_quotes`, allowing downstream chapter drafters to cite them without re-opening raw chat dialogues.
+   *Visual Appearance Capture:* If you encounter concrete details about the Subject's physical appearance, clothing style, or visual traits, also persist them with `--category "appearance"` and a verbatim `--quote`.
 2. **Persist Concise Entity Essence to SQLite (Mandatory for Every Entity in Batch):** Save a 2–3 sentence clinical synthesis (biographical role + relational dynamic + key anchor `[#ID]`) directly into `chat_entities.notes` so downstream drafters never need to read your full `.md` dossiers:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-3 sentence concise synthesis with [#ID]>"

@@ -216,6 +216,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
   --quote "[#ID2 | YYYY-MM-DD] \"<verbatim quote 2>\""
 ```
 - **In-Flight Per-Thread Batching:** Persist discovered facts per thread immediately via `--record-facts-batch` so Stage 6 receives complete, atomic SQLite evidence without burning extra turns.
+- **Physical & Visual Appearance Capture:** Whenever you encounter concrete details about the Subject's physical appearance, clothing style, accessories, or visual traits, record them as atomic facts with `--category "appearance"` (and verbatim `--quote`) so downstream `portrait-prompter` can surface them without re-scanning raw threads.
 - **Automated System-1 Corroboration:** If this fact was already partially known from earlier phases, the engine automatically detects it via System-1 `choice` and attaches your new quotes to the existing fact without creating duplicates!
 - **Direct Persistence Principle:** As a Phase 3 worker, you are authorized to persist facts directly to SQLite, returning only a lightweight receipt (`fact_id`, quotes count) to your supervisor so their prompt context does not bloat.
 
