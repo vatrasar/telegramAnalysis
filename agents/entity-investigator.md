@@ -76,16 +76,19 @@ must **NEVER** be parsed as an appositive attributing the descriptor to the name
   - Report `status: "insufficient_data"` with `reason: "Fleeting mention not continued in thread; no further identifying information available."`
   - The Supervisor will safely clear/skip the thread without creating ghost entries.
 
-### 1.9 Incidental Fact Capture Protocol (Reporting Subject Facts Encountered in Threads)
-- While reading messages to verify third-party entities, if you happen to encounter clear, high-salience facts regarding the main subject:
+### 1.9 Incidental Fact Capture Protocol (Direct SQLite Persistence)
+- While reading messages to verify third-party entities, if you happen to encounter clear, high-salience facts regarding the **main Subject** (never unverified third-party attributions):
   - **Career / Ambition / Finances (Sphere B):** Explicit job changes, burnout, financial stress.
   - **Worldview / Politics (Sphere C):** Explicit voting declaration, philosophical or political stances.
   - **Family Roots (Sphere D):** Direct statements about parents, upbringing, childhood memories.
   - **Romantic / Relational Patterns (Sphere E):** Direct breakup context, dating history, attachment disclosure.
   - **Social Matrix (Sphere A), Leisure (Sphere F), Biography, Psychodynamics.**
-  Do not discard them! Return each finding under `discovered_facts` in your JSON report with anchored verbatim quote(s) (`[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"`), a 1-sentence summary, and the suggested category.
-- **Phase 2 Supervisory Governance Invariant:** In Phase 2, workers DO NOT persist facts or entities directly into production tables (`discovered_facts`, `chat_entities`) to prevent database poisoning. Entities are staged via `--stage-entity` (`staging_entities`), and facts are passed to the `entity-supervisor` in your Step 6 JSON receipt, where the supervisor performs anti-conflation and batch commits them.
-- **Zero Obligation:** If no such facts appear in the messages you are reading to resolve the entity, simply return `discovered_facts: []`.
+  Do not discard them and do **NOT** send them back in a conversational report to the Supervisor! Persist them directly into SQLite via `--record-facts-batch`:
+  ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<1-line insight>","category":"<e.g. sphere_b_career>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "entity-investigator"
+  ```
+- **Phase 2 Supervisory Governance Invariant:** You still NEVER write directly to `chat_entities` (`--register-entity` is forbidden; third-party proposals go strictly to `staging_entities` via `--stage-entity`). Only clear, quote-anchored Subject facts go to `--record-facts-batch`.
+- **Zero Obligation:** If no such Subject facts appear in the messages you are reading, skip `--record-facts-batch`.
 
 ### 1.10 Participant Boundary, Collective-to-Individual Invariant & Extended Tools
 - **Third-Party Entity Boundary:** Descriptors, nicknames, physical traits, occupations, and medical/demographic traits of external entities belong strictly to those third parties and must **NEVER** leak or be attributed onto conversation participants (the Subject or Interlocutor).
@@ -173,35 +176,15 @@ When invoked by the Supervisor to resolve a suspected conflation or collision be
    - **TWO DISTINCT INDIVIDUALS:** Divergent traits, differing locations, different professions, or explicit subject distinction. Provide anchor quotes proving distinctness.
 3. Report verdict clearly to the Supervisor.
 
-### Step 6: Report Structured Findings to Supervisor
-Return your structured findings directly to the Entity Supervisor using this schema:
+### Step 6: Ultra-Compact Handshake to Supervisor (Database-First IPC)
+**STRICT PROHIBITION:** Do **NOT** return JSON payloads, entity lists, verbatim quote dumps, or narrative explanations in your response. All findings MUST already be persisted in SQLite (`staging_entities` via `--stage-entity`, `inspected_threads` via `--record-thread-audit`, and any incidental Subject facts via `--record-facts-batch`).
 
-```json
-{
-  "thread_id": "<thread_id>",
-  "thread_inspected": true,
-  "status": "entity_identified", // "entity_identified" | "all_already_known" | "episodic_bystander" | "false_positive" | "insufficient_data"
-  "covered_spheres": ["B", "C"], // Spheres where meaningful facts or topics were touched (A-F)
-  "entities": [
-    {
-      "mention": "<Exact word/phrase used in dialogue>",
-      "resolved_name": "<Canonical Name or Distinguishing Alias, e.g. 'Sarah (Pediatrician)'>",
-      "role": "<Verified relational role: e.g. 'niece's pediatrician', 'ex-partner', 'sister'>",
-      "is_relational": true,
-      "anchors": [
-        "[#<msg_id> | YYYY-MM-DD] \"<exact verbatim quote>\""
-      ],
-      "context": "<Key context, relation to subject/family, frequency>",
-      "negative_boundaries": "<Explicit distinctions from confusable characters or subject rebuttals>"
-    }
-  ],
-  "discovered_facts": [
-    {
-      "quote": "[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\"",
-      "summary": "<1-line factual or psychological insight>",
-      "suggested_category": "sphere_b_career" // e.g. "sphere_a_social", "sphere_b_career", "sphere_c_politics", "sphere_d_family", "sphere_e_romantic", "sphere_f_leisure", "biography_timeline", "psychodynamics", "operational_playbook"
-    }
-  ],
-  "reason": "<Summary reasoning explaining the conclusion>"
-}
+Return **ONLY** this $\le 5$-line ($\le 150$ tokens) status handshake:
+
+```text
+AUDIT COMPLETE: cluster <Cluster_Name> (threads: <tid1>, <tid2>, ...).
+STATUS: <entity_identified | all_already_known | episodic_bystander | false_positive | insufficient_data>
+SQLITE PERSISTED: <N> entities staged in staging_entities, <M> threads audited in inspected_threads, <F> Subject facts recorded.
+UNRESOLVED / PRONOUN GAPS: None (or brief unresolved antecedent).
+READY FOR REVIEW.
 ```

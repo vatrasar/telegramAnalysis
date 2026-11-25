@@ -87,20 +87,14 @@ The Supervisor invokes parallel `entity-investigator` subagents (`Model: "inheri
   READY FOR REVIEW.
   ```
 
-### Step 4: Candidate Staging Review & Consolidated Anti-Conflation Audit
-1. **Supervisor Staging Review & Resolution:**
-   The Supervisor inspects pending proposals directly from SQLite (`python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` returning a compact ~300-token table) and resolves each proposal individually:
+### Step 4: Wave-1 Barrier, Candidate Staging Review & Consolidated Anti-Conflation Audit
+1. **Wave-1 Synchronization Barrier & Supervisor Staging Review:**
+   Wait until **ALL** dispatched Wave-1 `entity-investigator` workers have returned their $\le 5$-line handshakes before querying staging. Then inspect pending proposals directly from SQLite (`python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` returning a compact ~300-token table) and resolve each proposal individually:
    - **Approve New Entity:** `query_chat.py -C <chat_id> --approve-entity <id> [--canonical-name "<Name>"]`
    - **Merge Duplicate / Alias:** `query_chat.py -C <chat_id> --merge-entity <id> --into-entity "<Target_Name>" --reason "<reason>"`
    - **Reject Noise / Bystander:** `query_chat.py -C <chat_id> --reject-entity <id> --reason "<explicit_reason>"`
-2. **Ingest Discovered Facts Tagged for Downstream Specialists:**
-   ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> \
-     --record-facts-batch '<json_facts_array>' \
-     --fact-thread <thread_id> \
-     --discovered-by "entity-investigator"
-   ```
-3. **🚨 Consolidated Anti-Conflation Audit & Disambiguation Scans:**
+   *(Note: Workers persist thread audits via `--record-thread-audit` and incidental Subject facts directly via `--record-facts-batch`; the Supervisor never ingests worker JSONs).*
+2. **🚨 Consolidated Anti-Conflation Audit & Disambiguation Scans:**
    Once initial staging review is completed, run the audit across the entire cast:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit
