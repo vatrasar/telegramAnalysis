@@ -115,7 +115,7 @@ def summarize_chapter(
     chapter_text: str,
     model: str,
     api_key: str,
-    max_tokens: int = 220,
+    max_tokens: int = 2000,
     max_retries: int = 4,
 ) -> str:
     """Summarize a drafted chapter using the configured summary model with a strict token cap."""
@@ -128,10 +128,10 @@ def summarize_chapter(
     }
     system_prompt = (
         "You are distilling a psychological profile chapter for an artistic, symbolic portrait painter. "
-        "Summarize the key biographical anchors, personality traits, emotional tensions, hobbies, pets, "
-        "favorite objects/foods, recurring life motifs, and any physical appearance details in 3-5 dense "
-        "bullet points. Omit quote IDs and clinical jargon where possible; focus on vivid, concrete imagery "
-        "and inner character dynamics. Respond in concise English."
+        "Summarize all key biographical anchors, personality traits, emotional tensions, hobbies, pets, "
+        "favorite objects/foods, recurring life motifs, and any physical appearance details in concise, "
+        "information-dense bullet points. Omit quote IDs and clinical jargon where possible; focus on vivid, "
+        "concrete imagery and inner character dynamics. Respond in concise English."
     )
     payload = {
         "model": model,
@@ -170,7 +170,7 @@ def build_portrait_context(
     sections_dir: str,
     db_path: Optional[str] = None,
     threshold: int = 100,
-    max_tokens: int = 220,
+    max_tokens: int = 2000,
 ) -> str:
     """Build the adaptive portrait context string for `portrait-prompter`."""
     resolved_db = resolve_db_path(db_path)
@@ -270,8 +270,8 @@ def main() -> None:
         help="Fact count threshold for direct dump vs chapter summarization (default: 100)"
     )
     parser.add_argument(
-        "--max-tokens", type=int, default=220,
-        help="Max output tokens per chapter summary when F > threshold (default: 220)"
+        "--max-tokens", type=int, default=2000,
+        help="Max output tokens per chapter summary when F > threshold (default: 2000)"
     )
     args = parser.parse_args()
 
