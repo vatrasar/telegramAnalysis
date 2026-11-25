@@ -17,14 +17,12 @@ Longitudinal chat archives contain rich behavioral evidence across 6 life sphere
 
 1. **Two-Tier Delegation Structure:**
    - **Sphere Supervisor (`sphere-supervisor`):** Autonomously coordinates Step B.3, verifies the Watchdog Gate, initializes `checklist.py`, allocates the 6 life spheres (A–F) across dedicated parallel subagents (`life-sphere-investigator`, `Model: "inherit"`), routes cross-sphere serendipity, and enforces gate clearance.
-   - **Sphere Investigators (`life-sphere-investigator`):** Execute targeted semantic/lexical probes, update `checklist.py`, and immediately synthesize modular chapter sections (`03_*`).
-2. **System-1 Pre-Mapping & Informed Autonomy:**
-   - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are checked first. System-1 multi-label categorization (`covered_spheres`) directs investigators straight to relevant dialogues, avoiding blind full-archive search.
-   - **MANDATORY Extraction Snippet Protocol:** When auditing assigned threads from a shard, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, ALWAYS inspect the whole thread cohort at once using extraction-driven snippets powered by `scaledown/extract` and SQLite anchoring:
+   - **Sphere Investigators (`life-sphere-investigator`):** Exactly **1 worker per sphere (A–F)** with zero sub-workers. Each audits System-1 triaged threads (`--shard-sphere <letter>`) via extraction snippets (`-ts`), updates `checklist.py` (using `--batch-update` for `no_data`), and immediately synthesizes its modular chapter section (`03_*`).
+2. **System-1 Pre-Mapping, Extraction Snippets & Zero Redundant Search:**
+   - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are the complete evidentiary scope for the sphere. Do NOT run redundant `--semantic` or `-s` searches or spawn shard subagents.
+   - **MANDATORY Extraction Snippet Protocol:** When auditing assigned threads from `--shard-sphere <letter>`, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, inspect threads in batches of up to 15 using extraction-driven snippets powered by `scaledown/extract` and SQLite anchoring:
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <A-F>
-     # Or with a targeted topical focus:
-     python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --semantic "<specific criteria/topic>"
      ```
      This invokes background extraction, anchors quotes in SQLite, cuts away non-relevant dialogue, and outputs dense, fact-rich snippets saving up to 70% context while preserving 100% of critical biographical milestones. Investigators escalate to full continuous dialogue (`-t <tid> --force`) ONLY if the snippet explicitly reveals that broader causal antecedents or complex narrative turns cannot be evaluated from the focused window.
 3. **Direct Chapter Section Synthesis & Database-First IPC:**
