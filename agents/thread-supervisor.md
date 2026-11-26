@@ -56,7 +56,7 @@ Partition `novel` threads into batches <=10 per `forensic-thread-investigator` (
 1. Pass each batch's `thread_id`s + **Spotter Epicenter Anchor** (`key_quotes` or `#<anchor_id>` + quote text from `thread_checklist.py --status` / `--next`) if present.
 2. Instruct workers on **Surgical Sniper Reconnaissance**:
    - Inspect via `query_chat.py -C <chat_id> -ts <thread_id> --anomaly` or `query_chat.py --around <anchor_id> -n 5` + context audit.
-   - Worker may escalate to full partition (`-t <thread_id> --force`) or preceding threads (`--backward`) if deeper context is needed.
+   - Worker may escalate to full partition (`-t <thread_id> --force`) or preceding threads (`--backward`) ONLY when snippet/cache does not cover the anomaly or `coverage: partial` (`rules/01` `[CACHED-ANCHORS]`).
 3. Per thread: verify context, extract 2–3 anchored quotes `[#ID | YYYY-MM-DD]`, run `--anomaly-check`, and update checklist:
    ```bash
    python3 project/scripts/thread_checklist.py -C <chat_id> --update <thread_id> \

@@ -19,7 +19,7 @@ description: >-
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <A-F>
   ```
-- [ESCALATION: `-t <tid> --force` ONLY if snippet reveals broader causal antecedents or complex narrative turns unevaluable from focused window (subject to rule 01 CACHED-ANCHORS restriction on anchored threads)]
+- [ESCALATION: `-t <tid> --force` ONLY per `rules/01` `[CACHED-ANCHORS]` when snippet/cache does not cover the sphere's topic (`coverage: partial` or distinct domain/antecedents unevaluable from `-ts`)]
 - [DIRECT-SYNTHESIS: after sphere audit -> resolve SQLite items (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`; `--batch-update` for `no_data`) -> immediately write `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`]
 - [HANDSHAKE: !FORBID chapter drafts/quotes/essays in supervisor message; REQUIRE exact <=5 lines, <=150 tokens template]:
   ```text
@@ -225,7 +225,7 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
    python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
    python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
    ```
-   Integrate verified quotes/facts into `checklist.py`; skip raw re-reads if sufficient. For deeper context/verification (esp. `coverage: partial`), use `-ts` or `-t --force` (subject to rule 01 CACHED-ANCHORS).
+   Integrate verified quotes/facts into `checklist.py`; skip raw re-reads if sufficient. If `coverage: partial` or the sphere's topic is NOT covered by cached facts, use `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 1. **Init Checklist:** `python3 project/scripts/checklist.py --init -C <chat_id>`.
 2. **Audit Pre-Mapped Sphere Threads:** `query_chat.py -C <chat_id> --shard-sphere <letter>` -> inspect in batches <=15 via `query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`.
 3. **Scoped Gap-Filling (only if sphere volume requires narrowing):** `--sphere <letter> --semantic "<criteria description>"` or `--sphere <letter> -s "<proper noun>"` `!FORBID global cross-sphere hunting`.

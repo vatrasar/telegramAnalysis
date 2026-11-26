@@ -99,13 +99,13 @@ python3 project/scripts/query_chat.py -C <chat_id> --is-inspected <thread_id>
 python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
 - Reuse existing verified facts without reading `-t` or re-auditing.
-- `-t <thread_id> --force` ONLY if anomaly investigation requires unquoted source dialogue or unmapped turns not covered by existing facts.
+- `-t <thread_id> --force` ONLY per `rules/01` `[CACHED-ANCHORS]` (when `coverage: partial` or the anomaly/domain is NOT covered by existing cached facts).
 
 ### Step 1: Anomaly Snippet Extraction & Continuity Check
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --anomaly
 ```
-- Fast path (SLM extraction + candidate quotes). Complete anomaly -> Step 2; broader multi-part antecedents/escalation -> `query_chat.py -C <chat_id> -t <thread_id> --force` or `--forward` / `--backward`.
+- Fast path (SLM extraction + candidate quotes). Complete anomaly -> Step 2; if snippet/cache does not cover the anomaly's antecedents or resolution (`rules/01` `[CACHED-ANCHORS]`) -> `query_chat.py -C <chat_id> -t <thread_id> --force` or `--forward` / `--backward`.
 
 ### Step 2: Extract Primary Anomaly Findings
 Document: trigger/antecedent | verbatim quote `[#<id> | YYYY-MM-DD]` | interlocutor reaction, defense mechanism, exit taxonomy.

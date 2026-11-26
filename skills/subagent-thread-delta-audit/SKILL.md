@@ -73,7 +73,7 @@ Launch in parallel via `invoke_subagent`:
      - Topical/cohort snippets:
        python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --anomaly
        python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --semantic "<theme/topic>"
-     - Conflict/turning point/subtext needing broader context -> escalate: `query_chat.py -t <thread_id> --force` or `query_chat.py -t <thread_id> --backward`.
+     - Conflict/turning point/subtext NOT covered by snippet or cached facts (`rules/01` `[CACHED-ANCHORS]`) -> escalate: `query_chat.py -t <thread_id> --force` or `query_chat.py -t <thread_id> --backward`.
   2. Verify Scaledown summary claims against verbatim text (!FORBID trusting unverified summaries).
   3. Extract 2-4 anchored quotes: `[#ID | YYYY-MM-DD]`.
   4. Adversarial post-check:

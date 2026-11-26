@@ -56,7 +56,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_le
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
 ```
-Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if unread turn (`coverage: partial`) or exact missing quote is required, inspect via `-ts` or `-t --force`.
+Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if `coverage: partial` or your sphere's topic is NOT covered by cached facts, inspect via `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 
 ### Step 0.5: System-1 Triaged Thread Ingestion & Adaptive Scaling (`U <= 20` vs `U > 20`)
 ```bash
