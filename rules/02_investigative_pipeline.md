@@ -12,7 +12,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker proced
 - [IPC: Stages 2/3/4/6 REQUIRE persist discoveries to SQLite (`staging_entities`, `inspected_threads`, `checklist.py`, `thread_checklist.py`, `discovered_facts`) or `reports/<chat_id>_sections/` !FORBID prose essays, quote dumps, reasoning transcripts in messages to supervisor]
 - [HANDSHAKE: subagent reply <=5 lines, <=150 tokens: status | counts persisted | thread IDs / sphere / batch | blockers or "None"]
 - [SUPERVISOR: REQUIRE reconstruct state from SQLite (`--pending-entities`, `checklist.py --status`, `thread_checklist.py --status`) !FORBID reconstructing from messages]
-- [BATCHING: researcher workload 10–15 threads/worker, hard ceiling 15 !FORBID micro-shards <=5 threads (unless <10 threads remain task-wide)]
+- [BATCHING: researcher workload 10–20 threads/worker, hard ceiling 20 !FORBID micro-shards <=5 threads (unless <10 threads remain task-wide); intentional exception: Stage 4 `forensic-thread-investigator` deep dives cap at <=10 threads/worker]
 - [IN-FLIGHT-REGISTRATION: Tier 1 = stage entity immediately after unambiguous `-ts` evidence; Tier 2 = stage all entities immediately after reading `-t` transcript, before next thread !FORBID deferring registrations to batch end]
 - [LATE-ENTITY: Stage 3/4 worker finds third party absent from `chat_entities` => REQUIRE `--stage-entity` !FORBID `--register-entity`]
 - [FACTS: REQUIRE distinct facts + quote cascades via `--record-facts-batch` or `--record-fact` with multiple `--quote` !FORBID collapsing unrelated discoveries into one mega-fact; System-1 `choice` auto-attaches corroborating quotes to existing `fact_id`]

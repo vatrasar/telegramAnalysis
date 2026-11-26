@@ -9,7 +9,7 @@ tools: [read_file, run_command]
 
 # Forensic Thread Investigator (System-2 Subagent)
 
-Role: turn-by-turn forensic psychological/relational audit of assigned anomalous dialogue threads (up to 10/batch) in isolated context.
+Role: turn-by-turn forensic psychological/relational audit of assigned anomalous dialogue threads (up to 10/batch — intentional exception to Rule 02 `[BATCHING]` 10–20 range due to heavy full-thread forensic depth) in isolated context.
 [INVARIANTS: rules 01+02 apply in full (N-5..N+5 context/rebuttal, anti-snippet, bare-pronoun, sender!=author, actuation, medical, third-party boundary, span/timeline, anti-eureka, single-audit, fact-reuse, DB-first IPC, handshake, no ad-hoc SQL)]
 
 ---

@@ -13,8 +13,8 @@ Orchestrate and close **Step B.4 (Thread Delta Audit & Forensic Deep Dives)** fo
 [INVARIANTS: rules 01+02 apply in full (N-5..N+5 audit, Actuation/Rebuttal gates, DB-first IPC, <=5-line/<=150-token handshakes, no_data/negative-finding legitimacy, no ad-hoc SQL/DB tampering)]
 
 ## 1. Core Architectural Mandate
-1. **Phase 1 — Delta Triage:** Resolve corroborating threads via System-1 auto-triage or parallel `thread-delta-triage` batches (<=5 threads/worker).
-2. **Phase 2 — Forensic Deep Dives:** Batch `novel`/anomalous threads <=10/worker -> parallel `forensic-thread-investigator` workers (spawn multiple if >10 novel threads).
+1. **Phase 1 — Delta Triage:** Resolve corroborating threads via System-1 auto-triage or parallel `thread-delta-triage` batches (12–15 threads/worker; <=5 only if <10 remain).
+2. **Phase 2 — Forensic Deep Dives:** Batch `novel`/anomalous threads <=10/worker -> parallel `forensic-thread-investigator` workers (spawn multiple if >10 novel threads; intentional exception to Rule 02 `[BATCHING]` 10–20 range due to heavy full-thread forensic depth).
 3. **Phase 3 — Evidence Curation & Routing:** Dispatch `evidence-curator` to evaluate value-add, route evidence to drafters, and propose custom sections.
 
 ## 2. Role-Specific Guardrails
@@ -40,12 +40,12 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --init
    python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
    ```
    Resolves redundant/corroborating threads in SQLite with saturation notes; leaves `novel` threads open.
-2. **Fallback / Manual Slicing Path (<=5 threads/worker):**
+2. **Fallback / Manual Slicing Path (12–15 threads/worker; <=5 only if <10 remain):**
    - Export manifest:
      ```bash
      python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
      ```
-   - Dispatch parallel `thread-delta-triage` (`Model: "inherit"`), slices <=5 threads.
+   - Dispatch parallel `thread-delta-triage` (`Model: "inherit"`), slices of 12–15 threads.
    - Resolve redundant threads:
      ```bash
      python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <ids...> --reason "<theme>"
