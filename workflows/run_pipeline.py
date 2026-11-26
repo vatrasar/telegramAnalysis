@@ -9,44 +9,36 @@ specialized workers (`entity-investigator`, `interlocutor-dyad-profiler`,
 """
 
 import json
-import os
 import sqlite3
 import subprocess
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
+PIPELINE_START = time.monotonic()
 MAX_CONCURRENCY = 6
 DB_PATH = Path(args.get("db_path", "chat.db"))
 CHAT_ID: str = args.get("chat_id", "")
 SUBJECT: str = args.get("subject", "")
 
+STR, INT, BOOL = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+STR_ARR = {"type": "array", "items": STR}
+
 RECEIPT_SCHEMA = {
     "type": "object",
-    "properties": {
-        "status": {"type": "string"},
-        "items_persisted": {"type": "integer"},
-        "files_written": {"type": "array", "items": {"type": "string"}},
-        "blockers": {"type": "string"},
-    },
+    "properties": {"status": STR, "items_persisted": INT, "files_written": STR_ARR, "blockers": STR},
     "required": ["status", "blockers"],
 }
 
 RECONCILER_SCHEMA = {
     "type": "object",
     "properties": {
-        "approved": {"type": "integer"},
-        "merged": {"type": "integer"},
-        "rejected": {"type": "integer"},
+        "approved": INT, "merged": INT, "rejected": INT,
         "disambiguation_needed": {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {
-                    "entity_a": {"type": "string"},
-                    "entity_b": {"type": "string"},
-                    "thread_ids": {"type": "array", "items": {"type": "string"}},
-                    "reason": {"type": "string"},
-                },
+                "properties": {"entity_a": STR, "entity_b": STR, "thread_ids": STR_ARR, "reason": STR},
                 "required": ["entity_a", "entity_b", "thread_ids"],
             },
         },
@@ -55,18 +47,12 @@ RECONCILER_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "batch_name": {"type": "string"},
+                    "batch_name": STR,
                     "entities": {
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "properties": {
-                                "canonical_name": {"type": "string"},
-                                "role": {"type": "string"},
-                                "not_other": {"type": "string"},
-                                "aliases": {"type": "array", "items": {"type": "string"}},
-                                "thread_ids": {"type": "array", "items": {"type": "string"}},
-                            },
+                            "properties": {"canonical_name": STR, "role": STR, "not_other": STR, "aliases": STR_ARR, "thread_ids": STR_ARR},
                             "required": ["canonical_name", "role", "thread_ids"],
                         },
                     },
@@ -80,14 +66,7 @@ RECONCILER_SCHEMA = {
 
 EDITOR_SCHEMA = {
     "type": "object",
-    "properties": {
-        "matrix_file": {"type": "string"},
-        "qa_passed": {"type": "boolean"},
-        "fixes_made": {"type": "array", "items": {"type": "string"}},
-        "attachment_style": {"type": "string"},
-        "ocean_summary": {"type": "string"},
-        "core_thesis": {"type": "string"},
-    },
+    "properties": {"matrix_file": STR, "qa_passed": BOOL, "fixes_made": STR_ARR, "attachment_style": STR, "ocean_summary": STR, "core_thesis": STR},
     "required": ["matrix_file", "qa_passed", "attachment_style", "ocean_summary", "core_thesis"],
 }
 
@@ -121,19 +100,34 @@ async def run_batched(items: List[Any], fn, batch_size: int = MAX_CONCURRENCY) -
     return [r for sub in nested for r in sub]
 
 
+def fmt_time(t0: float) -> str:
+    sec = int(time.monotonic() - t0)
+    return f"{sec // 60}m {sec % 60:02d}s" if sec >= 60 else f"{sec}s"
+
+
+def db_count(table: str, where: str = "", params: Tuple[Any, ...] = ()) -> int:
+    try:
+        q = f"SELECT COUNT(*) FROM {table}" + (f" WHERE {where}" if where else "")
+        return db_query(q, params)[0][0]
+    except sqlite3.OperationalError:
+        return 0
+
+
 # =============================================================================
 # STAGE 0: PRE-FLIGHT & CHAT DISCOVERY
 # =============================================================================
-phase("Stage 0: Pre-Flight & Database Discovery")
+t_s = time.monotonic()
+phase("⚙️ Stage 0 · Pre-Flight & Database Discovery")
 pf = run_cli(["python3", "project/scripts/setup_config.py"], check=False)
 if pf.returncode != 0:
+    log(f"❌ Pre-flight config check FAILED (rc={pf.returncode})")
     raise RuntimeError(f"Pre-flight failed (rc={pf.returncode}):\n{pf.stdout}\n{pf.stderr}")
-log("Pre-flight config verified (rc=0).")
+log("✅ Pre-flight config & OpenRouter connectivity verified")
 
 if not DB_PATH.exists():
     raise RuntimeError(f"Database not found at {DB_PATH}. Run db_builder.py + vector_indexer.py first.")
 
-rows = db_query("SELECT chat_id, chat_name, total_threads FROM chats ORDER BY total_messages DESC")
+rows = db_query("SELECT chat_id, chat_name, total_messages, total_threads FROM chats ORDER BY total_messages DESC")
 if not rows:
     raise RuntimeError("No chats found in chat.db.")
 if not CHAT_ID:
@@ -141,10 +135,11 @@ if not CHAT_ID:
 if not SUBJECT:
     SUBJECT = next((r[1] for r in rows if r[0] == CHAT_ID), rows[0][1])
 
-thread_cnt = db_query("SELECT COUNT(*) FROM threads WHERE chat_id = ?", (CHAT_ID,))[0][0]
+msg_cnt = db_count("messages", "chat_id = ?", (CHAT_ID,))
+thread_cnt = db_count("threads", "chat_id = ?", (CHAT_ID,))
 if thread_cnt == 0:
     raise RuntimeError(f"Chat {CHAT_ID} has 0 segmented threads. Run db_builder.py first.")
-log(f"Target chat: {CHAT_ID} | Subject: {SUBJECT} | Threads: {thread_cnt}")
+log(f"📂 Target: `{CHAT_ID}` ({SUBJECT}) · {msg_cnt:,} messages · {thread_cnt:,} threads [{fmt_time(t_s)}]")
 
 SECTIONS_DIR = Path(f"reports/{CHAT_ID}_sections")
 ENTITIES_DIR = Path(f"reports/{CHAT_ID}_entities")
@@ -154,23 +149,24 @@ ENTITIES_DIR.mkdir(parents=True, exist_ok=True)
 # =============================================================================
 # STAGE 1: MACRO-RECONNAISSANCE, SYSTEM-1 TRIAGE & ENRICHMENT
 # =============================================================================
-phase("Stage 1: System-1 Triage & Scaledown Enrichment")
-triaged_cnt = 0
-try:
-    triaged_cnt = db_query("SELECT COUNT(*) FROM thread_triage WHERE chat_id = ?", (CHAT_ID,))[0][0]
-except sqlite3.OperationalError:
-    triaged_cnt = 0
-
+t_s = time.monotonic()
+phase("🛰️ Stage 1 · System-1 Triage & Scaledown Enrichment")
+triaged_cnt = db_count("thread_triage", "chat_id = ?", (CHAT_ID,))
 if triaged_cnt < thread_cnt:
-    log(f"Running System-1 triage ({triaged_cnt}/{thread_cnt} triaged)...")
+    log(f"▸ Running System-1 triage ({triaged_cnt}/{thread_cnt} threads already triaged)...")
     run_cli(["python3", "project/scripts/triage_threads.py", "-C", CHAT_ID])
+else:
+    log(f"▸ System-1 triage already complete ({triaged_cnt}/{thread_cnt} threads) — skipping")
+log("▸ Running Scaledown SLM enrichment (`--enrich`)...")
 run_cli(["python3", "project/scripts/triage_threads.py", "-C", CHAT_ID, "--enrich"])
-log("Stage 1 triage & enrichment complete.")
+log(f"✅ Stage 1 complete · {db_count('thread_triage', 'chat_id = ?', (CHAT_ID,))}/{thread_cnt} threads triaged & enriched [{fmt_time(t_s)}]")
 
 # =============================================================================
 # STAGE 2: ENTITY WATCHDOG & DEEP RELATIONAL PROFILING
 # =============================================================================
-phase("Stage 2: Entity Discovery, Reconciliation & Relational Profiling")
+t_s = time.monotonic()
+phase("👥 Stage 2 · Entity Discovery, Reconciliation & Profiling")
+log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
 run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
 cl_res = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--json"], check=False)
 clusters: List[Dict[str, Any]] = []
@@ -181,10 +177,11 @@ if cl_res.returncode == 0 and cl_res.stdout.strip():
         clusters = parsed.get("clusters", [])
         high_risks = parsed.get("high_conflation_risks", [])
     except (ValueError, KeyError):
-        log("Warning: could not parse --suggest-clusters JSON; proceeding with empty cluster list.")
+        log("⚠️ Could not parse `--suggest-clusters` JSON; continuing with 0 clusters")
 
-log(f"Candidate clusters to investigate: {len(clusters)}")
 if clusters:
+    cnames = [c.get("cluster_name") or c.get("name") or str(c.get("cluster_id", "?")) for c in clusters]
+    log(f"▸ Wave 1: dispatching {len(clusters)} entity investigator(s) [{', '.join(cnames[:6])}{'...' if len(cnames) > 6 else ''}] · conflation alerts: {len(high_risks)}")
     def make_inv_agent(cl: Dict[str, Any]):
         cname = cl.get("cluster_name") or cl.get("name") or str(cl.get("cluster_id", "cluster"))
         prompt = (
@@ -199,6 +196,9 @@ if clusters:
         return agent(prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
 
     await run_batched(clusters, make_inv_agent)
+    log(f"▸ Wave 1 done · pending in staging: {db_count('staging_entities', 'chat_id = ? AND status = ?', (CHAT_ID, 'pending'))}")
+else:
+    log("▸ Wave 1: 0 candidate clusters to investigate")
 
 
 async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
@@ -211,6 +211,7 @@ async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
     )
     rec = await agent(prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
     if rec.get("disambiguation_needed"):
+        log(f"⚠️ Conflation disambiguation needed for {len(rec['disambiguation_needed'])} pair(s) — launching scoped investigators...")
         def make_disambig(pair: Dict[str, Any]):
             p = (
                 f"Disambiguation Scan for chat `{CHAT_ID}`: determine whether `{pair['entity_a']}` and `{pair['entity_b']}` "
@@ -229,7 +230,8 @@ async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
 
 
 rec_stage2 = await run_entity_reconciliation("stage2")
-log(f"Stage 2 reconciliation: approved={rec_stage2['approved']} merged={rec_stage2['merged']} rejected={rec_stage2['rejected']} batches={len(rec_stage2['batches'])}")
+bnames = [b["batch_name"] for b in rec_stage2.get("batches", [])]
+log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merged']} merged · {rec_stage2['rejected']} rejected · Phase B batches: {len(bnames)}")
 
 dyad_task = agent(
     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
@@ -253,20 +255,23 @@ def make_profiler_agent(batch: Dict[str, Any]):
 
 
 wave2_tasks = [dyad_task] + [make_profiler_agent(b) for b in rec_stage2.get("batches", [])]
+log(f"▸ Wave 2: profiling Interlocutor Dyad + {len(bnames)} third-party batch(es) {bnames if bnames else ''}")
 await run_batched(wave2_tasks, lambda t: t)
 
 gate1 = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
 if gate1.returncode != 0:
-    log("Gate #1 did not pass on first check; invoking reconciler retry...")
+    log("⚠️ Gate #1 not clear on first pass — running reconciler retry...")
     await run_entity_reconciliation("stage2_retry")
     run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
-log("Gate #1 PASSED.")
+log(f"✅ Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} facts [{fmt_time(t_s)}]")
 
 # =============================================================================
 # STAGE 3: 50 LIFE SPHERES (A-F PARALLEL)
 # =============================================================================
-phase("Stage 3: 50 Life Spheres Investigation (A-F)")
+t_s = time.monotonic()
+phase("🧭 Stage 3 · 50 Life Spheres Investigation (A–F)")
 run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, "--init"])
+log("▸ Launching 6 parallel Life Sphere investigators (A–F)...")
 
 SPHERES = [
     ("A", "social_matrix", "Social Matrix & Friendship Dynamics"),
@@ -301,17 +306,21 @@ if gate2.returncode != 0:
             (CHAT_ID,),
         )
     }
-    log(f"Gate #2 retry for incomplete spheres: {sorted(pending_spheres)}")
+    log(f"⚠️ Gate #2 retry — incomplete spheres: {', '.join(sorted(pending_spheres))}")
     retry_list = [sp for sp in SPHERES if sp[0] in pending_spheres]
     await parallel(retry_list, make_sphere_agent)
     run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, "--check"], check=True)
-log("Gate #2 PASSED (50/50 life spheres verified).")
+comp_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'completed'", (CHAT_ID,))
+nodata_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'no_data'", (CHAT_ID,))
+log(f"✅ Gate #2 PASSED · 50/50 criteria ({comp_cnt} with evidence · {nodata_cnt} no_data) · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} total facts [{fmt_time(t_s)}]")
 
 # =============================================================================
 # STAGE 4: THREAD DELTA AUDIT & EVIDENCE CURATION
 # =============================================================================
-phase("Stage 4: Thread Delta Audit & Evidence Curation")
+t_s = time.monotonic()
+phase("🔎 Stage 4 · Thread Delta Audit & Evidence Curation")
 run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, "--init"])
+log("▸ Running System-1 delta triage (`--auto-triage-delta`)...")
 run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, "--auto-triage-delta"])
 
 novel_threads = [
@@ -321,11 +330,13 @@ novel_threads = [
         (CHAT_ID,),
     )
 ]
-log(f"Residual novel threads for forensic deep dive: {len(novel_threads)}")
+total_delta = db_count("thread_audit_checklist", "chat_id = ?", (CHAT_ID,))
+log(f"▸ Delta triage: {total_delta - len(novel_threads)}/{total_delta} corroborating · {len(novel_threads)} novel thread(s) for forensic deep dive")
 
 if novel_threads:
     # Intentional exception to 10-20 batching: <=10 threads per forensic-thread-investigator
     novel_batches = chunked(novel_threads, 10)
+    log(f"▸ Dispatching {len(novel_batches)} forensic batch(es) (<=10 threads/worker)...")
 
     def make_forensic_agent(batch_tids: List[str]):
         prompt = (
@@ -338,6 +349,7 @@ if novel_threads:
         return agent(prompt, RECEIPT_SCHEMA, role=f"Forensic Thread Audit ({len(batch_tids)} threads)", type_name="forensic-thread-investigator")
 
     await run_batched(novel_batches, make_forensic_agent)
+    log("▸ Running Evidence Curator (routing + custom section check)...")
 
     await agent(
         f"Curate and route Stage 4 evidence for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
@@ -349,27 +361,29 @@ if novel_threads:
     )
 
 run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, "--check"], check=True)
-log("Gate #3 PASSED.")
+log(f"✅ Gate #3 PASSED · all {total_delta} delta thread(s) resolved [{fmt_time(t_s)}]")
 
 # =============================================================================
 # STAGE 5: TRIPLE HARD-STOP GATE & LATE-DISCOVERY RECONCILIATION
 # =============================================================================
-phase("Stage 5: Triple Hard-Stop Gate & Late-Discovery Reconciliation")
-late_pending = db_query(
-    "SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status = 'pending'", (CHAT_ID,)
-)[0][0]
+t_s = time.monotonic()
+phase("🛡️ Stage 5 · Triple Hard-Stop Gate & Late-Discovery Reconciliation")
+late_pending = db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
 wd_check = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
 
 if late_pending > 0 or wd_check.returncode != 0:
-    log(f"Late-Discovery Reconciliation triggered ({late_pending} pending in staging_entities).")
+    log(f"🔔 Late-Discovery Reconciliation triggered ({late_pending} newly staged entity/entities from Stages 3–4)")
     rec_late = await run_entity_reconciliation("late_discovery")
-    if rec_late.get("batches"):
-        await run_batched(rec_late["batches"], make_profiler_agent)
+    late_batches = rec_late.get("batches", [])
+    log(f"⚖️ Late reconciler: +{rec_late['approved']} approved · {rec_late['merged']} merged · {rec_late['rejected']} rejected · deep-profile batches: {len(late_batches)}")
+    if late_batches:
+        await run_batched(late_batches, make_profiler_agent)
+else:
+    log("▸ No late-staged entities — skipping reconciliation")
 
 run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
 run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, "--check"], check=True)
 run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, "--check"], check=True)
-log("All 3 Hard-Stop Gates PASSED.")
 
 custom_sections = []
 try:
@@ -383,11 +397,13 @@ try:
     ]
 except sqlite3.OperationalError:
     custom_sections = []
+log(f"✅ Triple Hard-Stop Gate PASSED (Watchdog ✅ · Spheres ✅ · Delta ✅) · custom sections: {len(custom_sections)} [{fmt_time(t_s)}]")
 
 # =============================================================================
 # STAGE 6: MODULAR CHAPTER DRAFTING, SELF-HEALING AUDIT & ASSEMBLY
 # =============================================================================
-phase("Stage 6: Chapter Drafting, Self-Healing Epistemic Audit & Assembly")
+t_s = time.monotonic()
+phase("📝 Stage 6 · Chapter Drafting, Epistemic Audit & Final Assembly")
 CHAPTER_SPECS = [
     ("01_dossier.md", "Chapter 1 — Executive Summary & Biographical Timeline (opening motto, header, executive summary, chronological life timeline)", True),
     ("02_cast.md", "Chapter 2 — Cast of Characters Relational Constellation Table (MANDATORY: cast_table.py --upsert-batch -> --verify -> --render; never hand-write Markdown table)", False),
@@ -417,13 +433,16 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
             check=False,
         )
         if aud.returncode != 0:
-            log(f"Epistemic audit flagged `{fname}`; sending targeted fix turn to same drafter...")
+            log(f"⚠️ Epistemic audit flagged `{fname}` — sending targeted fix turn to drafter...")
             res = await drafter(
                 f"`audit_epistemic.py --strict` flagged epistemic breaches in `{out_path}`:\n"
                 f"{aud.stdout[-2500:]}\n"
                 f"Fix every flagged breach in `{out_path}` while keeping verified SQLite anchors. Return JSON receipt.",
                 RECEIPT_SCHEMA,
             )
+            log(f"🔧 `{fname}` revised after epistemic audit")
+        else:
+            log(f"✅ `{fname}` passed epistemic audit cleanly")
     del drafter
     return {"file": out_path, **res}
 
@@ -436,9 +455,11 @@ portrait_task = agent(
     type_name="portrait-prompter",
 )
 
+log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) + portrait prompt in parallel...")
 draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
 portrait_res = await portrait_task
 
+log("▸ Running Dossier Editor (synthesizing `07_matrix.md` + final Editorial QA)...")
 editor_res = await agent(
     f"Synthesize `reports/{CHAT_ID}_sections/07_matrix.md` and run final Editorial QA across "
     f"`reports/{CHAT_ID}_sections/` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`). Return structured JSON.",
@@ -446,6 +467,7 @@ editor_res = await agent(
     role="Dossier Editor & QA",
     type_name="dossier-editor",
 )
+log(f"▸ Editorial QA: {'✅ PASSED' if editor_res['qa_passed'] else '⚠️ ISSUES FLAGGED'} · fixes applied: {len(editor_res.get('fixes_made', []))}")
 
 final_report = f"reports/{CHAT_ID}_personality_analysis.md"
 run_cli([
@@ -455,7 +477,11 @@ run_cli([
     "--db", str(DB_PATH),
     "--check-gates",
 ])
-log(f"Final dossier assembled: {final_report}")
+word_cnt = len(Path(final_report).read_text(encoding="utf-8").split()) if Path(final_report).exists() else 0
+ent_cnt = db_count("chat_entities", "chat_id = ?", (CHAT_ID,))
+fact_cnt = db_count("discovered_facts", "chat_id = ?", (CHAT_ID,))
+quote_cnt = db_count("fact_quotes")
+log(f"🏁 DONE · `{final_report}` ({word_cnt:,} words) · {ent_cnt} entities · {fact_cnt} facts · {quote_cnt} quotes · total time: {fmt_time(PIPELINE_START)}")
 
 summary = {
     "chat_id": CHAT_ID,
