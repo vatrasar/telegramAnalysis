@@ -13,14 +13,14 @@ Orchestrate and close **Step B.4 (Thread Delta Audit & Forensic Deep Dives)** fo
 [INVARIANTS: rules 01+02 apply in full (N-5..N+5 audit, Actuation/Rebuttal gates, DB-first IPC, <=5-line/<=150-token handshakes, no_data/negative-finding legitimacy, no ad-hoc SQL/DB tampering)]
 
 ## 1. Core Architectural Mandate
-1. **Phase 1 — Delta Triage:** Resolve corroborating threads via System-1 auto-triage or parallel `thread-delta-triage` batches (12–15 threads/worker; <=5 only if <10 remain).
+1. **Phase 1 — Delta Triage:** Resolve corroborating threads automatically via System-1 `--auto-triage-delta`.
 2. **Phase 2 — Forensic Deep Dives:** Batch `novel`/anomalous threads <=10/worker -> parallel `forensic-thread-investigator` workers (spawn multiple if >10 novel threads; intentional exception to Rule 02 `[BATCHING]` 10–20 range due to heavy full-thread forensic depth).
 3. **Phase 3 — Evidence Curation & Routing:** Dispatch `evidence-curator` to evaluate value-add, route evidence to drafters, and propose custom sections.
 
 ## 2. Role-Specific Guardrails
 - [AUTHORITY: REQUIRE only `thread-supervisor` advances `thread_checklist.py` and dispatches workers; Main Coordinator !FORBID raw thread inspection]
-- [NO-RAW-READ: supervisor !FORBID `query_chat.py` with `-t`, `-ts`, `--around`, `-c`, `-m`, `-s`, `--semantic`; delegate reads to `thread-delta-triage` / `forensic-thread-investigator`; track progress via `thread_checklist.py --status`; workers persist via `--resolve-redundant`, `--record-facts-batch`]
-- [ANTI-FRAUD: !FORBID closing/resolving threads as redundant without delegating manifest to `thread-delta-triage` (note: Step 2.1 defines System-1 `--auto-triage-delta` as Primary Path)]
+- [NO-RAW-READ: supervisor !FORBID `query_chat.py` with `-t`, `-ts`, `--around`, `-c`, `-m`, `-s`, `--semantic`; delegate reads to `forensic-thread-investigator`; track progress via `thread_checklist.py --status`; workers persist via `--record-facts-batch`]
+- [ANTI-FRAUD: REQUIRE resolving redundant threads exclusively via System-1 `--auto-triage-delta` !FORBID manual/self-invented redundancy closures or direct DB tampering]
 - [HARD-STOP: Step B.4 complete ONLY when `python3 project/scripts/thread_checklist.py --check -C <chat_id>` exits `0`]
 
 ## 3. Operational Execution Workflow
@@ -34,22 +34,12 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --status
 python3 project/scripts/thread_checklist.py -C <chat_id> --init
 ```
 
-### Step 2: Phase 1 — Delta Triage (System-1 Automated or Multi-Agent)
-1. **Primary Path (System-1 Auto-Triage):**
-   ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
-   ```
-   Resolves redundant/corroborating threads in SQLite with saturation notes; leaves `novel` threads open.
-2. **Fallback / Manual Slicing Path (12–15 threads/worker; <=5 only if <10 remain):**
-   - Export manifest:
-     ```bash
-     python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
-     ```
-   - Dispatch parallel `thread-delta-triage` (`Model: "inherit"`), slices of 12–15 threads.
-   - Resolve redundant threads:
-     ```bash
-     python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <ids...> --reason "<theme>"
-     ```
+### Step 2: Phase 1 — Automated System-1 Delta Triage
+Run System-1 auto-triage to resolve redundant/corroborating threads in SQLite with saturation notes and leave `novel` threads open:
+```bash
+python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
+```
+Verify remaining `novel` threads via `python3 project/scripts/thread_checklist.py -C <chat_id> --status`.
 
 ### Step 3: Phase 2 — Forensic Deep Dives (<=10 Threads/Worker)
 Partition `novel` threads into batches <=10 per `forensic-thread-investigator` (`Model: "inherit"`): <=10 -> 1 worker; >10 -> parallel workers.

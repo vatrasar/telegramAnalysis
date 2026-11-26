@@ -13,44 +13,15 @@ description: >-
 - [DELTA: $\Delta = \text{Thread} \setminus \text{Baseline}$; resolve baseline-corroborating threads as redundant; deep-dive novel only]
 - [ISOLATION: subagents run with `Model: "inherit"`; raw transcripts stay in subagent sandbox]
 
-## 2. Phase 1: Delta Triage (Redundancy vs. Novelty)
+## 2. Phase 1: Automated System-1 Delta Triage (Redundancy vs. Novelty)
 
-### Step 1.1: Automated System-1 Delta Triage (Primary Fast Path)
-Evaluates pending threads vs. Life Spheres baseline, resolves redundant/corroborating threads in SQLite, leaves novel threads open:
+### Step 1.1: Run System-1 Auto-Triage
+Evaluates pending threads vs. Life Spheres baseline via System-1 Decisions API, resolves redundant/corroborating threads in SQLite with saturation notes, and leaves `novel` threads open:
 ```bash
 python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
 ```
 
-### Step 1.2: Fallback Manual Delta Slicing (12–15 Threads/Worker)
-```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --export-delta-manifest
-```
-
-### Step 1.3: Launch Delta Triage Subagents (12–15 Threads/Worker)
-- Slice: 12–15 threads/worker ($\le 5$ only if $< 10$ remain). Launch in parallel via `invoke_subagent`:
-  - `TypeName`: `thread-delta-triage` | `Role`: `Thread Delta Triage Evaluator (<batch_id>)` | `Model: "inherit"`
-- **Prompt Structure:**
-  ```text
-  Evaluate 12-15 pending threads vs. established baseline.
-
-  ESTABLISHED BASELINE:
-  [300-500 word synthesis of known history, relationships, defenses from 50 spheres]
-
-  PENDING THREADS (12-15):
-  [Slice from --export-delta-manifest]
-
-  TASK (DB-FIRST IPC):
-  1. Classify each thread: REDUNDANT (corroborates baseline) or NOVEL (unmapped crisis/anomaly).
-  2. Persist redundant threads in SQLite:
-     python3 project/scripts/thread_checklist.py -C <chat_id> --resolve-redundant <id1> <id2> ... --reason "corroborating_<theme>"
-  3. Return ONLY handshake (<= 5 lines, <= 150 tokens; !FORBID transcripts/essays):
-     DELTA BATCH COMPLETE: batch <batch_id> (<N> threads).
-     SQLITE RESOLVED: <X> threads marked redundant in thread_checklist.
-     NOVEL IDENTIFIED: [<tid1>, <tid2>] (require deep dive).
-     READY FOR STATUS CHECK.
-  ```
-
-### Step 1.4: Verification of Redundant Threads
+### Step 1.2: Verify Triage Status
 ```bash
 python3 project/scripts/thread_checklist.py -C <chat_id> --status
 ```
@@ -127,6 +98,6 @@ For high-salience anomalies outside standard chapters (e.g., secret gambling add
    - [CUSTOM-AUDIT: REQUIRE snippet audit (`query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>" / --anomaly`) -> verify -> persist to `discovered_facts` (`query_chat.py -C <chat_id> --record-fact ...`) before Stage 6]
 
 ## 5. Invariants & Prohibitions
-- [INVARIANTS: rules 01+02 apply in full — incl. `[SYSTEM-1/SLM]`, `[TOOLCHAIN]` (no `sqlite3 "UPDATE..."`), `[DELTA-TRIAGE]` / `[FRAUD]` (closing redundant without `thread-delta-triage` = fraud; all-redundant finding = valid)]
+- [INVARIANTS: rules 01+02 apply in full — incl. `[SYSTEM-1/SLM]`, `[TOOLCHAIN]` (no `sqlite3 "UPDATE..."`), `[DELTA-TRIAGE]` / `[FRAUD]` (closing redundant manually without `--auto-triage-delta` = fraud; all-redundant finding = valid)]
 - [CONTEXT-FLOOD: Main Coordinator delegates entire Step B.4 to `thread-supervisor` !FORBID dumping 50+ raw transcripts into main context]
 - [SUMMARIES: Scaledown summaries = routing metadata only !FORBID report claims without verbatim `[#ID | YYYY-MM-DD]` anchors]

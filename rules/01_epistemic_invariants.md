@@ -38,8 +38,8 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. `N` = cited message; `N
 
 ## 5. Pipeline Gates
 - [WATCHDOG: interpreting dynamics/motives in threads mentioning third parties REQUIRE all references audited via Entity Watchdog (`--check-watchdog-gate` exit 0); `checklist.py` / `thread_checklist.py` init programmatically blocked until 100% resolution]
-- [DELTA-TRIAGE: closing/marking pending threads redundant REQUIRE `thread-delta-triage` under `thread-supervisor`; negative findings (all threads corroborate baseline, zero deep dives) = fully legitimate]
-- [FRAUD = any of: (1) resolve redundant without exporting delta manifest to `thread-delta-triage` (2) self-invented saturation labels bypassing triage (3) direct DB tampering (`sqlite3 chat.db "UPDATE thread_audit_checklist..."`)]
+- [DELTA-TRIAGE: closing/marking pending threads redundant REQUIRE System-1 `thread_checklist.py -C <chat_id> --auto-triage-delta` under `thread-supervisor`; negative findings (all threads corroborate baseline, zero deep dives) = fully legitimate]
+- [FRAUD = any of: (1) resolve threads redundant manually without `--auto-triage-delta` (2) self-invented saturation labels bypassing System-1 triage (3) direct DB tampering (`sqlite3 chat.db "UPDATE thread_audit_checklist..."`)]
 
 ## 6. Serendipitous Discovery (Cross-Domain By-Catch)
 - [BY-CATCH: high-salience finding outside own domain REQUIRE capture verbatim quote + `[#ID | YYYY-MM-DD]` -> route via `query_chat.py --record-facts-batch` or to coordinator for routing (sphere/entity/chapter) !FORBID discarding out-of-scope evidence]
