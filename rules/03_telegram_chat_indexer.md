@@ -13,7 +13,7 @@ These rules govern database access, macro-analytical exploration tools, diagnost
 1. **Context Protection Mandate:** NEVER load raw chat files (>1,000 messages) directly into context. All exploration operates via CLI queries against analytical SQLite databases.
 2. **Standard Database Location:** Workspace root: `chat.db` (or `data/chat.db`).
 3. **One-Off Database Setup & Fast-Path:** For initial raw ingestion (`db_builder.py`), database rebuilding, and vector index generation (`vector_indexer.py --index`), activate the `chat-data-ingestion` skill. If `chat.db` already exists with populated threads (`threads` count > 0), skip raw file parsing and threading entirely.
-4. **Qualitative Search Delegation:** All deep qualitative semantic searches (`--semantic`), thread partition inspections (`-t`), and quote context verifications are executed exclusively by specialized subagents, protecting the Main Coordinator's primary context.
+4. **Thread Inspection Delegation:** All System-1 triaged snippet audits (`-ts`), thread partition inspections (`-t`), and quote context verifications are executed exclusively by specialized subagents, protecting the Main Coordinator's primary context.
 
 ---
 

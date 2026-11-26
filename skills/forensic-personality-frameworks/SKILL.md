@@ -67,26 +67,7 @@ description: >-
 - **High Neuroticism + Fearful-Avoidant Attachment:** Drives intense push-pull volatility, late-night vulnerability decompensation ("Nighttime Truth"), and hyper-vigilance toward partner withdrawal.
 - **High Conscientiousness + Low Agreeableness:** Manifests as a demanding perfectionist ("pracuś") with low tolerance for colleagues' slackness, frequently clashing with authority over incompetence.
 
-## 7. Semantic Vector Probing Recipes (`--semantic`)
+## 7. Closed-Synthesis Boundary & Verification Gate
 
-[SEMANTIC-PROBING: REQUIRE `--semantic` for psychological defenses, attachment postures, OCEAN traits !FORBID relying on literal keywords alone]
-```bash
-# Attachment & Deactivating Maneuvers (scoped to Sphere E):
-python3 project/scripts/query_chat.py -C <chat_id> --sphere E \
-  --semantic "compulsive self-reliance, discomfort with vulnerability, shutting down when intimacy deepens" \
-  --semantic "fear of abandonment, reassurance seeking, panicking during silence gaps" \
-  --semantic "volatile push-pull dynamic, craving closeness then panicking, sudden withdrawal"
-
-# Big Five Extremes (OCEAN, scoped to target sphere <A-F> or -ts <tids>):
-python3 project/scripts/query_chat.py -C <chat_id> --sphere <A-F> \
-  --semantic "structural discipline, work ethic, conscientious follow-through, disciplined saving" \
-  --semantic "procrastination, slacking at work, abandoned projects, impulsive spending" \
-  --semantic "philosophical curiosity, abstract debates, experimenting with tech" \
-  --semantic "spontaneous altruism, empathic soothing, collaborative team spirit" \
-  --semantic "confrontational debate, blunt skepticism, cynical view of others" \
-  --semantic "emotional volatility, rumination over slights, late-night vulnerability"
-```
-
-## 8. Verification Gate
-
-- [VERIFY: REQUIRE (1) `--semantic` queries executed for attachment dynamics & OCEAN extremes (2) all 5 OCEAN traits rated Low/Moderate/High with concrete chat evidence (3) attachment diagnosed from behavioral reactions to intimacy/conflict !FORBID self-claims (4) deactivating strategies & relational buffers quote-grounded (5) !FORBID pop-psychology typologies (MBTI, Enneagram, etc.); anchors per rule 01 `FACT-PINNING`]
+- [STAGE-6-CLOSED: rule 02 applies in full — draw all diagnostic evidence exclusively from pre-verified SQLite facts (`discovered_facts`, `cluster_facts.py`, `--export-chapter-evidence`, `--entity-briefs`, `checklist.py --conclusions`) !FORBID `--semantic`, `-s`, `-t`, `--around`]
+- [VERIFY: REQUIRE (1) evidence drawn strictly from pre-verified SQLite facts (2) all 5 OCEAN traits rated Low/Moderate/High with concrete chat evidence (3) attachment diagnosed from behavioral reactions to intimacy/conflict !FORBID self-claims (4) deactivating strategies & relational buffers quote-grounded (5) !FORBID pop-psychology typologies (MBTI, Enneagram, etc.); anchors per rule 01 `FACT-PINNING`]

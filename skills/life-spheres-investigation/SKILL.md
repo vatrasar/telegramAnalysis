@@ -176,38 +176,15 @@ python3 project/scripts/checklist.py -C <chat_id> --enable
 
 Target DB: `chat.db` (workspace root).
 
-### 5.1 Scoped Semantic Vector Search (`--semantic --sphere <Letter>`) — Targeted Gap-Filling
-[SCOPING: Step B.3 `--semantic` REQUIRE `--sphere <Letter>` or `-ts <tids>` !FORBID unconstrained global archive search]
+### 5.1 System-1 Triaged Thread Inspection (Primary Scope)
+[TRIAGE-PRIMACY: Step B.3 operates strictly on System-1 triaged threads (`--shard-sphere`, `-ts`) and pre-extracted SQLite facts (`--facts-for-sphere`, `--inspected-threads`) !FORBID `--semantic` or `-s` archive searches; unmentioned criteria -> `no_data`]
 
 ```bash
-# Sphere C:
-python3 project/scripts/query_chat.py -C <chat_id> --sphere C \
-  --semantic "political opinions, voting, attitude towards government policies, taxes, civic duty"
-
-# Sphere B:
-python3 project/scripts/query_chat.py -C <chat_id> --sphere B \
-  --semantic "saving money, frugal habits, buying second-hand, bargains, guilt when spending, avoiding debt"
-
-# Sphere E:
-python3 project/scripts/query_chat.py -C <chat_id> --sphere E \
-  --semantic "fear of commitment, deflecting intimacy with humor, emotional avoidance, reluctance to plan future"
-
-# Batch multi-concept (Sphere B):
-python3 project/scripts/query_chat.py -C <chat_id> --sphere B \
-  --semantic "unfulfilled ambitions, abandoned dreams, deferred projects, regret" \
-  --semantic "work ethic, diligence, working overtime vs slacking and procrastination"
+python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <Letter> --batch-size 15
+python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <Letter>
 ```
 
-### 5.2 Lexical Keyword Search (`-s` / `-st`) — Concrete Entities
-[LEXICAL: REQUIRE `--sphere <Letter>` or `-ts <tids>` for proper nouns, names, concrete items]
-
-```bash
-python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "OLX OR Allegro OR iPhone"
-python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "studia OR uczelnia" -S "<SenderName>"
-python3 project/scripts/query_chat.py -C <chat_id> --sphere F -st "kot OR pies OR schronisko"
-```
-
-### 5.3 Context Verification ($N-5 \dots N+5$)
+### 5.2 Context Verification ($N-5 \dots N+5$)
 [CONTEXT: rule 01 applies]
 
 ```bash
@@ -227,19 +204,17 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
    ```
    Integrate verified quotes/facts into `checklist.py`; skip raw re-reads if sufficient. If `coverage: partial` or the sphere's topic is NOT covered by cached facts, use `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 1. **Init Checklist:** `python3 project/scripts/checklist.py --init -C <chat_id>`.
-2. **Audit Pre-Mapped Sphere Threads:** `query_chat.py -C <chat_id> --shard-sphere <letter>` -> inspect in batches <=15 via `query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`.
-3. **Scoped Gap-Filling (only if sphere volume requires narrowing):** `--sphere <letter> --semantic "<criteria description>"` or `--sphere <letter> -s "<proper noun>"` `!FORBID global cross-sphere hunting`.
-4. **Context Audit ($N-5 \dots N+5$):** `-c <id>`, `-f <id> -w 5`, or `-ts <thread_id>`; apply rule 01 3-point audit.
-5. **Update SQLite:** evidence -> `completed` + `[#ID | YYYY-MM-DD]` in `--notes`; unmentioned -> `no_data` + examined sphere threads in `--notes` (`--batch-update` for multiple).
-6. **Direct Chapter Section Synthesis:** immediately write `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md` with `[#ID | YYYY-MM-DD]` quotes, diagnostic analysis, behavioral patterns, and unfulfilled ambitions.
-7. **Gate Check:** `python3 project/scripts/checklist.py --check -C <chat_id>` -> REQUIRE exit 0 before Step B.5.
+2. **Audit Pre-Mapped Sphere Threads:** `query_chat.py -C <chat_id> --shard-sphere <letter>` -> inspect in batches <=15 via `query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`. `!FORBID --semantic / -s`.
+3. **Context Audit ($N-5 \dots N+5$):** `-c <id>`, `-f <id> -w 5`, or `-t <thread_id>`; apply rule 01 3-point audit.
+4. **Update SQLite:** evidence -> `completed` + `[#ID | YYYY-MM-DD]` in `--notes`; unmentioned -> `no_data` + examined sphere threads in `--notes` (`--batch-update` for multiple).
+5. **Direct Chapter Section Synthesis:** immediately write `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md` with `[#ID | YYYY-MM-DD]` quotes, diagnostic analysis, behavioral patterns, and unfulfilled ambitions.
+6. **Gate Check:** `python3 project/scripts/checklist.py --check -C <chat_id>` -> REQUIRE exit 0 before Step B.5.
 
 ---
 
 ## 7. Verification Checklist
 
 - [ ] `checklist.py --init` run & System-1 triaged threads + pre-extracted facts consulted for sphere?
-- [ ] Targeted scoped semantic/lexical queries run for remaining evidentiary gaps?
 - [ ] All `completed` items have anchored `[#ID | YYYY-MM-DD]` evidence in `--notes`; all `no_data` items have audit notes?
 - [ ] `python3 project/scripts/checklist.py --check -C <chat_id>` exits 0?
 - [ ] Rule 01 epistemic checks satisfied (N-5..N+5 audit, speaker disambiguation, `[#ID | YYYY-MM-DD]` grounding, `no_data` spheres omitted without placeholders)?

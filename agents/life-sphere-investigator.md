@@ -25,11 +25,7 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
   - Continues past boundary -> load next full part `-t <child_thread_id>` !FORBID micro-queries (`--around <msg_id> -n 5`)
   - Trace to end -> `python3 project/scripts/query_chat.py -t <thread_id> --forward`
   - Trace antecedents -> `python3 project/scripts/query_chat.py -t <thread_id> --backward`
-  - `--full` ONLY when entire multi-part conversation is required
-  - Legacy `-s` rule (if `-s` is ever used, note conflict with `[TRIAGE-PRIMACY]` ban): ALWAYS include `--with-context 5`:
-    ```bash
-    python3 project/scripts/query_chat.py -C <chat_id> -s "<keyword>" --with-context 5
-    ```]
+  - `--full` ONLY when entire multi-part conversation is required]
 - [QUOTE-FORMAT: REQUIRE exact `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"`; 100% verbatim, truncate only with `[...]`]
 - [ENTITY-CROSS-CHECK: before `checklist.py --update`, REQUIRE:
   ```bash
