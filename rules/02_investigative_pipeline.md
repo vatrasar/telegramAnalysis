@@ -25,19 +25,13 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker proced
 - [NON-ZERO: !FORBID any downstream script or raw data inspection]
 
 ## 3. Coordinator Workflow (branch `analiza-osobowosci`)
-- [FAST-PATH: `chat.db` exists with `threads` > 0 => skip `db_builder.py`, start at B.1]
+- [FAST-PATH: `chat.db` exists with `threads` > 0 => skip `db_builder.py`, launch workflow directly]
+- [PRIMARY-ORCHESTRATION: full personality profiling REQUIRE `run_workflow` with `ScriptPath: "<workspace>/project/workflows/run_pipeline.py"` and `Args: {"chat_id": "<chat_id>", "subject": "<subject>"}` (omit `chat_id`/`subject` to auto-detect from `chat.db`). The workflow deterministically executes Stages 0–6 (pre-flight, triage/enrich, entity clustering + `entity-reconciler` + parallel profiling, 6 life spheres A–F, thread delta audit, Triple Hard-Stop Gate + Late-Discovery Reconciliation, parallel chapter drafting + `audit_epistemic.py` self-healing retry + `dossier-editor` + `assemble_report.py --check-gates`) and returns the final report receipt + executive summary. !FORBID manually replicating Stages 1–6 via supervisor subagents when `run_workflow` is available.]
 - [INCREMENTAL-UPDATE: new messages => `scripts/db_builder.py` + `scripts/vector_indexer.py --incremental` -> `python3 scripts/query_chat.py -C <chat_id> --watchdog-scan` (auto-skips cleared threads via `thread_entity_audit`; audits only new threads)]
-- **B.1 Recon & Triage (Coordinator):** `query_chat.py -C <chat_id> --triage-status` (lean check; macro metrics delegated to `interlocutor-dyad-profiler` in B.2) -> System-1 `triage_threads.py` (`noul`, multi-label `covered_spheres: A-F`, conflict/salience flags) -> `python3 project/scripts/triage_threads.py -C <chat_id> --enrich`.
-- **B.2 Entities:** skill `entity-watchdog-audit` + delegate `entity-supervisor` (`Model: "inherit"`). [COORDINATOR !FORBID processing mentions or registering entities directly] [WORKERS: stage via `--stage-entity`, `--record-thread-audit`, `--record-facts-batch` !FORBID writes to `chat_entities`; supervisor alone commits after `--conflation-audit`]. Done when `query_chat.py --check-watchdog-gate -C <chat_id>` exits 0.
-- **B.3 Life Spheres:** skill `life-spheres-investigation` + delegate `sphere-supervisor` (`Model: "inherit"`).
-- **B.4 Thread Delta Audit:** skill `subagent-thread-delta-audit` + delegate `thread-supervisor` (`Model: "inherit"`); init `python3 project/scripts/thread_checklist.py --init -C <chat_id>`.
-- **B.5 Triple Hard-Stop Gate (Coordinator):** [DRAFTING: REQUIRE exit 0 on all three !FORBID chapter drafting before]
-  ```bash
-  python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
-  python3 project/scripts/thread_checklist.py --check -C <chat_id>
-  python3 project/scripts/checklist.py --check -C <chat_id>
-  ```
-  - [LATE-DISCOVERY: watchdog exit 1 from entities staged in B.3/B.4 => wake `entity-supervisor` in Late-Discovery Reconciliation Mode: review `--pending-entities` (`--approve-entity`/`--merge-entity`/`--reject-entity`) -> `--conflation-audit` -> Phase B Salience Gate (`entity-deep-profiler` only if warranted) -> watchdog exit 0]
-  - [SNAPSHOTS: !FORBID manual `facts_snapshot.md`; downstream reads `discovered_facts`/`chat_entities` via CLI]
-  - Review custom sections: `python3 project/scripts/thread_checklist.py -C <chat_id> --list-custom-sections` -> pass approved ones to B.6.
-- **B.6 Dossier:** skills `forensic-personality-frameworks` + `dossier-report-assembly`; delegate `dossier-supervisor` (`Model: "inherit"`) with `chat_id`, subject identifier, approved custom sections. Returns compiled report receipt (`assemble_report.py --check-gates`) + executive summary.
+- [MANUAL-FALLBACK (single-stage runs or environments without `run_workflow`):
+  - **B.1:** `query_chat.py -C <chat_id> --triage-status` -> `triage_threads.py` -> `triage_threads.py -C <chat_id> --enrich`.
+  - **B.2:** skill `entity-watchdog-audit` + `entity-supervisor` (`Model: "inherit"`); done when `--check-watchdog-gate` exits 0.
+  - **B.3:** skill `life-spheres-investigation` + `sphere-supervisor` (`Model: "inherit"`).
+  - **B.4:** skill `subagent-thread-delta-audit` + `thread-supervisor` (`Model: "inherit"`); init `thread_checklist.py --init -C <chat_id>`.
+  - **B.5:** Triple Hard-Stop Gate (`--check-watchdog-gate`, `thread_checklist.py --check`, `checklist.py --check` all exit 0; if watchdog exits 1 from late-staged entities, wake `entity-supervisor` in Late-Discovery Mode; `!FORBID` manual `facts_snapshot.md`; review `--list-custom-sections`).
+  - **B.6:** skills `forensic-personality-frameworks` + `dossier-report-assembly` + `dossier-supervisor` (`Model: "inherit"`).]
