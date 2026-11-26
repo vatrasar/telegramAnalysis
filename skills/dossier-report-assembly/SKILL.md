@@ -5,45 +5,22 @@ description: >-
   profiles. Use when drafting or compiling final dossiers.
 ---
 
-# Dossier Report Blueprint & Assembly Skill
+# Dossier Report Blueprint & Assembly
 
-This skill defines the complete document architecture, chapter templates, markdown schemas, and modular assembly workflow for producing comprehensive psychological personality dossiers from chat archives.
+[INVARIANTS: rules 01+02 apply in full (pruning, fact-pinning, Stage-6 closed synthesis, Triple Hard-Stop Gate)]
+[LANGUAGE: REQUIRE Polish by default]
+[STRUCTURE: REQUIRE modular section files in `reports/<chat_id>_sections/` -> automated assembly via `assemble_report.py`]
 
----
-
-## 1. Overview
-
-A full personality profile is an extensive, multi-chapter document. To prevent context window exhaustion during generation and ensure structural consistency:
-1. Profiles are drafted modularly into section files (`reports/<chat_id>_sections/`).
-2. Final compilation is automated via `assemble_report.py`.
-3. Standardized Markdown schemas are applied for relational constellations, playbooks, and summary matrices.
-
----
-
-## 2. When to Use
-
-Activate this skill whenever:
-- Structuring and drafting a comprehensive personality profile or psychological dossier.
-- Formatting the **Cast of Characters** relational constellation table.
-- Formulating the **Operational User Manual** (Actionable Playbook).
-- Compiling the final **Summary Matrix**.
-- Assembling modular section files into a single deliverable via `assemble_report.py`.
-
----
-
-## 3. The 9 Core Dossier Components
-
-A complete personality dossier report consists of these 9 sequential components:
+## 1. The 9 Core Dossier Components
 
 ### 1. Executive Summary & Opening Motto
-- **Opening Motto:** Verbatim quote encapsulating the subject's core philosophy or existential longing.
-- **Case File Header:** Subject name/alias, diagnosed Attachment Style, Big Five (OCEAN) summary profile (e.g. *O: High, C: High, E: Low, A: Low-Mod, N: High*), date range analyzed, total message volume.
-- **Executive Summary:** High-level psychological portrait, central conflicts, core defense architecture, and primary relational thesis.
+- **Opening Motto:** verbatim quote capturing core philosophy / existential longing.
+- **Case File Header:** subject name/alias, Attachment Style, Big Five (OCEAN) summary (e.g. *O: High, C: High, E: Low, A: Low-Mod, N: High*), date range, total message volume.
+- **Executive Summary:** psychological portrait, central conflicts, core defense architecture, primary relational thesis.
 
 ### 2. Biographical Dossier & Life Timeline
-- Origin story reconstructed chronologically across childhood, family discipline, education, relationships, and formative crucibles.
-- **Timeline Formatting Standard (Chronological Bullet Flow):**
-  Format strictly as a hierarchical Markdown bullet list (never ASCII or Mermaid):
+- Chronological origin story: childhood, family discipline, education, relationships, formative crucibles.
+- [TIMELINE: REQUIRE hierarchical Markdown bullets !FORBID ASCII trees, Mermaid]
   ```markdown
   ### 📅 Chronological Life Timeline
   * **[Year / Date Span] — [Phase or Formative Theme Title]**
@@ -52,48 +29,44 @@ A complete personality dossier report consists of these 9 sequential components:
   ```
 
 ### 3. Cast of Characters (Relational Constellation)
-- **SQLite-Staged & System-1 Verified Generation (Mandatory):** Never draft the Cast of Characters Markdown table freehand. Fetch entity briefs via `query_chat.py -C <chat_id> --entity-briefs [--ids ...]`, batch-stage entity rows into `cast_table_drafts` via `cast_table.py -C <chat_id> --upsert-batch ...`, run `cast_table.py -C <chat_id> --verify` (which validates `#ID`/dates against `messages` and runs System-1 Decisions API ownership/context checks against `chat_entities`), and render `02_cast.md` deterministically via `cast_table.py -C <chat_id> --render`.
-- Rendered 3-column Markdown table format:
+- [CAST-TABLE: REQUIRE deterministic SQLite-staged pipeline !FORBID freehand Markdown table, unverified political/psychological filler labels]
+  - Flow: `query_chat.py -C <chat_id> --entity-briefs [--ids ...]` -> `cast_table.py -C <chat_id> --upsert-batch ...` (stages to `cast_table_drafts`) -> `cast_table.py -C <chat_id> --verify` (validates `#ID`/dates vs `messages` + System-1 Decisions API ownership/context vs `chat_entities`) -> `cast_table.py -C <chat_id> --render` (`02_cast.md`).
+- Rendered 3-column table:
   ```markdown
   | Postać / Rola | Identyfikacja i Status | Główne Motywy i Dynamika Relacyjna |
   | :--- | :--- | :--- |
   | **[Postać / Rola]** | [Zweryfikowane fakty, status, kontekst] | [Powracające motywy, dynamika, punkty tarć] |
   ```
-- **Atomic Grounding & Zero-Filler Rule:** Every descriptor, occupation, and status must be backed by verifiable message IDs. Unverified political or psychological labels as synthetic filler are strictly prohibited.
 
 ### 4. Core Thematic Life Spheres Chapters
-- Deep dives into domains that actually emerged in the logs (Social Matrix, Work & Ambition, Worldview & Tech, Family Roots, Leisure & Animals).
-- Follow the 4-part Thesis-First chapter structure:
+- Domains surfaced in logs (e.g. Social Matrix, Work & Ambition, Worldview & Tech, Family Roots, Leisure & Animals); omit unmentioned spheres (rule 01 PRUNING).
+- [CHAPTER-SCHEMA: REQUIRE 4-part Thesis-First headings]
   1. `### 📌 The Core Thesis` (2–3 bold definitive sentences)
-  2. `### 🧠 In-Depth Psychological Analysis` (Mechanisms, ego defenses, developmental roots)
-  3. `### 🔍 Verbatim Evidence & Case Studies` (Anchored quotes `[#ID | YYYY-MM-DD]`)
+  2. `### 🧠 In-Depth Psychological Analysis` (mechanisms, ego defenses, developmental roots)
+  3. `### 🔍 Verbatim Evidence & Case Studies` (anchored quotes `[#ID | YYYY-MM-DD]`)
   4. `### 💡 Key Takeaway` (1–2 punchy practical sentences)
-- Apply the **Evidentiary Pruning Rule**: completely omit any unmentioned sphere (no placeholder disclaimers).
 
 ### 5. Attachment Style Diagnosis
-- Classify primary and secondary attachment styles (Secure, Anxious-Preoccupied, Dismissive-Avoidant, Fearful-Avoidant).
-- Detail specific deactivating strategies, protest behaviors, intimacy ceilings, and geographic/relational buffers.
+- Primary + secondary style (`Secure`, `Anxious-Preoccupied`, `Dismissive-Avoidant`, `Fearful-Avoidant`).
+- Detail: deactivating strategies, protest behaviors, intimacy ceilings, geographic/relational buffers.
 
 ### 6. Big Five Personality Model (OCEAN)
-- Rate all 5 spectrums (Low, Moderate, High) with concrete conversational markers. Do NOT assign MBTI types.
+- [OCEAN: REQUIRE rate all 5 spectrums (`Low`, `Moderate`, `High`) with conversational markers !FORBID MBTI types]
 
 ### 7. Tactical Communication & De-escalation Playbook
-A practical, prescriptive interaction manual:
-- **Emotional Triggers (Red Buttons):** Specific words, attitudes, and scenarios that spark instant defensive regression, anger, or withdrawal.
-- **Early Warning Indicators:** Subtle shifts in communication frequency or tone preceding escalation.
-- **Acute Phase Step-by-Step Procedure:** Concrete rules on how to de-escalate tension (mandatory cooldown windows, emotional validation phrasing, verbal minimalism).
-- **Categorical Do's and Don'ts:** Explicit best practices vs forbidden behaviors, grounded in real chat case studies.
-- **Boundary Enforcement:** Constructive confrontation formulas setting interpersonal limits without triggering abandonment panic.
+- **Emotional Triggers (Red Buttons):** words, attitudes, scenarios sparking defensive regression, anger, or withdrawal.
+- **Early Warning Indicators:** subtle frequency/tone shifts preceding escalation.
+- **Acute Phase Step-by-Step Procedure:** de-escalation rules (mandatory cooldown windows, emotional validation phrasing, verbal minimalism).
+- **Categorical Do's and Don'ts:** best practices vs forbidden behaviors grounded in chat case studies.
+- **Boundary Enforcement:** constructive confrontation formulas setting limits without triggering abandonment panic.
 
 ### 8. Statement Reliability Index & Defenses
-- **Statement Reliability Index:** Where their declarations are ironclad vs. where their words represent wishful thinking, temporary venting, or phantom plans.
-- **Cognitive Blind Spots:** What the subject chronically fails to perceive about their own behavior or impact on others.
-- **Unspoken Core Need:** The primary emotional hunger they yearn for but rarely voice directly.
-- **Defusing Cognitive Distortions & Manipulation:** Concrete response templates neutralizing blame-shifting, minimization, and double binds.
+- **Statement Reliability Index:** ironclad declarations vs wishful thinking, temporary venting, or phantom plans.
+- **Cognitive Blind Spots:** chronic misperceptions of own behavior / impact on others.
+- **Unspoken Core Need:** primary unvoiced emotional hunger.
+- **Defusing Cognitive Distortions & Manipulation:** response templates neutralizing blame-shifting, minimization, double binds.
 
 ### 9. Concluding Summary Matrix
-A structured markdown synthesis table:
-
 ```markdown
 ## Summary Matrix
 
@@ -106,14 +79,12 @@ A structured markdown synthesis table:
 | **Niezaspokojona Potrzeba**| [np. Pragnienie bezwarunkowej akceptacji bez konieczności udowadniania wartości] | [np. Dziecięca aprobata uzależniona wyłącznie od wybitnych osiągnięć] |
 ```
 
----
+## 2. Modular Section Drafting & Supervisory Assembly Workflow (Step B.6)
 
-## 4. Modular Section Drafting & Supervisory Assembly Workflow
-
-To prevent context exhaustion and ensure strict quality control during deep profiling, the drafting and compilation phase (Step B.6) is orchestrated by the **Dossier Assembly Supervisor** (`dossier-supervisor`) after the Main Coordinator clears Step B.5 (Triple Hard-Stop Gate verification & custom section approval):
+Orchestrated by `dossier-supervisor` after Main Coordinator clears Step B.5 (Triple Hard-Stop Gate + custom section approval):
 
 ### Step 1: Section Roadmap Initialization
-The `dossier-supervisor` receives the target `chat_id`, subject identifier, and approved custom sections from the Main Coordinator, auditing existing modular sections (e.g. Life Spheres `03_<letter>_*` from Step B.3) to establish the roadmap:
+`dossier-supervisor` receives `chat_id`, subject identifier, and approved custom sections; audits existing sections (e.g. `03_<letter>_*` from Step B.3):
 ```
 reports/<chat_id>_sections/
 ├── 01_dossier.md                 # Executive summary & biographical timeline
@@ -126,40 +97,27 @@ reports/<chat_id>_sections/
 └── 07_matrix.md                  # Concluding Summary Matrix (Ch. 9)
 ```
 
-### Step 2: Parallel Chapter Drafting (One `chapter-drafter` per Chapter)
-The `dossier-supervisor` dispatches one **`chapter-drafter`** subagent in parallel (`Model: "inherit"`) for each narrative, clinical, tactical, and custom chapter (no per-subsection subagents):
-- Each `chapter-drafter` pulls pre-verified SQLite data (`--entity-briefs`, `checklist.py --conclusions`, `--export-chapter-evidence`, and `cluster_facts.py --threshold 20 --json` when needed), drafts the complete chapter directly into `reports/<chat_id>_sections/<chapter_filename>.md`, and runs the System-1 epistemic audit:
+### Step 2: Parallel Chapter Drafting
+- [DISPATCH: REQUIRE one `chapter-drafter` (`Model: "inherit"`) in parallel per narrative, clinical, tactical, and custom chapter !FORBID per-subsection subagents]
+- Worker flow: pull pre-verified SQLite data (`--entity-briefs`, `checklist.py --conclusions`, `--export-chapter-evidence`, `cluster_facts.py --threshold 20 --json` when needed) -> draft complete chapter to `reports/<chat_id>_sections/<chapter_filename>.md` -> run System-1 epistemic audit:
   ```bash
   python3 project/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
   ```
 
 ### Step 3: Synthesis, QA & Gate-Checked Assembly
-1. The supervisor synthesizes the Concluding Summary Matrix (`07_matrix.md`) and audits all drafts for code fence closure, anchored citations, and absence of Mermaid/ASCII trees.
-2. Execute the automated assembly script:
+1. `dossier-supervisor` writes `07_matrix.md` and audits all drafts (closed code fences, `[#ID | YYYY-MM-DD]` citations, no Mermaid/ASCII trees).
+2. Compile final report (verifies all 3 gates, fence closure, structural completeness; auto-generates TOC):
 ```bash
 python3 project/scripts/assemble_report.py \
   --sections-dir reports/<chat_id>_sections/ \
   -o reports/<chat_id>_personality_analysis.md \
   --check-gates
 ```
-- The script automatically verifies all 3 investigative gates as a programmatic safety net.
-- Verifies code fence closure.
-- Automatically generates the Table of Contents.
-- Validates structural completeness.
 
----
-
-## 5. Verification Checklist
-
-Before finalizing the dossier report, verify:
-- [ ] Did all three investigative gates pass with exit code 0?
-  - Entity Watchdog: `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate`
-  - Thread Forensic Checklist: `python3 project/scripts/thread_checklist.py --check -C <chat_id>`
-  - Life Spheres Checklist: `python3 project/scripts/checklist.py --check -C <chat_id>`
-- [ ] Are all 9 mandatory components present?
-- [ ] Is the document written in Polish by default?
-- [ ] Are all thematic chapters structured with the 4-part Thesis-First headings?
-- [ ] Is the timeline formatted strictly as Markdown bullets (no Mermaid, no ASCII trees)?
-- [ ] Does the Cast of Characters table include exact anchored citations `[#ID | YYYY-MM-DD]`?
-- [ ] Are all unmentioned life spheres omitted without placeholder text?
-- [ ] Has `assemble_report.py` finished cleanly with exit code 0?
+## 3. Final Verification Gate
+- [FINAL-CHECK: REQUIRE all true before delivery]
+  - Triple Hard-Stop Gate exit 0 (rule 02 B.5: `query_chat.py -C <chat_id> --check-watchdog-gate`, `thread_checklist.py --check -C <chat_id>`, `checklist.py --check -C <chat_id>`).
+  - All 9 components present; written in Polish by default.
+  - 4-part Thesis-First headings on all thematic chapters; unmentioned spheres omitted without placeholders.
+  - Timeline = Markdown bullets only (no Mermaid/ASCII); Cast table anchored with `[#ID | YYYY-MM-DD]`.
+  - `assemble_report.py` exited 0.

@@ -7,66 +7,32 @@ description: >-
 
 # Forensic Personality Frameworks & Diagnostic Taxonomies
 
-This skill defines the empirical diagnostic criteria, conversational markers, and psychological classification rubrics used to evaluate Attachment Style, Big Five (OCEAN) traits, defense mechanisms, and narrative archetypes from longitudinal chat logs.
-
----
-
-## 1. Overview
-
-While basic profiling principles (cross-examining words vs. actions) are maintained in core rules, deep psychological diagnosis requires detailed empirical taxonomies to map chat behaviors to established psychodynamic frameworks.
-
-This skill equips the agent with:
-1. **The Big Five (OCEAN) Observational Profiling Rubric:** Detailed linguistic and behavioral markers in chat logs for Low, Moderate, and High poles of all 5 traits.
-2. **Attachment Theory Diagnostic Taxonomy:** Classification criteria for all 4 attachment styles and specific deactivating intimacy strategies.
-3. **Narrative Self-Presentation Archetypes:** Classifications for recurring storytelling lenses (Hero, Victim, Comedian, Detached Observer).
-4. **Trait Triangulation Framework:** Combining Big Five and Attachment dynamics to illuminate core defenses.
-
----
-
-## 2. When to Use
-
-Activate this skill whenever:
-- Formulating the **Attachment Style Diagnosis** for a subject.
-- Rating the subject across the **Big Five (OCEAN)** spectrums (Low / Moderate / High) with concrete conversational evidence.
-- Investigating intimacy sabotage, relational deactivating maneuvers, or protest behaviors.
-- Identifying narrative self-presentation archetypes in personal anecdotes.
-- Assembling Section 5 and Section 6 of the personality dossier.
-
----
+[INVARIANTS: rules 01+02 apply in full]
+[USE: Attachment Style diagnosis | Big Five (OCEAN) Low/Moderate/High rating with chat evidence | intimacy sabotage, deactivating maneuvers, protest behaviors | narrative self-presentation archetypes | dossier Sections 5–6]
 
 ## 3. Attachment Theory & Relational Dynamics
 
-Evaluate the subject against the 4 empirical attachment styles based on behavioral reactions to closeness, conflict, and separation:
+[ATTACHMENT: classify on behavioral reactions to closeness, conflict, separation !FORBID self-claims]
 
-### 1. Secure Attachment (Bezpieczny)
-- **Chat Markers:** Direct, vulnerable communication without defensive masking; comfort with emotional reciprocity; resolves conflict constructively without stonewalling or catastrophic anxiety; accepts partner's independence without feeling abandoned.
+- **1. Secure Attachment (Bezpieczny):** Direct, vulnerable communication without defensive masking; comfort with emotional reciprocity; resolves conflict constructively without stonewalling or catastrophic anxiety; accepts partner's independence without feeling abandoned.
+- **2. Anxious-Preoccupied Attachment (Lękowo-Zaabsorbowany):** Hyper-activating strategies; chronic reassurance-seeking; hyper-sensitivity to delayed responses or silence gaps; interprets brief messages as catastrophic rejection; message bombarding during emotional distress; difficulty self-soothing without relational validation.
+- **3. Dismissive-Avoidant Attachment (Unikająco-Oddalający):** Deactivating strategies; compulsive self-reliance (*"I don't need anyone"*); intellectualizes emotional discussions; views vulnerability as weakness; shuts down or stonewalls during interpersonal tension; devalues the partner when emotional intimacy deepens.
+- **4. Fearful-Avoidant Attachment / Disorganized (Lękowo-Unikający):** Volatile push-pull dynamics; intense craving for deep emotional intimacy paired with acute terror of engulfment and betrayal; presents a guarded, cynical exterior until deep trust is formed, followed by sudden vulnerability, panic, and abrupt retreat; high sensitivity to perceived shifts in partner warmth.
 
-### 2. Anxious-Preoccupied Attachment (Lękowo-Zaabsorbowany)
-- **Chat Markers:** Hyper-activating strategies; chronic reassurance-seeking; hyper-sensitivity to delayed responses or silence gaps; interprets brief messages as catastrophic rejection; message bombarding during emotional distress; difficulty self-soothing without relational validation.
+### Silence Gap Tiers & Reconnection Invariants (`--gaps`)
+- **Short Gaps (1–3d):** Daily communication cadence and anxious pursuit / reassurance seeking.
+- **Prolonged Gaps (1–4w, >1m):** Cooling-off periods, stonewalling, or avoidant deactivation; check initiative-ratio reversal vs short pauses (`--gaps --min-days 7`).
+- **Self-Reconnection vs. Normal Reply:** Distinguish silence broken by last speaker (self-reconnection / double-texting after left on read) vs recipient finally answering.
 
-### 3. Dismissive-Avoidant Attachment (Unikająco-Oddalający)
-- **Chat Markers:** Deactivating strategies; compulsive self-reliance (*"I don't need anyone"*); intellectualizes emotional discussions; views vulnerability as weakness; shuts down or stonewalls during interpersonal tension; devalues the partner when emotional intimacy deepens.
-
-### 4. Fearful-Avoidant Attachment / Disorganized (Lękowo-Unikający)
-- **Chat Markers:** Volatile push-pull dynamics; intense craving for deep emotional intimacy paired with acute terror of engulfment and betrayal; presents a guarded, cynical exterior until deep trust is formed, followed by sudden vulnerability, panic, and abrupt retreat; high sensitivity to perceived shifts in partner warmth.
-
-### Silence Gap Tiers & Reconnection Invariants (`--gaps`):
-- **Short Gaps (1–3d):** Reflect daily communication cadence and anxious pursuit / reassurance seeking.
-- **Prolonged Gaps (1–4w, >1m):** Reflect cooling-off periods, stonewalling, or avoidant deactivation. Cross-examine whether the initiative ratio reverses between short pauses and multi-week estrangements (`--gaps --min-days 7`).
-- **Self-Reconnection vs. Normal Reply:** Check whether silence was broken by the person who spoke last (self-reconnection / double-texting after being left on read) vs the recipient finally answering.
-
-### Deactivating Strategies & Intimacy Sabotage:
-Actively probe the archive for these specific intimacy-limiting defenses:
+### Deactivating Strategies & Intimacy Sabotage
 - **Checklist Perfectionism:** Compulsively identifying minor flaws in prospective or present partners to justify terminating deepening bonds.
 - **Phantom Ex / Unattainable Ideal:** Fixating on a distant, idealized past partner or unavailable crush to avoid engaging with real, present partners.
 - **Geographic & Relational Buffers:** Preferentially choosing long-distance connections, emotionally unavailable partners, or digital-only relationships to prevent physical or emotional vulnerability.
 - **Secret Relational Exit Doors:** Maintaining financial secrecy, alternate living plans, or private backup options to ensure an escape route is always accessible.
 
----
-
 ## 4. Big Five Personality Model (OCEAN - Observational Profiling)
 
-Evaluate the subject across all 5 spectrums (Low / Moderate / High). Rate empirically based on longitudinal conversational patterns:
+[OCEAN: rate all 5 spectrums Low / Moderate / High empirically from longitudinal conversational patterns]
 
 ### 1. Openness to Experience (Otwartość na doświadczenie)
 - **High:** Deep intellectual curiosity, philosophical exploration, fascination with abstract concepts and unconventional theories, exploratory travel (seeking cultural novelty and foreign horizons), enthusiastic experimentation with AI and cutting-edge tech, rich metaphorical vocabulary, aesthetic appreciation.
@@ -88,31 +54,22 @@ Evaluate the subject across all 5 spectrums (Low / Moderate / High). Rate empiri
 - **High Neuroticism (Low Stability):** Heightened emotional volatility, rumination, acute sensitivity to perceived slights, vulnerability decompensation during late-night fatigue ("Nighttime Truth"), financial anxiety and catastrophic money fears, inability to relax on vacations/holidays, chronic anxiety spikes on anomalous peak days (`--burning-days`).
 - **Low Neuroticism (High Stability):** Emotional poise under pressure, stoic baseline affect, resilient recovery from conflict, resistance to spiral thinking, even-tempered interaction style, relaxed attitude toward uncertainties.
 
----
-
 ## 5. Narrative Self-Presentation Archetypes
-
-Identify recurring archetypes and storytelling lenses in personal anecdotes:
 
 1. **The Hero:** High agency, conquering systemic odds, lone fighter overcoming widespread incompetence, personal sacrifices made for a greater mission.
 2. **The Victim:** External locus of control, chronically misunderstood, unappreciated, or actively sabotaged by bosses, ex-partners, or unfair systems.
 3. **The Comedian:** Converting acute trauma, embarrassment, and emotional pain into stand-up routines, cynical memes, and self-deprecating wit.
 4. **The Detached Observer:** A clinical, alien-like spectator studying human absurdity from an ivory tower, intellectualizing personal feelings as abstract sociological phenomena.
 
----
-
 ## 6. Trait Triangulation & Diagnostic Synthesis
 
-Cross-examine how Big Five traits interact with Attachment Style and relational defenses:
 - **Introversion + Low Agreeableness + High Openness:** Produces an intellectualized, detached critic who challenges social orthodoxies while maintaining an ivory tower buffer.
 - **High Neuroticism + Fearful-Avoidant Attachment:** Drives intense push-pull volatility, late-night vulnerability decompensation ("Nighttime Truth"), and hyper-vigilance toward partner withdrawal.
 - **High Conscientiousness + Low Agreeableness:** Manifests as a demanding perfectionist ("pracuś") with low tolerance for colleagues' slackness, frequently clashing with authority over incompetence.
 
----
-
 ## 7. Semantic Vector Probing Recipes (`--semantic`)
 
-Psychological defenses, attachment postures, and OCEAN traits cannot be discovered via literal keywords. Dense vector search is mandatory:
+[SEMANTIC-PROBING: REQUIRE `--semantic` for psychological defenses, attachment postures, OCEAN traits !FORBID relying on literal keywords alone]
 ```bash
 # Attachment & Deactivating Maneuvers (scoped to Sphere E):
 python3 project/scripts/query_chat.py -C <chat_id> --sphere E \
@@ -130,14 +87,6 @@ python3 project/scripts/query_chat.py -C <chat_id> --sphere <A-F> \
   --semantic "emotional volatility, rumination over slights, late-night vulnerability"
 ```
 
----
+## 8. Verification Gate
 
-## 8. Verification Checklist
-
-Before completing the personality evaluation, verify:
-- [ ] Were semantic vector queries (`--semantic`) executed to probe attachment dynamics and OCEAN extremes?
-- [ ] Are all Big Five traits rated on a 3-point spectrum (Low / Moderate / High) backed by concrete chat evidence?
-- [ ] Has attachment style been diagnosed based on recorded behavioral reactions to intimacy and conflict rather than self-claims?
-- [ ] Were deactivating strategies and relational buffers identified and grounded in quotes?
-- [ ] Did the analysis avoid all pop-psychology typologies (MBTI, Enneagram, etc.)?
-- [ ] Are all trait assertions anchored with exact message IDs (`[#ID | YYYY-MM-DD]`)?
+- [VERIFY: REQUIRE (1) `--semantic` queries executed for attachment dynamics & OCEAN extremes (2) all 5 OCEAN traits rated Low/Moderate/High with concrete chat evidence (3) attachment diagnosed from behavioral reactions to intimacy/conflict !FORBID self-claims (4) deactivating strategies & relational buffers quote-grounded (5) !FORBID pop-psychology typologies (MBTI, Enneagram, etc.); anchors per rule 01 `FACT-PINNING`]

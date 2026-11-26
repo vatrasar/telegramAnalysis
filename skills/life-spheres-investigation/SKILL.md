@@ -7,47 +7,33 @@ description: >-
 
 # Life Spheres Investigation, Database Checklist & Behavioral Probing Skill
 
-This skill defines the operational workflow, two-tier delegation structure, forensic probing criteria, database checklist management, and direct chapter section synthesis used to investigate longitudinal chat logs across foundational life spheres.
+[INVARIANTS: rules 01+02 apply in full — N-5..N+5 audit, attribution/rebuttal/actuation gates, DB-first IPC, handshake <=5 lines/<=150 tokens, no_data legitimacy, pruning, by-catch, cached-anchors, fact-reuse]
 
 ---
 
 ## 1. Overview, Delegation & Direct Section Synthesis
 
-Longitudinal chat archives contain rich behavioral evidence across 6 life spheres (50 standardized criteria). To conduct a thorough, high-throughput investigation without context exhaustion or stranded findings:
-
-1. **Two-Tier Delegation Structure:**
-   - **Sphere Supervisor (`sphere-supervisor`):** Autonomously coordinates Step B.3, verifies the Watchdog Gate, initializes `checklist.py`, allocates the 6 life spheres (A–F) across dedicated parallel subagents (`life-sphere-investigator`, `Model: "inherit"`), routes cross-sphere serendipity, and enforces gate clearance.
-   - **Sphere Investigators (`life-sphere-investigator`):** Exactly **1 worker per sphere (A–F)** with zero sub-workers. Each audits System-1 triaged threads (`--shard-sphere <letter>`) via extraction snippets (`-ts`), updates `checklist.py` (using `--batch-update` for `no_data`), and immediately synthesizes its modular chapter section (`03_*`).
-2. **System-1 Pre-Mapping, Extraction Snippets & Zero Redundant Search:**
-   - Pre-mapped threads from Step B.1 System-1 triage (`--shard-sphere <letter>`), pre-extracted facts (`--facts-for-sphere`), and audited threads (`--inspected-threads`) are the complete evidentiary scope for the sphere. Do NOT run redundant `--semantic` or `-s` searches or spawn shard subagents.
-   - **MANDATORY Extraction Snippet Protocol:** When auditing assigned threads from `--shard-sphere <letter>`, investigators MUST NOT dump full threads blindly with `-t <tid>`. Instead, inspect threads in batches of up to 15 using extraction-driven snippets powered by `scaledown/extract` and SQLite anchoring:
-     ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <A-F>
-     ```
-     This invokes background extraction, anchors quotes in SQLite, cuts away non-relevant dialogue, and outputs dense, fact-rich snippets saving up to 70% context while preserving 100% of critical biographical milestones. Investigators escalate to full continuous dialogue (`-t <tid> --force`) ONLY if the snippet explicitly reveals that broader causal antecedents or complex narrative turns cannot be evaluated from the focused window.
-3. **Direct Chapter Section Synthesis & Database-First IPC:**
-   - As soon as a sphere's criteria are audited, the investigator directly resolves items in SQLite (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`) and immediately drafts the corresponding modular report section on disk:
-     `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`
-   - **Absolute Ban on Conversational Text Dumps:** Investigators are strictly forbidden from dumping chapter drafts, raw quotes, or analytical essays into conversational messages back to `sphere-supervisor`. The completion handshake is strictly an ultra-compact message ($\le 5$ lines, $\le 150$ tokens):
-     ```text
-     SPHERE AUDIT COMPLETE: Sphere <Letter> (<Name>).
-     SQLITE CHECKLIST: <N>/<Total> criteria resolved via checklist.py.
-     SECTION WRITTEN: reports/<chat_id>_sections/03_<letter>_<name>.md (<size> KB).
-     SERENDIPITY NOTED: <cross-sphere observations noted in DB or 'None'>.
-     ```
-   - The Supervisor monitors progress directly from SQLite via `python3 project/scripts/checklist.py -C <chat_id> --status`.
-4. **Database Checklist Manager (`checklist.py`):** SQLite persistence enforcing 100% resolution and strict semantic vector verification.
+- [DELEGATION: 2-tier for 6 life spheres (A–F, 50 criteria): `sphere-supervisor` (Step B.3 coordinator: verify Watchdog Gate -> `checklist.py --init` -> spawn 6 parallel `life-sphere-investigator` with `Model: "inherit"` -> route cross-sphere serendipity -> monitor via `python3 project/scripts/checklist.py -C <chat_id> --status` -> enforce gate) -> `life-sphere-investigator` (EXACTLY 1 worker/sphere, 0 sub-workers !FORBID spawning shard subagents)]
+- [SCOPE: `--shard-sphere <letter>` + `--facts-for-sphere` + `--inspected-threads` = complete evidentiary scope !FORBID redundant `--semantic` or `-s` searches]
+- [SNIPPET-PROTOCOL: REQUIRE inspect assigned `--shard-sphere <letter>` threads in batches <=15 via `scaledown/extract` + SQLite-anchored snippets !FORBID blind `-t <tid>` full dumps]:
+  ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <A-F>
+  ```
+- [ESCALATION: `-t <tid> --force` ONLY if snippet reveals broader causal antecedents or complex narrative turns unevaluable from focused window (subject to rule 01 CACHED-ANCHORS restriction on anchored threads)]
+- [DIRECT-SYNTHESIS: after sphere audit -> resolve SQLite items (`python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`; `--batch-update` for `no_data`) -> immediately write `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`]
+- [HANDSHAKE: !FORBID chapter drafts/quotes/essays in supervisor message; REQUIRE exact <=5 lines, <=150 tokens template]:
+  ```text
+  SPHERE AUDIT COMPLETE: Sphere <Letter> (<Name>).
+  SQLITE CHECKLIST: <N>/<Total> criteria resolved via checklist.py.
+  SECTION WRITTEN: reports/<chat_id>_sections/03_<letter>_<name>.md (<size> KB).
+  SERENDIPITY NOTED: <cross-sphere observations noted in DB or 'None'>.
+  ```
 
 ---
 
 ## 2. When to Use
 
-Activate this skill whenever:
-- Auditing the **6 Core Life Spheres** during Step B.3 of an in-depth psychological investigation.
-- Executing semantic vector searches (`--semantic`) or lexical searches (`-s` / `-st`) with `query_chat.py` on `chat.db`.
-- Investigating human attitudes: socio-political beliefs, financial psychology and ways of saving, unfulfilled ambitions, and domestic order.
-- Initializing, updating, or verifying the investigation database checklist via `checklist.py`.
-- Fact-checking or verifying specific lifestyle claims against the chat record.
+Activate for: Step B.3 audit of 6 Core Life Spheres; scoped `--semantic` / `-s` / `-st` probing on `chat.db`; investigating socio-political beliefs, financial psychology/saving, unfulfilled ambitions, domestic order; managing `checklist.py`; fact-checking lifestyle claims.
 
 ---
 
@@ -141,52 +127,46 @@ Use these detailed criteria and standardized `item_id`s when auditing the archiv
 
 ## 4. The Database Checklist Manager (`checklist.py`)
 
-During comprehensive profiling, every dimension in the database must transition from `pending` to a resolved status (`completed`, `no_data`, or `not_applicable`).
+[STATUSES: REQUIRE all 50 items transition `pending` -> `completed` | `no_data` | `not_applicable`]
+- `pending`: initial / unexamined.
+- `completed`: audited + evidence with `[#ID | YYYY-MM-DD]` in `--notes` (from `covered_spheres`, pre-extracted facts, or `-ts`/dialogue audit).
+- `no_data`: audited across assigned sphere threads/scoped probes, unmentioned; REQUIRE brief audit rationale in `--notes` (empty `--notes` blocked by gate; documented rationale exits 0).
+- `not_applicable`: outside scope.
 
-### Valid Item Statuses:
-- `pending`: Unexamined / audit in progress (initial state).
-- `completed`: Audited, evidence found, analyzed and documented with citations (`[#ID | YYYY-MM-DD]`). Evidence originates from System-1 triaged threads (`covered_spheres`), pre-extracted facts, or targeted `-ts` extraction snippets / dialogue inspection.
-- `no_data`: Audited across System-1 triaged sphere threads and scoped probes, but unmentioned / absent in archive. **MANDATORY:** Must document brief audit rationale in `--notes` (e.g. `--notes "Audited assigned sphere threads; topic unmentioned in chat archive."`). A bare unevidenced claim without notes is blocked by the gate, but documenting absence with notes fully passes the gate (code 0).
-- `not_applicable`: Explicitly outside the scope of analysis.
-
-### Command Toolchain:
 ```bash
-# Initialize checklist in chat.db for the chat:
+# Init:
 python3 project/scripts/checklist.py --init -C <chat_id>
 
-# View overall progress, breakdown across spheres, and semantic vector probe coverage:
+# Status:
 python3 project/scripts/checklist.py --status -C <chat_id>
-# Or via query_chat:
 python3 project/scripts/query_chat.py --checklist -C <chat_id>
 
-# List items (with optional filters):
+# List:
 python3 project/scripts/checklist.py --list -C <chat_id> --filter-status pending
 python3 project/scripts/checklist.py --list -C <chat_id> --sphere B --detailed
 
-# Mark an item as COMPLETED (evidence found):
+# Mark COMPLETED:
 python3 project/scripts/checklist.py -C <chat_id> --update prof_frugality_vs_lavishness \
   --set-status completed \
   --notes "Documented extreme frugality, buying used tech on OLX, guilt after dining out [#1234 | 2021-03-04]"
 
-# Mark an item as NO_DATA (audited, but unmentioned / absent in dialogue):
+# Mark NO_DATA:
 python3 project/scripts/checklist.py -C <chat_id> --update leis_sports_exercise_habits \
   --set-status no_data \
   --notes "Audited assigned sphere threads and scoped probes; athletic training not discussed in chat archive."
 
-# Batch update multiple unevidenced items:
+# Batch NO_DATA:
 python3 project/scripts/checklist.py -C <chat_id> --batch-update item1 item2 \
   --set-status no_data --notes "Audited sphere threads; topics unmentioned in chat archive."
 
-# PIPELINE BLOCKING GATE CHECK (Exit 0 = Passed, Exit 1 = Blocked):
-# Verifies 100% resolution AND evidentiary audit compliance (rejects completed items with empty notes or unverified no_data):
+# Gate check (Exit 0 = Pass, Exit 1 = Blocked; rejects empty completed notes or unverified no_data):
 python3 project/scripts/checklist.py --check -C <chat_id>
 
-# SAFETY WAIVER / DISABLING (For ad-hoc queries or partial tasks):
+# Safety waiver (ad-hoc Q&A / partial tasks):
 python3 project/scripts/checklist.py -C <chat_id> --waive --reason "Ad-hoc Q&A task"
-# (Or via query_chat):
 python3 project/scripts/query_chat.py -C <chat_id> --waive-checklist --reason "Ad-hoc Q&A task"
 
-# RE-ENABLE CHECKLIST (When comprehensive profiling is active):
+# Re-enable:
 python3 project/scripts/checklist.py -C <chat_id> --enable
 ```
 
@@ -194,53 +174,45 @@ python3 project/scripts/checklist.py -C <chat_id> --enable
 
 ## 5. Query Toolchain Recipes (`query_chat.py`)
 
-All searches operate against the analytical SQLite database (default: `chat.db` in workspace root):
+Target DB: `chat.db` (workspace root).
 
-### 5.1 Scoped Semantic Vector Search (`--semantic --sphere <Letter>`) — Targeted Gap-Filling Engine
-Dense vector search maps conceptual meaning within assigned spheres. **MANDATORY SCOPING:** During Step B.3, vector queries MUST include `--sphere <Letter>` (or `-ts <tids>`) to restrict similarity calculations strictly to the threads pre-mapped to your assigned sphere. Unconstrained global searches across the entire archive are strictly prohibited.
+### 5.1 Scoped Semantic Vector Search (`--semantic --sphere <Letter>`) — Targeted Gap-Filling
+[SCOPING: Step B.3 `--semantic` REQUIRE `--sphere <Letter>` or `-ts <tids>` !FORBID unconstrained global archive search]
 
 ```bash
-# Probing Political & Socio-Civic Orientations (Scoped to Sphere C):
+# Sphere C:
 python3 project/scripts/query_chat.py -C <chat_id> --sphere C \
   --semantic "political opinions, voting, attitude towards government policies, taxes, civic duty"
 
-# Probing Financial Psychology & Ways of Saving Money (Scoped to Sphere B):
+# Sphere B:
 python3 project/scripts/query_chat.py -C <chat_id> --sphere B \
   --semantic "saving money, frugal habits, buying second-hand, bargains, guilt when spending, avoiding debt"
 
-# Probing Attachment Style & Intimacy Defenses (Scoped to Sphere E):
+# Sphere E:
 python3 project/scripts/query_chat.py -C <chat_id> --sphere E \
   --semantic "fear of commitment, deflecting intimacy with humor, emotional avoidance, reluctance to plan future"
 
-# Batch Multi-Concept Semantic Vector Probing Scoped to Sphere B:
+# Batch multi-concept (Sphere B):
 python3 project/scripts/query_chat.py -C <chat_id> --sphere B \
   --semantic "unfulfilled ambitions, abandoned dreams, deferred projects, regret" \
   --semantic "work ethic, diligence, working overtime vs slacking and procrastination"
 ```
 
-### 5.2 Lexical Keyword Search (`-s` / `-st`) — Reserved for Concrete Entities
-Use scoped FTS5 lexical search (`--sphere <Letter>` or `-ts <tids>`) for specific proper nouns, names, and concrete items:
+### 5.2 Lexical Keyword Search (`-s` / `-st`) — Concrete Entities
+[LEXICAL: REQUIRE `--sphere <Letter>` or `-ts <tids>` for proper nouns, names, concrete items]
+
 ```bash
-# Search individual messages for specific nouns (scoped to Sphere B):
 python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "OLX OR Allegro OR iPhone"
-
-# Search within sender (scoped to Sphere B):
 python3 project/scripts/query_chat.py -C <chat_id> --sphere B -s "studia OR uczelnia" -S "<SenderName>"
-
-# Search full reconstructed dialogue threads (scoped to Sphere F):
 python3 project/scripts/query_chat.py -C <chat_id> --sphere F -st "kot OR pies OR schronisko"
 ```
 
 ### 5.3 Context Verification ($N-5 \dots N+5$)
-Before adopting any search result as evidence, inspect surrounding context:
+[CONTEXT: rule 01 applies]
+
 ```bash
-# Inspect the direct causal reply chain:
 python3 project/scripts/query_chat.py -C <chat_id> -c <message_id>
-
-# Inspect full dialogue thread transcript:
 python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id>
-
-# Inspect local context window around a specific message:
 python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
 ```
 
@@ -248,40 +220,26 @@ python3 project/scripts/query_chat.py -C <chat_id> -f <message_id> -w 5
 
 ## 6. Probing Workflow & Step-by-Step Procedure
 
-0. **Consult Pre-Extracted Evidence & Inspected Threads (Informed Autonomy):**
-   Before executing new queries or inspecting raw threads, check what earlier agents have already harvested and tagged for your domain:
+0. **Pre-Extracted Evidence & Inspected Threads:**
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
    python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
    ```
-   Directly integrate verified quotes and facts into relevant `item_id`s in `checklist.py`. If cached findings provide sufficient evidence, skip raw transcript re-reads. When deeper context or quote verification is needed (especially for threads marked `coverage: partial`), use `-ts` or `-t --force`.
-1. **Initialize Checklist:** Run `python3 project/scripts/checklist.py --init -C <chat_id>`.
-2. **Audit System-1 Pre-Mapped Sphere Threads (`--shard-sphere` + `-ts`):**
-   Pull the pre-mapped threads for your sphere (`query_chat.py -C <chat_id> --shard-sphere <letter>`) and inspect them via extraction snippets (`query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`).
-3. **Scoped Gap-Filling (Only If Sphere Volume Requires Narrowing):**
-   If a sphere has a large thread cohort and specific criteria remain unclear, run a scoped semantic query (`--sphere <letter> --semantic "<criteria description>"`) or targeted entity lookup (`--sphere <letter> -s "<proper noun>"`). Do NOT hunt globally across unrelated spheres.
-4. **Contextual Verification ($N-5 \dots N+5$):** Inspect candidate matches via `-c <id>` or `-f <id> -w 5` or `-ts <thread_id>`. Verify speaker identity and genuine intent (rule out sarcasm, pasted text, and immediate rebuttals).
-5. **Update Checklist State in Database:**
-   - If evidence is found: update item to `completed` with quote anchors `[#ID | YYYY-MM-DD]`, logging substantive notes and citations.
-   - If unmentioned in the audited sphere threads: immediately update item to `no_data`, documenting the examined sphere threads in `--notes`.
-6. **Direct Chapter Section Synthesis (Anti-Evidence Graveyard):**
-   Immediately after auditing criteria for a sphere, the investigator writes the modular markdown section:
-   `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md`
-   Incorporate exact anchored quotes (`[#ID | YYYY-MM-DD]`), diagnostic analysis, behavioral patterns, and unfulfilled ambitions directly while context is fresh.
-7. **Run Gate Verification:** Run `python3 project/scripts/checklist.py --check -C <chat_id>`. Ensure exit code 0 before proceeding to Step B.5. The gate rejects completed items with empty notes or unverified `no_data` claims.
+   Integrate verified quotes/facts into `checklist.py`; skip raw re-reads if sufficient. For deeper context/verification (esp. `coverage: partial`), use `-ts` or `-t --force` (subject to rule 01 CACHED-ANCHORS).
+1. **Init Checklist:** `python3 project/scripts/checklist.py --init -C <chat_id>`.
+2. **Audit Pre-Mapped Sphere Threads:** `query_chat.py -C <chat_id> --shard-sphere <letter>` -> inspect in batches <=15 via `query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <letter>`.
+3. **Scoped Gap-Filling (only if sphere volume requires narrowing):** `--sphere <letter> --semantic "<criteria description>"` or `--sphere <letter> -s "<proper noun>"` `!FORBID global cross-sphere hunting`.
+4. **Context Audit ($N-5 \dots N+5$):** `-c <id>`, `-f <id> -w 5`, or `-ts <thread_id>`; apply rule 01 3-point audit.
+5. **Update SQLite:** evidence -> `completed` + `[#ID | YYYY-MM-DD]` in `--notes`; unmentioned -> `no_data` + examined sphere threads in `--notes` (`--batch-update` for multiple).
+6. **Direct Chapter Section Synthesis:** immediately write `reports/<chat_id>_sections/03_<sphere_letter>_<sphere_name>.md` with `[#ID | YYYY-MM-DD]` quotes, diagnostic analysis, behavioral patterns, and unfulfilled ambitions.
+7. **Gate Check:** `python3 project/scripts/checklist.py --check -C <chat_id>` -> REQUIRE exit 0 before Step B.5.
 
 ---
 
 ## 7. Verification Checklist
 
-Before completing an inquiry into lifestyle or behavioral spheres, verify:
-- [ ] Was `python3 project/scripts/checklist.py --init` executed?
-- [ ] Were System-1 triaged threads and pre-extracted facts consulted for the assigned sphere?
-- [ ] Were targeted semantic/lexical queries executed for remaining evidentiary gaps?
-- [ ] Did all items resolved as `completed` have substantive anchored evidence in `--notes`?
-- [ ] Did all items resolved as `no_data` have documented audit notes explaining absence across sphere threads?
-- [ ] Were candidate quotes verified in surrounding context ($N-5 \dots N+5$)?
-- [ ] Were speaker identities disambiguated (subject vs. interlocutor vs. quoted text)?
-- [ ] Does `python3 project/scripts/checklist.py --check -C <chat_id>` exit with code 0?
-- [ ] Are all reported observations grounded in concrete message IDs (`[#ID | YYYY-MM-DD]`)?
-- [ ] Were completely unmentioned life spheres (`no_data`) omitted from the final narrative report without placeholder boilerplates?
+- [ ] `checklist.py --init` run & System-1 triaged threads + pre-extracted facts consulted for sphere?
+- [ ] Targeted scoped semantic/lexical queries run for remaining evidentiary gaps?
+- [ ] All `completed` items have anchored `[#ID | YYYY-MM-DD]` evidence in `--notes`; all `no_data` items have audit notes?
+- [ ] `python3 project/scripts/checklist.py --check -C <chat_id>` exits 0?
+- [ ] Rule 01 epistemic checks satisfied (N-5..N+5 audit, speaker disambiguation, `[#ID | YYYY-MM-DD]` grounding, `no_data` spheres omitted without placeholders)?
