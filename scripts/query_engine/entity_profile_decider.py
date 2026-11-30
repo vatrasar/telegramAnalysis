@@ -1,23 +1,46 @@
-"""System-1 Third-Party Entity Pre-Mapping and Grounding Decider.
+"""System-1 Third-Party Entity Full-Archive Scanner and Grounding Decider.
 
-Pre-maps candidate threads for a third-party entity using clean aliases,
-evaluating both:
-  - Module A: Biographical Factsheet (occupation, location, age/health markers, status)
-  - Module B: Relational Dynamic with Subject (relational depth 1-5, conflict axis, quote)
-Partitions verified threads into structured shard packages for entity-shard-auditor subagents.
+Scans ALL threads of a chat via OpenRouter Decisions API (no FTS5/metadata pre-filter
+that could miss indirect references, pronouns, or aliases), evaluating:
+  - Presence probability (`is_entity_present` >= 0.45) with negative boundaries
+  - Module A: Biographical Salience (`biographical_salience`, score 0-4)
+  - Module B: Relational Depth (`relational_depth`, score 0-4)
+For multi-entity queues (`--entity-profile-queue`), runs a fast parallel multi-entity
+System-1 presence sweep across all threads first, then scores only matched threads.
 """
 
 import json
-import re
 import sqlite3
 import time
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 from common.config import load_config, get_api_key
-from .sharding import _extract_clean_aliases, find_entity_threads
+from .sharding import _extract_clean_aliases
+from .entity_profile_data import (
+    _extract_negative_boundaries,
+    _load_entity_metadata,
+    _load_thread_transcripts,
+    _format_transcript,
+)
+from .entity_profile_formatters import (
+    print_entity_profile_map_report,
+    print_entity_profile_queue_report,
+)
+
+DEFAULT_CONCURRENCY = 6
+MULTI_ENTITY_CHUNK_SIZE = 25
+
+
+def _resolve_triage_model(cfg: Dict[str, Any]) -> str:
+    """Resolve mandatory System-1 decider model from config without silent fallbacks."""
+    model = (cfg.get("triage_model") or "").strip()
+    if not model:
+        raise ValueError("Missing 'triage_model' in config/embeddings_config.json.")
+    return model
 
 
 def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 5) -> Dict[str, Any]:
@@ -46,46 +69,56 @@ def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int 
                 time.sleep(1.2 ** attempt)
                 continue
             raise e
-    return {}
+    raise RuntimeError(f"OpenRouter Decisions API failed after {max_retries} attempts.")
 
 
 def evaluate_entity_thread_system1(
-    conn: sqlite3.Connection,
+    conn: Optional[sqlite3.Connection],
     chat_id: str,
     thread_id: str,
     entity_name: str,
     aliases: Set[str],
     api_key: str,
     model: str,
-    min_salience: float = 0.8
+    min_salience: float = 0.8,
+    role: str = "",
+    negative_boundaries: Optional[List[str]] = None,
+    rows: Optional[List[Tuple[Any, ...]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate a candidate thread for an entity using System-1 dual-gate filtering.
-    
-    Evaluates:
-      1. is_entity_present (calibrated probability)
-      2. relational_depth (score 0-4: psychological / interpersonal stakes)
-      3. biographical_salience (score 0-4: persistent life milestones vs daily noise)
-    
-    A thread is qualified only if:
+    """Evaluate a thread for an entity using System-1 dual-gate filtering.
+
+    A thread qualifies only if:
       P(is_entity_present) >= 0.45 AND max(relational_depth, biographical_salience) >= min_salience
     """
-    cur = conn.cursor()
-    cur.execute("""
-    SELECT id, date, sender, text FROM messages
-    WHERE chat_id = ? AND thread_id = ?
-    ORDER BY date ASC LIMIT 80;
-    """, (chat_id, thread_id))
-    rows = cur.fetchall()
+    if rows is None:
+        if conn is None:
+            return None
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT id, date, sender, text FROM messages
+            WHERE chat_id = ? AND thread_id = ?
+            ORDER BY date ASC LIMIT 80;
+            """,
+            (chat_id, thread_id),
+        )
+        rows = cur.fetchall()
     if not rows:
         return None
 
-    transcript_lines = [f"[#{r[0]} | {r[1]} | {r[2]}]: {r[3][:250]}" for r in rows if r[3]]
-    state_text = "\n".join(transcript_lines)[:24000]
+    state_text = _format_transcript(rows)
+    alias_str = ", ".join([f"'{a}'" for a in sorted(aliases) if len(a) >= 2])
+    header_parts = [f"TARGET ENTITY: '{entity_name}'"]
+    if role:
+        header_parts.append(f"Verified Role: {role}")
+    if alias_str:
+        header_parts.append(f"Known Aliases/Patterns: {alias_str}")
+    if negative_boundaries:
+        header_parts.append(f"Negative Boundaries (DO NOT conflate): {'; '.join(negative_boundaries)}")
 
-    alias_str = ", ".join([f"'{a}'" for a in aliases if len(a) >= 2])
     state_payload = (
-        f"TARGET ENTITY: '{entity_name}' (Known Aliases/Patterns: {alias_str})\n\n"
-        f"CONVERSATION TRANSCRIPT (Thread {thread_id}):\n{state_text}"
+        " | ".join(header_parts)
+        + f"\n\nCONVERSATION TRANSCRIPT (Thread {thread_id}):\n{state_text}"
     )
 
     payload = {
@@ -94,11 +127,18 @@ def evaluate_entity_thread_system1(
         "questions": {
             "is_entity_present": {
                 "type": "noul",
-                "instructions": f"Is target entity '{entity_name}' or their relationship with the subject discussed or present in this exchange?"
+                "instructions": (
+                    f"Is target entity '{entity_name}' (including indirect references, pronouns, or role mentions, "
+                    "while respecting any Negative Boundaries) discussed or present in this exchange?"
+                )
             },
             "relational_depth": {
                 "type": "score",
-                "instructions": "Rate the psychological and interpersonal salience of this entity to the subject (0: passing mention/tangential, 2: personal interaction/disclosure, 4: pivotal turning point/trauma/major conflict).",
+                "instructions": (
+                    "Rate the psychological and interpersonal salience of this entity to the subject "
+                    "(0: passing mention/tangential, 2: personal interaction/disclosure, "
+                    "4: pivotal turning point/trauma/major conflict)."
+                ),
                 "criteria": [
                     "Passing mention / tangential reference / casual background presence",
                     "Casual discussion or minor anecdote without emotional stakes",
@@ -109,7 +149,10 @@ def evaluate_entity_thread_system1(
             },
             "biographical_salience": {
                 "type": "score",
-                "instructions": f"Rate whether this thread reveals substantive biographical facts, life milestones, health, or socio-economic circumstances of '{entity_name}'.",
+                "instructions": (
+                    f"Rate whether this thread reveals substantive biographical facts, life milestones, "
+                    f"health, or socio-economic circumstances of '{entity_name}'."
+                ),
                 "criteria": [
                     "Pure daily noise, trivial routine chores, or passing greetings",
                     "Minor habit, hobby, or temporary mundane detail",
@@ -123,19 +166,16 @@ def evaluate_entity_thread_system1(
 
     res = _call_decisions_api(payload, api_key)
     decisions = res.get("decisions") or res.get("answers") or {}
-    
-    # Extract calibrated probability and rubric scores
+
     present_data = decisions.get("is_entity_present", {})
     p_present = float(present_data.get("probability", present_data.get("noul", 0.0)))
     rel_score = float(decisions.get("relational_depth", {}).get("score", 0.0))
     bio_score = float(decisions.get("biographical_salience", {}).get("score", 0.0))
     max_salience = max(rel_score, bio_score)
 
-    # Dual-gate filter: must be verified present AND exceed minimum salience threshold
     if p_present < 0.45 or max_salience < min_salience:
         return None
 
-    # Find earliest dialogue mention preview for reporting
     quote_preview = ""
     for r in rows:
         msg_text = r[3] or ""
@@ -144,7 +184,7 @@ def evaluate_entity_thread_system1(
             quote_preview = f"[#{r[0]} | {r[1]}]: {msg_text[:120].strip()}"
             break
     if not quote_preview and rows:
-        quote_preview = f"[#{rows[0][0]} | {rows[0][1]}]: {rows[0][3][:120].strip()}"
+        quote_preview = f"[#{rows[0][0]} | {rows[0][1]}]: {(rows[0][3] or '')[:120].strip()}"
 
     def _extract_locate_text(key: str) -> str:
         obj = decisions.get(key)
@@ -168,49 +208,130 @@ def evaluate_entity_thread_system1(
     }
 
 
+def _sweep_all_threads_multi_entity_system1(
+    transcripts: List[Tuple[str, List[Tuple[Any, ...]]]],
+    entity_specs: List[Dict[str, Any]],
+    api_key: str,
+    model: str,
+    concurrency: int = DEFAULT_CONCURRENCY,
+) -> Dict[str, List[str]]:
+    """Pass-1 full-archive System-1 sweep: test all entities per thread in parallel."""
+    hits_by_entity: Dict[str, List[str]] = {e["name"]: [] for e in entity_specs}
+    if not transcripts or not entity_specs:
+        return hits_by_entity
+
+    chunks = [
+        entity_specs[i : i + MULTI_ENTITY_CHUNK_SIZE]
+        for i in range(0, len(entity_specs), MULTI_ENTITY_CHUNK_SIZE)
+    ]
+
+    def _eval_chunk(tid: str, rows: List[Tuple[Any, ...]], chunk: List[Dict[str, Any]]) -> Tuple[str, List[str]]:
+        dir_lines = []
+        questions: Dict[str, Any] = {}
+        for idx, spec in enumerate(chunk):
+            alias_s = ", ".join(sorted(spec["aliases"]))
+            bounds_s = f" | Boundaries: {'; '.join(spec['boundaries'])}" if spec["boundaries"] else ""
+            dir_lines.append(f"- e_{idx}: '{spec['name']}' (Role: {spec['role'] or 'unknown'} | Aliases: {alias_s}{bounds_s})")
+            questions[f"e_{idx}"] = {
+                "type": "noul",
+                "instructions": (
+                    f"Is entity '{spec['name']}' (Role: {spec['role'] or 'unknown'}, including indirect/pronoun "
+                    "references while respecting any Boundaries) discussed or present in this thread?"
+                ),
+            }
+
+        state_payload = (
+            "REGISTERED ENTITIES DIRECTORY:\n"
+            + "\n".join(dir_lines)
+            + f"\n\nCONVERSATION TRANSCRIPT (Thread {tid}):\n{_format_transcript(rows)}"
+        )
+        res = _call_decisions_api({"model": model, "state": state_payload, "questions": questions}, api_key)
+        decisions = res.get("decisions") or res.get("answers") or {}
+        matched: List[str] = []
+        for idx, spec in enumerate(chunk):
+            ans = decisions.get(f"e_{idx}", {})
+            prob = float(ans.get("probability", ans.get("noul", 0.0)))
+            if prob >= 0.45:
+                matched.append(spec["name"])
+        return tid, matched
+
+    tasks = [(tid, rows, chunk) for tid, rows in transcripts for chunk in chunks]
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as executor:
+        futures = [executor.submit(_eval_chunk, tid, rows, chunk) for tid, rows, chunk in tasks]
+        for fut in as_completed(futures):
+            tid, matched_names = fut.result()
+            for name in matched_names:
+                hits_by_entity[name].append(tid)
+
+    # Preserve chronological order matching `transcripts`
+    order_idx = {tid: i for i, (tid, _) in enumerate(transcripts)}
+    for name in hits_by_entity:
+        hits_by_entity[name] = sorted(set(hits_by_entity[name]), key=lambda t: order_idx.get(t, 0))
+    return hits_by_entity
+
+
 def map_entity_profile_system1(
     conn: sqlite3.Connection,
     chat_id: str,
     entity_name: str,
     batch_size: int = 15,
-    min_salience: float = 0.8
+    min_salience: float = 0.8,
+    concurrency: int = DEFAULT_CONCURRENCY,
+    candidate_thread_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Execute complete automated System-1 entity thread pre-mapping and dual-gate filtering."""
+    """Execute full-archive System-1 entity thread scanning and dual-gate filtering.
+
+    When `candidate_thread_ids` is None (default), scans EVERY thread in `chat_id`
+    via System 1 in parallel without FTS5 or metadata pre-filtering.
+    """
     cfg = load_config()
     api_key = get_api_key(cfg)
-    model = (
-        cfg.get("triage_model")
-        or cfg.get("models", {}).get("system1_decider")
-        or "~perplexity/pplx-decider-latest"
-    )
+    model = _resolve_triage_model(cfg)
 
     aliases = _extract_clean_aliases(conn, chat_id, entity_name)
-    raw_threads = find_entity_threads(conn, chat_id, entity_name)
+    role, boundaries = _load_entity_metadata(conn, chat_id, entity_name)
+    transcripts = _load_thread_transcripts(conn, chat_id, thread_ids=candidate_thread_ids)
 
     evaluated_threads: List[Dict[str, Any]] = []
-    bio_accum = {"occupations": set(), "locations": set(), "markers": set()}
+    bio_accum: Dict[str, Set[str]] = {"occupations": set(), "locations": set(), "markers": set()}
 
-    for t_item in raw_threads:
-        tid = t_item.get("thread_id") if isinstance(t_item, dict) else str(t_item)
-        eval_res = evaluate_entity_thread_system1(
-            conn, chat_id, tid, entity_name, aliases, api_key, model, min_salience=min_salience
-        )
-        time.sleep(0.8)
-        if eval_res:
-            evaluated_threads.append(eval_res)
-            bio = eval_res["module_a_bio"]
-            if bio["occupation"]: bio_accum["occupations"].add(bio["occupation"])
-            if bio["location"]: bio_accum["locations"].add(bio["location"])
-            if bio["markers"]: bio_accum["markers"].add(bio["markers"])
+    if transcripts:
+        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as executor:
+            futures = [
+                executor.submit(
+                    evaluate_entity_thread_system1,
+                    None,
+                    chat_id,
+                    tid,
+                    entity_name,
+                    aliases,
+                    api_key,
+                    model,
+                    min_salience,
+                    role,
+                    boundaries,
+                    rows,
+                )
+                for tid, rows in transcripts
+            ]
+            for fut in as_completed(futures):
+                eval_res = fut.result()
+                if eval_res:
+                    evaluated_threads.append(eval_res)
+                    bio = eval_res["module_a_bio"]
+                    if bio["occupation"]:
+                        bio_accum["occupations"].add(bio["occupation"])
+                    if bio["location"]:
+                        bio_accum["locations"].add(bio["location"])
+                    if bio["markers"]:
+                        bio_accum["markers"].add(bio["markers"])
 
-    # Sort threads descending by max_salience (primary) and relational_depth (secondary)
     sorted_threads = sorted(
         evaluated_threads,
         key=lambda x: (x.get("max_salience", 0.0), x.get("relational_depth", 0.0)),
-        reverse=True
+        reverse=True,
     )
 
-    # Shard packaging if thread volume exceeds batch_size
     shards = []
     if len(sorted_threads) > batch_size:
         for i in range(0, len(sorted_threads), batch_size):
@@ -219,90 +340,37 @@ def map_entity_profile_system1(
                 "shard_id": (i // batch_size) + 1,
                 "thread_ids": [t["thread_id"] for t in chunk],
                 "avg_salience": round(sum(t.get("max_salience", 0.0) for t in chunk) / len(chunk), 2),
-                "avg_depth": round(sum(t.get("relational_depth", 0.0) for t in chunk) / len(chunk), 2)
+                "avg_depth": round(sum(t.get("relational_depth", 0.0) for t in chunk) / len(chunk), 2),
             })
 
     return {
         "chat_id": chat_id,
         "entity_name": entity_name,
         "aliases": sorted(list(aliases)),
-        "total_candidates_scanned": len(raw_threads),
+        "scan_mode": "full_archive_system1" if candidate_thread_ids is None else "pre_screened_system1",
+        "total_candidates_scanned": len(transcripts),
         "total_threads_found": len(sorted_threads),
         "min_salience_threshold": min_salience,
         "module_a_factsheet": {
             "occupations": list(bio_accum["occupations"]),
             "locations": list(bio_accum["locations"]),
-            "biographical_markers": list(bio_accum["markers"])
+            "biographical_markers": list(bio_accum["markers"]),
         },
         "threads": sorted_threads,
         "shards": shards,
         "sharding_recommended": len(sorted_threads) > batch_size,
-        "generated_at": datetime.now(timezone.utc).isoformat()
+        "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-
-
-def print_entity_profile_map_report(profile_map: Dict[str, Any]) -> None:
-    """Print readable terminal report of entity pre-mapping and dual-gate salience filtering."""
-    entity = profile_map["entity_name"]
-    min_sal = profile_map.get("min_salience_threshold", 0.8)
-    print("\n" + "=" * 95)
-    print(f"🎯 SYSTEM-1 ENTITY PRE-MAPPING & GROUNDING: {entity.upper()} [Chat: {profile_map['chat_id']}]")
-    print("=" * 95)
-    print(f"Aliases / Search Patterns:   {', '.join(profile_map['aliases'])}")
-    print(f"Total Candidates Scanned:    {profile_map.get('total_candidates_scanned', profile_map.get('total_threads_found', 0))}")
-    print(f"Verified Salient Threads:    {profile_map['total_threads_found']} (Threshold >= {min_sal})")
-    print("-" * 95)
-
-    print("📋 MODULE A: BIOGRAPHICAL FACTSHEET (GROUNDING)")
-    bio = profile_map.get("module_a_factsheet", {})
-    occ = ", ".join(bio.get("occupations", [])) or "None detected"
-    loc = ", ".join(bio.get("locations", [])) or "None detected"
-    mar = ", ".join(bio.get("biographical_markers", [])) or "None detected"
-    print(f"  • Occupation / Work: {occ}")
-    print(f"  • Location / Origin: {loc}")
-    print(f"  • Traits / Markers:  {mar}")
-    print("-" * 95)
-
-    print("🔍 MODULE B: VERIFIED RELATIONAL & BIOGRAPHICAL THREADS (SORTED BY SALIENCE)")
-    print(f"{'Thread ID':<24} | {'RelDepth':<8} | {'BioSal':<7} | {'MaxSal':<7} | {'Conf':<5} | {'Preview'}")
-    print("-" * 95)
-    for t in profile_map.get("threads", []):
-        tid = t["thread_id"]
-        rel = f"{t.get('relational_depth', 0.0):.1f}"
-        bio = f"{t.get('biographical_salience', 0.0):.1f}"
-        mx = f"{t.get('max_salience', 0.0):.1f}"
-        conf = f"{t.get('confidence', 0.0):.2f}"
-        q = (t.get("quote_preview") or "").replace("\n", " ")
-        if len(q) > 38:
-            q = q[:35] + "..."
-        print(f"{tid:<24} | {rel:<8} | {bio:<7} | {mx:<7} | {conf:<5} | {q}")
-
-    shards = profile_map.get("shards", [])
-    if shards:
-        print("-" * 95)
-        print(f"📦 RECOMMENDED SHARD PACKAGES FOR 'entity-shard-auditor' ({len(shards)} shards):")
-        for s in shards:
-            tids = ", ".join(s["thread_ids"])
-            avg_s = s.get("avg_salience", s.get("avg_depth", 0.0))
-            print(f"  • Shard {s['shard_id']} (Avg Salience: {avg_s}): {tids}")
-
-    print("=" * 95 + "\n")
-
-
-def _extract_negative_boundaries(notes: Optional[str]) -> List[str]:
-    """Extract 'NOT <Other>' disambiguation boundaries from entity notes."""
-    if not notes:
-        return []
-    return re.findall(r"NOT\s+[^;(]+", notes)
 
 
 def build_entity_profile_queue(
     conn: sqlite3.Connection,
     chat_id: str,
     batch_size: int = 15,
-    min_salience: float = 0.8
+    min_salience: float = 0.8,
+    concurrency: int = DEFAULT_CONCURRENCY,
 ) -> Dict[str, Any]:
-    """Batch pre-map all registered third-party entities into a compact Phase B dispatch queue."""
+    """Batch full-archive System-1 scan of all registered third-party entities into a Phase B queue."""
     cur = conn.cursor()
     cur.execute(
         """
@@ -315,11 +383,48 @@ def build_entity_profile_queue(
     )
     rows = cur.fetchall()
 
+    hits_by_entity: Optional[Dict[str, List[str]]] = None
+    if len(rows) > 1:
+        cfg = load_config()
+        api_key = get_api_key(cfg)
+        model = _resolve_triage_model(cfg)
+        transcripts = _load_thread_transcripts(conn, chat_id)
+        entity_specs = [
+            {
+                "name": name,
+                "role": (role or "").strip(),
+                "aliases": _extract_clean_aliases(conn, chat_id, name),
+                "boundaries": _extract_negative_boundaries(notes),
+            }
+            for _, name, role, notes in rows
+        ]
+        hits_by_entity = _sweep_all_threads_multi_entity_system1(
+            transcripts, entity_specs, api_key, model, concurrency=concurrency
+        )
+
     queue: List[Dict[str, Any]] = []
     for entity_id, name, role, notes in rows:
-        pm = map_entity_profile_system1(
-            conn, chat_id, name, batch_size=batch_size, min_salience=min_salience
-        )
+        if hits_by_entity is not None:
+            matched_tids = hits_by_entity.get(name, [])
+            if matched_tids:
+                pm = map_entity_profile_system1(
+                    conn,
+                    chat_id,
+                    name,
+                    batch_size=batch_size,
+                    min_salience=min_salience,
+                    concurrency=concurrency,
+                    candidate_thread_ids=matched_tids,
+                )
+            else:
+                pm = {
+                    "aliases": sorted(list(_extract_clean_aliases(conn, chat_id, name))),
+                    "threads": [],
+                }
+        else:
+            pm = map_entity_profile_system1(
+                conn, chat_id, name, batch_size=batch_size, min_salience=min_salience
+            )
         tids = [t["thread_id"] for t in pm.get("threads", [])]
         queue.append({
             "entity_id": entity_id,
@@ -337,19 +442,3 @@ def build_entity_profile_queue(
         "entity_count": len(queue),
         "queue": queue,
     }
-
-
-def print_entity_profile_queue_report(queue_data: Dict[str, Any]) -> None:
-    """Print a compact Phase B dispatch queue table for entity-supervisor."""
-    items = queue_data.get("queue", [])
-    print(f"\n📋 PHASE B SALIENCE QUEUE [Chat: {queue_data['chat_id']} | Entities: {len(items)} | MinSalience: {queue_data.get('min_salience_threshold', 0.8)}]")
-    print("-" * 100)
-    if not items:
-        print("  (No registered third-party entities found.)")
-    for item in items:
-        tids = ", ".join(item["salient_thread_ids"]) if item["salient_thread_ids"] else "NONE"
-        aliases = ", ".join(item["aliases"]) if item["aliases"] else "-"
-        bounds = "; ".join(item["negative_boundaries"]) if item["negative_boundaries"] else "None"
-        print(f"• {item['name']} [id={item['entity_id']} | role={item['role']}] -> {item['salient_count']} salient threads: [{tids}]")
-        print(f"  aliases: [{aliases}] | boundaries: {bounds}")
-    print("-" * 100 + "\n")
