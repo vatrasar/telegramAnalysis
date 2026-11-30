@@ -200,6 +200,77 @@ def extract_subagent_conversations(
                 "created_at": step.get("created_at")
             })
 
+    wf_invocations = extract_workflow_conversations(steps)
+    seen_ids = {inv["conversation_id"].lower() for inv in invocations if inv.get("conversation_id")}
+    for wf in wf_invocations:
+        cid = (wf.get("conversation_id") or "").lower()
+        if cid and cid not in seen_ids:
+            seen_ids.add(cid)
+            invocations.append(wf)
+
+    return invocations
+
+
+_WORKFLOW_AGENT_RE = re.compile(
+    r'^\s*-\s*\[agent:([^\]]+)\]\s+(.+?):\s+(?:done|failed|error|running|cancelled)[^\(\n]*'
+    r'\(([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\)',
+    re.IGNORECASE | re.MULTILINE,
+)
+_WORKFLOW_LOG_URI_RE = re.compile(
+    r'file://([^\s"\'<>]+(?:/tasks/task-\d+\.log|/steps/\d+/output\.txt))'
+)
+
+
+def extract_workflow_conversations(
+    steps: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Extract child agent conversations spawned by `run_workflow` steps or logs."""
+    has_workflow = any(
+        tc.get("name") == "run_workflow"
+        for s in steps
+        for tc in s.get("tool_calls", [])
+    )
+    invocations: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    read_files: Set[str] = set()
+
+    for i, step in enumerate(steps):
+        content = str(step.get("content", ""))
+        if not has_workflow and "[agent:" not in content:
+            continue
+
+        texts: List[str] = []
+        if "[agent:" in content:
+            texts.append(content)
+
+        if has_workflow:
+            for path in _WORKFLOW_LOG_URI_RE.findall(content):
+                if path in read_files or not os.path.isfile(path):
+                    continue
+                read_files.add(path)
+                try:
+                    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                        texts.append(f.read())
+                except OSError:
+                    continue
+
+        step_idx = step.get("step_index", i)
+        created_at = step.get("created_at")
+        for blob in texts:
+            for type_name, role, cid in _WORKFLOW_AGENT_RE.findall(blob):
+                cid_low = cid.lower()
+                if cid_low in seen_ids:
+                    continue
+                seen_ids.add(cid_low)
+                invocations.append({
+                    "step_index": step_idx,
+                    "role": role.strip(),
+                    "type_name": type_name.strip(),
+                    "model": "",
+                    "conversation_id": cid,
+                    "created_at": created_at,
+                })
+
     return invocations
 
 
@@ -309,7 +380,8 @@ def parse_agent_tree(
             )
             child_tree["role"] = inv.get("role")
             child_tree["type_name"] = inv.get("type_name")
-            child_tree["model"] = inv.get("model")
+            inferred_model = next((s.get("model") for s in child_tree.get("steps", []) if s.get("model")), "")
+            child_tree["model"] = inv.get("model") or inferred_model
             child_tree["invoked_at_step"] = inv.get("step_index")
             node["children"].append(child_tree)
 
