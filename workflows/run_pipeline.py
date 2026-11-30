@@ -141,8 +141,8 @@ if thread_cnt == 0:
     raise RuntimeError(f"Chat {CHAT_ID} has 0 segmented threads. Run db_builder.py first.")
 log(f"📂 Target: `{CHAT_ID}` ({SUBJECT}) · {msg_cnt:,} messages · {thread_cnt:,} threads [{fmt_time(t_s)}]")
 
-SECTIONS_DIR = Path(f"reports/{CHAT_ID}_sections")
-ENTITIES_DIR = Path(f"reports/{CHAT_ID}_entities")
+SECTIONS_DIR = Path(f"reports/{CHAT_ID}_sections").resolve()
+ENTITIES_DIR = Path(f"reports/{CHAT_ID}_entities").resolve()
 SECTIONS_DIR.mkdir(parents=True, exist_ok=True)
 ENTITIES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -236,7 +236,7 @@ log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merg
 dyad_task = agent(
     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
     f"Run `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, "
-    f"write `reports/{CHAT_ID}_entities/Interlocutor_Dyad.md`, persist macro-behavioral facts to SQLite, and return JSON receipt.",
+    f"write `{ENTITIES_DIR}/Interlocutor_Dyad.md`, persist macro-behavioral facts to SQLite, and return JSON receipt.",
     RECEIPT_SCHEMA,
     role=f"Interlocutor Dyad Profiler - {CHAT_ID}",
     type_name="interlocutor-dyad-profiler",
@@ -248,7 +248,7 @@ def make_profiler_agent(batch: Dict[str, Any]):
     prompt = (
         f"Deep-profile assigned entity batch `{bname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
         f"ENTITIES & PRE-MAPPED THREADS:\n{json.dumps(batch['entities'], ensure_ascii=False, indent=1)}\n"
-        f"Write 1 separate dossier per entity at `reports/{CHAT_ID}_entities/<Entity_Name>.md`, "
+        f"Write 1 separate dossier per entity at `{ENTITIES_DIR}/<Entity_Name>.md` (use underscore `_` instead of spaces/apostrophes in filename), "
         "update `--update-entity-notes`, persist atomic facts to `discovered_facts`, and return JSON receipt."
     )
     return agent(prompt, RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
@@ -290,7 +290,7 @@ def make_sphere_agent(sp: Tuple[str, str, str]):
         f"1. Pull `--facts-for-sphere {letter}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
         f"2. Audit assigned threads via `-ts <tids> --sphere {letter}` (adaptive scaling U<=20 vs U>20).\n"
         f"3. Stage any unmapped third parties via `--stage-entity`; persist atomic facts via `--record-facts-batch`; update `checklist.py` (`completed` or `--batch-update ... --set-status no_data`).\n"
-        f"4. If any criteria are `completed`, draft `reports/{CHAT_ID}_sections/03_{letter.lower()}_{slug}.md` in Polish (omit `no_data` items; skip file only if 100% `no_data`).\n"
+        f"4. If any criteria are `completed`, draft `{SECTIONS_DIR}/03_{letter.lower()}_{slug}.md` in Polish (omit `no_data` items; skip file only if 100% `no_data`).\n"
         "Return compact JSON receipt."
     )
     return agent(prompt, RECEIPT_SCHEMA, role=f"Life Sphere {letter} ({slug})", type_name="life-sphere-investigator")
@@ -417,7 +417,7 @@ for cs in custom_sections:
 
 async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]:
     fname, desc, run_audit = spec
-    out_path = f"reports/{CHAT_ID}_sections/{fname}"
+    out_path = f"{SECTIONS_DIR}/{fname}"
     drafter = agent(role=f"Chapter Drafter - {fname}", type_name="chapter-drafter")
     res = await drafter(
         f"Draft `{out_path}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
@@ -448,7 +448,7 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
 
 
 portrait_task = agent(
-    f"Generate `reports/{CHAT_ID}_sections/08_portrait_prompt.md` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) "
+    f"Generate `{SECTIONS_DIR}/08_portrait_prompt.md` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) "
     "using `portrait_context.py` adaptive retrieval and an English painterly image-generation prompt. Return JSON receipt.",
     RECEIPT_SCHEMA,
     role="Symbolic Portrait Prompter",
@@ -461,15 +461,15 @@ portrait_res = await portrait_task
 
 log("▸ Running Dossier Editor (synthesizing `07_matrix.md` + final Editorial QA)...")
 editor_res = await agent(
-    f"Synthesize `reports/{CHAT_ID}_sections/07_matrix.md` and run final Editorial QA across "
-    f"`reports/{CHAT_ID}_sections/` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`). Return structured JSON.",
+    f"Synthesize `{SECTIONS_DIR}/07_matrix.md` and run final Editorial QA across "
+    f"`{SECTIONS_DIR}/` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`). Return structured JSON.",
     EDITOR_SCHEMA,
     role="Dossier Editor & QA",
     type_name="dossier-editor",
 )
 log(f"▸ Editorial QA: {'✅ PASSED' if editor_res['qa_passed'] else '⚠️ ISSUES FLAGGED'} · fixes applied: {len(editor_res.get('fixes_made', []))}")
 
-final_report = f"reports/{CHAT_ID}_personality_analysis.md"
+final_report = str(Path(f"reports/{CHAT_ID}_personality_analysis.md").resolve())
 run_cli([
     "python3", "project/scripts/assemble_report.py",
     "--sections-dir", str(SECTIONS_DIR),
@@ -487,7 +487,7 @@ summary = {
     "chat_id": CHAT_ID,
     "subject": SUBJECT,
     "final_report": final_report,
-    "drafted_chapters": [r["file"] for r in draft_results] + [editor_res["matrix_file"], f"reports/{CHAT_ID}_sections/08_portrait_prompt.md"],
+    "drafted_chapters": [r["file"] for r in draft_results] + [editor_res["matrix_file"], f"{SECTIONS_DIR}/08_portrait_prompt.md"],
     "qa_passed": editor_res["qa_passed"],
     "attachment_style": editor_res["attachment_style"],
     "ocean_summary": editor_res["ocean_summary"],
