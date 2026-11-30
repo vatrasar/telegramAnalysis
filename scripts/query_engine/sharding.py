@@ -102,100 +102,17 @@ def _match_candidate_mention(mention: str, entity_name: str, aliases: Set[str]) 
 
 
 def find_entity_threads(conn: sqlite3.Connection, chat_id: str, entity_name: str) -> List[Dict[str, Any]]:
-    """Find all threads associated with an entity name or alias, sorted chronologically."""
-    cur = conn.cursor()
-    aliases = _extract_clean_aliases(conn, chat_id, entity_name)
+    """Find all threads where an entity is present via full-archive System-1 scan, sorted chronologically."""
+    from .entity_profile_decider import map_entity_profile_system1
 
-    thread_ids = set()
-
-    # 1. Check thread_triage candidate_entities (parsed per candidate)
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")
-    if cur.fetchone()[0] > 0:
-        cur.execute(
-            "SELECT thread_id, candidate_entities FROM thread_triage WHERE chat_id = ? AND candidate_entities IS NOT NULL",
-            (chat_id,)
-        )
-        for tid, cand in cur.fetchall():
-            try:
-                cand_list = json.loads(cand)
-                if isinstance(cand_list, list):
-                    for c in cand_list:
-                        m = c.get("mention", "") if isinstance(c, dict) else str(c)
-                        if _match_candidate_mention(m, entity_name, aliases):
-                            thread_ids.add(tid)
-                            break
-            except Exception:
-                cand_lower = cand.lower()
-                for a in aliases:
-                    if re.search(r"\b" + re.escape(a.lower()) + r"\b", cand_lower):
-                        thread_ids.add(tid)
-                        break
-
-    # 2. Check inspected_threads entities_detected
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
-    if cur.fetchone()[0] > 0:
-        cur.execute(
-            "SELECT thread_id, entities_detected FROM inspected_threads WHERE chat_id = ? AND entities_detected IS NOT NULL",
-            (chat_id,)
-        )
-        for tid, ents in cur.fetchall():
-            ents_lower = ents.lower()
-            for a in aliases:
-                if re.search(r"\b" + re.escape(a.lower()) + r"\b", ents_lower):
-                    thread_ids.add(tid)
-                    break
-
-    # 3. Check chat_facts
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_facts';")
-    if cur.fetchone()[0] > 0:
-        cur.execute("""
-        SELECT DISTINCT fact_thread FROM chat_facts
-        WHERE chat_id = ? AND fact_thread IS NOT NULL AND (
-            lower(entity_name) = lower(?) OR lower(fact_text) LIKE ? OR lower(quote) LIKE ?
-        )
-        """, (chat_id, entity_name, f"%{entity_name.lower()}%", f"%{entity_name.lower()}%"))
-        for row in cur.fetchall():
-            if row[0]:
-                thread_ids.add(row[0])
-
-    # 4. Check if entity is a chat participant / interlocutor
-    cur.execute("""
-    SELECT DISTINCT thread_id FROM threads
-    WHERE chat_id = ? AND (lower(participants) LIKE ? OR lower(initiator) LIKE ?)
-    """, (chat_id, f"%{entity_name.lower().strip()}%", f"%{entity_name.lower().strip()}%"))
-    for row in cur.fetchall():
-        if row[0]:
-            thread_ids.add(row[0])
-
-    # 5. Check FTS for entity mentions in text
-    clean_q = "".join(c if c.isalnum() or c.isspace() else " " for c in entity_name).strip()
-    if clean_q:
-        fts_term = f'"{clean_q}"'
-        try:
-            cur.execute("""
-            SELECT DISTINCT thread_id FROM messages_fts
-            WHERE chat_id = ? AND messages_fts MATCH ?
-            LIMIT 100
-            """, (chat_id, fts_term))
-            for row in cur.fetchall():
-                if row[0]:
-                    thread_ids.add(row[0])
-        except Exception:
-            pass
-
-    # 6. Automated System-1 verification sweep with negative boundaries
-    if thread_ids:
-        try:
-            from .entity_decider import filter_candidate_threads_system1
-            decisions = filter_candidate_threads_system1(conn, chat_id, entity_name, list(thread_ids))
-            if decisions:
-                thread_ids = {tid for tid in thread_ids if decisions.get(tid, {}).get("is_present", True)}
-        except Exception:
-            pass
-
+    profile_map = map_entity_profile_system1(
+        conn, chat_id, entity_name, min_salience=0.0
+    )
+    thread_ids = [t["thread_id"] for t in profile_map.get("threads", [])]
     if not thread_ids:
         return []
 
+    cur = conn.cursor()
     placeholders = ",".join("?" for _ in thread_ids)
     sql = f"""
     SELECT thread_id, start_date, end_date, message_count, initiator
@@ -203,7 +120,7 @@ def find_entity_threads(conn: sqlite3.Connection, chat_id: str, entity_name: str
     WHERE chat_id = ? AND thread_id IN ({placeholders})
     ORDER BY start_date ASC
     """
-    cur.execute(sql, [chat_id] + list(thread_ids))
+    cur.execute(sql, [chat_id] + thread_ids)
     rows = cur.fetchall()
     return [
         {
