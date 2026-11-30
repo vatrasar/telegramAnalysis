@@ -32,7 +32,7 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
   python3 project/scripts/query_chat.py -C <chat_id> --entities
   ```
   Attaching Person B's registered attribute to Person A in `--notes` = Knowledge-Base Poisoning & Epistemic Fraud]
-- [WARM-START (2000-token cap): use `sphere-supervisor` Phase B.2 context as foundation; !FORBID re-querying pinned names/roles; still audit all assigned System-1 triaged threads via `-ts <tids> --sphere <sphere_letter>` (escalate to `-t` only when needed). If truncated, query `query_chat.py --entities` or inspect `reports/<chat_id>_entities/`]
+- [WARM-START (2000-token cap): use `sphere-supervisor` Phase B.2 context as foundation; !FORBID re-querying pinned names/roles; still audit all assigned System-1 triaged threads via `-ts <tids> --sphere <sphere_letter>` (escalate to `-t` only when needed). If truncated, query `query_chat.py --entities` or `--entity-briefs`]
 - [CROSS-SPHERE-SERENDIPITY: out-of-scope high-salience evidence => capture with `[#ID | YYYY-MM-DD]` and report to `sphere-supervisor` under `### Serendipitous Cross-Sphere Findings`]
 - [TRUNCATION-GUARD (1,500-char CLI limit): message shows `[⚠️ WIADOMOŚĆ UCIĘTA]` => REQUIRE full read before interpreting:
   ```bash

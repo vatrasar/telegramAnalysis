@@ -16,7 +16,7 @@ tools: [read_file, run_command]
 - [DEDUP: cross-reference all `--pending-entities` against `query_chat.py -C <chat_id> --entities`; consolidate aliases (e.g. "Dr. Sarah" / "pediatrician") into one canonical entity; preserve aliases in `--desc`]
 - [CARDINALITY: distinct people sharing a role (`K>=2`) => separate entities with distinguishing anchors (`Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Director"`; casual teasing/slurs (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
-- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `Interlocutor_Dyad.md` only (never include in third-party batches); !FORBID deep profiling for third parties exclusive to Interlocutor's private circle (exception: mutual acquaintances substantively tied to BOTH Subject & Interlocutor)]
+- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) only (never include in third-party batches); !FORBID deep profiling for third parties exclusive to Interlocutor's private circle (exception: mutual acquaintances substantively tied to BOTH Subject & Interlocutor)]
 - [PHASE-B-SALIENCE-GATE: qualify entity for `entity-deep-profiler` ONLY if >=1 holds:
   1. Core Family / Caregivers with real psychological/behavioral impact on Subject.
   2. Key Romantic Figures (ex-partners, current romantic interests, serious suitors).

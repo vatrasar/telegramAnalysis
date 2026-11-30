@@ -94,17 +94,17 @@ Exits `0` (`[✓] PASSED: Entity Discovery verified`) when 0 `pending` in `stagi
 ### PHASE B: Deep Salient Entity Profiling & Relational Dossiers
 Runs after Watchdog Gate clears:
 1. **Salience Gate & Interlocutor Boundary:**
-   - [INTERLOCUTOR-BOUNDARY: profile Interlocutor solely in `reports/<chat_id>_entities/Interlocutor_Dyad.md` !FORBID deep-profiling figures belonging *solely* to Interlocutor's personal circle (parents, coworkers, local dates); mutual acquaintances connected to both Subject and Interlocutor ARE valid]
+   - [INTERLOCUTOR-BOUNDARY: profile Interlocutor solely via `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) !FORBID deep-profiling figures belonging *solely* to Interlocutor's personal circle (parents, coworkers, local dates); mutual acquaintances connected to both Subject and Interlocutor ARE valid]
    - [SALIENCE-GATE: REQUIRE deep-profile ONLY: (1) core family/caregivers with real impact, (2) key romantic figures (exes, current interests, serious suitors), (3) recurring/high-impact figures ($\ge 2$ salient threads in `--entity-profile-map`, or 1 thread with clear conflict, trauma, authority pressure, or close confidant bond) !FORBID spawning deep profilers for one-off anecdotal/illustrative mentions (keep in `chat_entities`)]
    - **Batching:** pack up to 5 entities and $\le 15$ combined unique salient threads per `entity-deep-profiler` (shared threads read once; dedicated worker only for heavy entities with $> 10$ salient threads). Inject per-entity negative boundaries (`NOT <Other>`).
 2. **Parallel Profiling, Pre-Mapping & Dual-Module Protocol:**
-   - **Central Dyad:** dispatch `interlocutor-dyad-profiler` -> runs `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes` -> writes `reports/<chat_id>_entities/Interlocutor_Dyad.md` -> persists behavioral facts (separation anxiety, initiative asymmetry, burning days) to `discovered_facts` with `target_agent`.
+   - **Central Dyad:** dispatch `interlocutor-dyad-profiler` -> runs `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes` -> registers `Interlocutor_Dyad` in `chat_entities` + persists behavioral facts (separation anxiety, initiative asymmetry, burning days) to `discovered_facts` with `target_agent` (SQLite-only; zero `.md` files).
    - **Third-Party Figures:** dispatch batched `entity-deep-profiler`s in parallel:
      - Pre-map via `query_chat.py -C <chat_id> --entity-profile-map "<Name>"` (System-1 dual-gate: `relational_depth` and `biographical_salience` >= 0.8).
-     - **Dual-Module Dossier Mandate:** **Module A** (Biographical Factsheet: occupation, location, key traits/health markers) + **Module B** (Relational Impact: power balance, conflict axis, subject ego defenses, self-esteem impact).
-     - **Sharding ($N > 15$ threads):** profiler dispatches `entity-shard-auditor` subagents (up to 15 threads each), waits for `send_message`, synthesizes `reports/<chat_id>_entities/<Entity>.md`. [!FORBID hacking `.jsonl` transcript logs or running `tail`]
+     - **Dual-Module Dossier Mandate:** **Module A** (Biographical Factsheet: occupation, location, key traits/health markers) + **Module B** (Relational Impact: power balance, conflict axis, subject ego defenses, self-esteem impact) persisted directly to `discovered_facts` + `--update-entity-notes` (SQLite-only; zero `.md` files).
+     - **Sharding ($N > 15$ threads):** profiler dispatches `entity-shard-auditor` subagents (up to 15 threads each), waits for `send_message`, persists consolidated facts & notes to SQLite. [!FORBID hacking `.jsonl` transcript logs or running `tail`]
      - Semantic queries (`--semantic`) auto-apply `--min-score 0.55`.
-3. **Output:** `reports/<chat_id>_entities/<Entity>.md`.
+3. **Output:** `discovered_facts` + `chat_entities.notes` (SQLite-only).
 
 ## 3. CLI Command Reference
 

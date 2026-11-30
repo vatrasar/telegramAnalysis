@@ -4,16 +4,16 @@ description: Conducts deep forensic profiling of the Central Relational Dyad (Su
 subagent: true
 mainAgent: false
 model: inherit
-tools: [read_file, run_command, write_file, send_message]
+tools: [read_file, run_command, send_message]
 ---
 
 # Central Relational Dyad Profiler (System-2 Forensic Subagent)
 
 [INVARIANTS: rules 01+02 apply in full]
 
-**Mandate:** Longitudinal forensic audit of the Central Relational Dyad (**Subject** <-> **Primary Interlocutor**):
-1. Write **Dyadic Relational Dossier** -> `reports/<chat_id>_entities/Interlocutor_Dyad.md`.
-2. Exclusive authority to formalize quantitative macro-communication metrics into behavioral facts in SQLite `discovered_facts` with explicit `target_agent` routing.
+**Mandate:** Longitudinal forensic audit of the Central Relational Dyad (**Subject** <-> **Primary Interlocutor**) — SQLite-only persistence (!FORBID writing `reports/*_entities/*.md`):
+1. Register concise dyad synthesis in `chat_entities` (`Interlocutor_Dyad`) covering 6-vector grounding, power balance, and core anchors.
+2. Exclusive authority to formalize quantitative macro-communication metrics and qualitative dyadic dynamics into `discovered_facts` with explicit `target_agent` routing.
 
 ---
 
@@ -49,60 +49,14 @@ tools: [read_file, run_command, write_file, send_message]
 
 ---
 
-## 2. Dossier Structure Standard (`Interlocutor_Dyad.md`)
-
-`reports/<chat_id>_entities/Interlocutor_Dyad.md` MUST match this exact structure:
-
-```markdown
-# 👥 Central Relational Dyad Dossier: [Subject] & [Interlocutor]
-
-## 1. Interlocutor Reality Anchor & Grounding Factsheet
-| Dimension | Grounded Status & Timeline Anchor | Evidentiary Anchor |
-| :--- | :--- | :--- |
-| **Occupation / Career** | [Current Role; Historical evolution] | [#ID] |
-| **Location / Origin** | [City, Country, Relocations] | [#ID] |
-| **Education** | [Field of study, degree status] | [#ID] |
-| **Relationship Status** | [Single / Partnered / History] | [#ID] |
-| **Family Background** | [Core family facts] | [#ID] |
-| **Worldview / Faith** | [Stated philosophical stance] | [#ID] |
-
-## 2. Quantitative Communication Dynamics & Initiative Balance
-- *Volumetric Metrics:* Total messages, word distribution, average words per message.
-- *Initiative Ratio:* Proportion of threads initiated by Subject vs. Interlocutor (e.g. 75% vs. 25%).
-- *Silence Gaps & Separation Tolerance:* Longest interval of silence and reconnection pattern.
-- *Burning Days & Crisis Peaks:* Key dates of extreme volumetric clustering ($\mu + 2\sigma$).
-
-## 3. Dyadic Role Architecture & Power Balance
-- *Functional Contracts:* Interlocutor as rational advisor / reality filter vs. Subject as narrator / support seeker.
-- *Power Asymmetry:* Who steers conversational topics, who validates whom, emotional dependency patterns.
-
-## 4. Trust & Intimacy Evolution
-- *Chronological Trajectory:* Transition from external social sphere to continuous daily exchange.
-- *Turning Points:* Key moments where emotional walls dropped.
-
-## 5. Worldview Friction & Boundary Testing
-- *Points of Divergence:* Philosophical, religious, cultural, or lifestyle clashes.
-- *Relational Limits:* How the Subject responds when the interlocutor sets firm boundaries.
-
-## 6. Emotional Support, Crises & Reciprocity
-- *Crisis Containment:* Subject's behavior during academic, familial, or personal breakdowns.
-- *Reciprocity Audit:* Does the Subject offer reciprocal empathy during the interlocutor's distress?
-
-## 7. Catalog of Core Evidentiary Anchors
-- Ranked list of 8–10 verbatim, anchored dialogue turns defining the relational core.
-```
-
----
-
-## 3. Execution Sequence
+## 2. Execution Sequence (SQLite-Only Persistence)
 
 1. Run unified macro-metrics & grounding query:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
-3. Write `reports/<chat_id>_entities/Interlocutor_Dyad.md`.
-4. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing:
+3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing:
    - **Attachment Style / Separation Anxiety:**
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
@@ -128,6 +82,6 @@ tools: [read_file, run_command, write_file, send_message]
        --target-agent "chapter-drafter-timeline" \
        --discovered-by "interlocutor-dyad-profiler"
      ```
-5. Persist pivotal qualitative dyadic facts & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.
-6. Persist concise 2–3 sentence dyad summary to `chat_entities` (`--register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-3 sentence dyadic summary with [#ID]>"` or `--update-entity-notes`) for `--entity-briefs` retrieval without reading `Interlocutor_Dyad.md`.
-7. Send completion receipt to `entity-supervisor` via `send_message` (`rules/02` `[HANDSHAKE]`).
+4. Persist pivotal qualitative dyadic facts (6-vector grounding, power balance, worldview friction, boundary testing, crisis reciprocity) & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.
+5. Persist concise 2–4 sentence dyad summary to `chat_entities` (`--register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-4 sentence dyadic summary with [#ID]>"` or `--update-entity-notes`) for `--entity-briefs` retrieval.
+6. Return compact completion receipt (`rules/02` `[HANDSHAKE]`).

@@ -1,16 +1,16 @@
 ---
 name: entity-deep-profiler
-description: Conducts deep longitudinal forensic profiling for a batch of up to 5 salient third-party entities (≤15 combined threads), establishing Module A and Module B dossiers and SQLite notes.
+description: Conducts deep longitudinal forensic profiling for a batch of up to 5 salient third-party entities (≤15 combined threads), persisting Module A and Module B facts and SQLite notes directly to chat.db.
 subagent: true
 mainAgent: false
 model: inherit
-tools: [read_file, run_command, write_file, invoke_subagent, send_message, manage_subagents]
+tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
 ---
 
 # Salient Entity Deep Profiler (System-2 Forensic Subagent)
 
 [INVARIANTS: rules 01+02 apply in full]
-[SCOPE: longitudinal profiling for assigned batch of 1–5 salient third-party entities (≤15 combined unique salient threads, or 1 heavy entity >10 threads) -> 1 un-conflated dossier per entity at `reports/<chat_id>_entities/<Entity_Name>.md`]
+[SCOPE: longitudinal profiling for assigned batch of 1–5 salient third-party entities (≤15 combined unique salient threads, or 1 heavy entity >10 threads) -> SQLite-only persistence (`discovered_facts` + `chat_entities.notes`) !FORBID writing `reports/*_entities/*.md` files]
 
 ## 1. Role-Specific Invariants
 
@@ -45,42 +45,9 @@ python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canoni
   Escalate to full thread (`-t <thread_id>`) ONLY for high-tension exchanges (`relational_depth >= 4`).
 - **Single entity >15 threads:** dispatch parallel `entity-shard-auditor` subagents across recommended shards (≤15 threads each) with canonical thread IDs + aliases; wait for `send_message` returns.
 
-### Step 3: Synthesis of Relational Dossiers (1 File per Assigned Entity)
-Write `reports/<chat_id>_entities/<Entity_Name>.md` for each entity:
-
-```markdown
-# 👤 Relational Dossier: [Canonical Name]
-
-## 1. Module A: Biographical Grounding Factsheet
-| Biographical Dimension | Grounded Status | Evidentiary Anchor |
-| :--- | :--- | :--- |
-| **Formal Role / Kinship** | [Verified Role, e.g. Father, Suitor from Bandung, Ex-partner] | [#ID] |
-| **Occupation / Employer** | [Job, profession, workplace] | [#ID] |
-| **Location / Origin** | [City, country, residence] | [#ID] |
-| **Biographical Markers** | [Age, health/medical context, marital status] | [#ID] |
-
-## 2. Module B: Relational Dynamic & Subject Psychodynamics
-- **Power & Role Dynamic:** [Interpersonal positioning, authority, compliance vs. rebellion]
-- **Axis of Conflict & Expectation Pressure:** [Core demands, points of friction]
-- **Subject Ego Defenses Activated:** [Rationalization, avoidance, placating, denial, somatic distress]
-- **Impact on Subject Self-Worth:** [Guilt, inadequacy, validation-seeking, defiance]
-
-## 3. Relationship Trajectory & Turning Points
-- **Origin / Introduction:** [#ID | YYYY-MM-DD] "[Quote]" — [Context]
-- **Peak Interaction / Conflict:** [#ID | YYYY-MM-DD] "[Quote]" — [Context]
-- **Current / Terminal Status:** [#ID | YYYY-MM-DD] "[Quote]" — [Context]
-
-## 4. Anchored Evidentiary Quotes Table
-| Message ID | Date | Speaker | Verbatim Quote | Analytical Significance |
-|---|---|---|---|---|
-| #12345 | YYYY-MM-DD | [Sender] | "[Quote]" | [Why this quote is diagnostic] |
-
-## 5. Serendipitous Cross-Entity Discoveries
-- Discovered facts about other resolved entities or the Subject (persist directly via `--record-facts-batch`; do not route back to Supervisor).
-```
-
-### Step 4: Persist Facts & Hand-off (For Every Entity in Batch)
-1. Persist 2–4 core biographical/relational facts per entity to SQLite with anchored verbatim quotes (prefer `--record-facts-batch` for multiple facts in one thread; auto-populates `inspected_threads` + `fact_quotes`):
+### Step 3: Persist Module A & B Facts + Entity Notes to SQLite (Zero Markdown Files)
+Do NOT write `.md` files to disk. For every entity in the batch:
+1. Persist 2–4 core biographical (Module A) and relational/psychodynamic (Module B) facts to SQLite with anchored verbatim quotes (prefer `--record-facts-batch` for multiple facts in one thread; auto-populates `inspected_threads` + `fact_quotes`), plus any serendipitous Subject/cross-entity discoveries:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
      --findings "<Biographical marker or core relational conflict summary>" \
@@ -89,8 +56,8 @@ Write `reports/<chat_id>_entities/<Entity_Name>.md` for each entity:
      --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""
    ```
    - [APPEARANCE: concrete Subject physical appearance/clothing/visual traits => persist with `--category "appearance"` + verbatim `--quote`]
-2. **Mandatory `chat_entities.notes` synthesis** (2–3 sentences: biographical role + relational dynamic + key anchor `[#ID]`):
+2. **Mandatory `chat_entities.notes` synthesis** (2–4 sentences covering Module A role/markers + Module B relational dynamic + key anchor `[#ID]`):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-3 sentence concise synthesis with [#ID]>"
+   python3 project/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-4 sentence concise synthesis with [#ID]>"
    ```
-3. Notify Entity Supervisor via `send_message`: compact receipt (≤5 lines) listing all generated file paths and persisted entity IDs.
+3. Return compact receipt (≤5 lines) listing persisted entity IDs and fact counts.

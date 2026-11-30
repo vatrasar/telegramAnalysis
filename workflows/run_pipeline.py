@@ -142,9 +142,7 @@ if thread_cnt == 0:
 log(f"📂 Target: `{CHAT_ID}` ({SUBJECT}) · {msg_cnt:,} messages · {thread_cnt:,} threads [{fmt_time(t_s)}]")
 
 SECTIONS_DIR = Path(f"reports/{CHAT_ID}_sections").resolve()
-ENTITIES_DIR = Path(f"reports/{CHAT_ID}_entities").resolve()
 SECTIONS_DIR.mkdir(parents=True, exist_ok=True)
-ENTITIES_DIR.mkdir(parents=True, exist_ok=True)
 
 # =============================================================================
 # STAGE 1: MACRO-RECONNAISSANCE, SYSTEM-1 TRIAGE & ENRICHMENT
@@ -236,7 +234,8 @@ log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merg
 dyad_task = agent(
     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
     f"Run `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, "
-    f"write `{ENTITIES_DIR}/Interlocutor_Dyad.md`, persist macro-behavioral facts to SQLite, and return JSON receipt.",
+    "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and dyad synthesis to `chat_entities` "
+    "(SQLite-only; do NOT write `.md` files), and return JSON receipt.",
     RECEIPT_SCHEMA,
     role=f"Interlocutor Dyad Profiler - {CHAT_ID}",
     type_name="interlocutor-dyad-profiler",
@@ -248,8 +247,8 @@ def make_profiler_agent(batch: Dict[str, Any]):
     prompt = (
         f"Deep-profile assigned entity batch `{bname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
         f"ENTITIES & PRE-MAPPED THREADS:\n{json.dumps(batch['entities'], ensure_ascii=False, indent=1)}\n"
-        f"Write 1 separate dossier per entity at `{ENTITIES_DIR}/<Entity_Name>.md` (use underscore `_` instead of spaces/apostrophes in filename), "
-        "update `--update-entity-notes`, persist atomic facts to `discovered_facts`, and return JSON receipt."
+        "Persist Module A & B facts to `discovered_facts` and concise synthesis via `--update-entity-notes` "
+        "(SQLite-only; do NOT write `.md` files), and return JSON receipt."
     )
     return agent(prompt, RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
 

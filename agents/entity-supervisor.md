@@ -20,7 +20,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
 - [CARDINALITY: distinct individuals sharing a role (`K>=2`) => separate entities with disambiguating anchors (e.g. `Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Dyrektor"`; casual psychiatric slurs/teasing (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
 - [TRUNCATION-GUARD (dialogue inspection; note: conflicts with `-m`/`-c` ban above): anchor msg > 1,500 chars => `query_chat.py -m <msg_id> --part 1` (or `--all`); parent reply trees => `-c <msg_id>`]
-- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY. Interlocutor -> `Interlocutor_Dyad.md` only. !FORBID `entity-deep-profiler` for third parties exclusive to Interlocutor's private circle (parents, colleagues, dating). Exception: mutual acquaintances substantively connected to BOTH Subject & Interlocutor qualify. Phase A still registers all mentioned third parties in `chat_entities`.]
+- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY. Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad`) only. !FORBID `entity-deep-profiler` for third parties exclusive to Interlocutor's private circle (parents, colleagues, dating). Exception: mutual acquaintances substantively connected to BOTH Subject & Interlocutor qualify. Phase A still registers all mentioned third parties in `chat_entities`.]
 - [PHASE-B-SALIENCE-GATE: dispatch `entity-deep-profiler` ONLY if entity meets >=1 criterion (no artificial quotas):
   1. **Core Family & Caregivers:** parents, siblings, grandparents, domestic caregivers with real psychological/behavioral influence on Subject.
   2. **Key Romantic Figures:** ex-partners, current romantic interests, serious matrimonial candidates/suitors.
@@ -120,7 +120,7 @@ Dispatch all clusters simultaneously via `invoke_subagent` (no artificial limits
 
 #### Step 6: Salience Screening & Queue Formation
 Inspect `query_chat.py -C <chat_id> --entities`:
-1. **Interlocutor (Rozmówca w czacie):** dispatch 1 `interlocutor-dyad-profiler` (`Model: "inherit"`) -> runs `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, writes `reports/<chat_id>_entities/Interlocutor_Dyad.md`, persists macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, burning days) to `discovered_facts` with `target_agent`.
+1. **Interlocutor (Rozmówca w czacie):** dispatch 1 `interlocutor-dyad-profiler` (`Model: "inherit"`) -> runs `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, persists `Interlocutor_Dyad` in `chat_entities` and macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, burning days) to `discovered_facts` with `target_agent`.
 2. **Third Parties:** filter strictly by `PHASE-B-SALIENCE-GATE` and `PHASE-B-BOUNDARY` (Section 1).
 
 #### Step 7: Batch Pre-Mapping & Collision Reflection
@@ -138,10 +138,10 @@ Dispatch in parallel (`Model: "inherit"`):
   1. **Heavy (`> 10` salient threads):** dedicated `entity-deep-profiler` (self-scales via `entity-shard-auditor` if `> 15` threads, up to 15 threads/shard, synthesizing `send_message` reports).
   2. **Standard / Light (`<= 10` salient threads):** pack into thematic batches (*Family*, *Romantic/Suitors*, *Friends*) of `<= 5` entities and `<= 15` unique salient threads/worker (!FORBID 1 worker per light entity).
 - [PER-ENTITY-MAPPING: REQUIRE explicit per-entity block in prompt (canonical name, verified role, `NOT <Other>`, verified aliases, exact pre-mapped thread IDs from `--entity-profile-queue`) !FORBID undifferentiated cluster thread dump]
-- Shared batch threads are read ONCE; worker writes one separate file per entity: `reports/<chat_id>_entities/<Entity_Name>.md`.
+- Shared batch threads are read ONCE; worker persists Module A & B facts to `discovered_facts` and `chat_entities.notes` (SQLite-only).
 
 #### Step 9: Wave-2 Completion & Hand-off to Main Coordinator
-Wait for `interlocutor-dyad-profiler` and all `entity-deep-profiler` <=5-line receipts. Workers write `reports/<chat_id>_entities/*.md`, `discovered_facts`, and `chat_entities.notes` directly (!FORBID reviewing facts or rewriting dossier files). Output concise Phase A & B summary -> proceed to Life Spheres Investigation.
+Wait for `interlocutor-dyad-profiler` and all `entity-deep-profiler` <=5-line receipts. Workers write `discovered_facts` and `chat_entities.notes` directly (!FORBID reviewing facts). Output concise Phase A & B summary -> proceed to Life Spheres Investigation.
 
 ### LATE-DISCOVERY RECONCILIATION MODE (Stage 5 Wake-Up)
 
@@ -164,6 +164,6 @@ Triggered at **Stage 5 (Step B.5)** when `query_chat.py -C <chat_id> --check-wat
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
    ```
-   - Qualifies under `PHASE-B-SALIENCE-GATE` => dispatch targeted `entity-deep-profiler` batch (`reports/<chat_id>_entities/<Name>.md`, `--update-entity-notes`, `discovered_facts`).
+   - Qualifies under `PHASE-B-SALIENCE-GATE` => dispatch targeted `entity-deep-profiler` batch (`--update-entity-notes`, `discovered_facts`).
    - Does not qualify => keep in `chat_entities` only.
 5. Verify `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` exits `0` -> return <=5-line handshake (approved/merged/rejected counts, conflation status, new dossiers created).
