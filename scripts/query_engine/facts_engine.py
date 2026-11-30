@@ -217,17 +217,14 @@ def record_discovered_fact(
     # 1. Explicit target fact_id requested
     target_fact_id = fact_id
 
-    # 2. Automated System-1 Corroboration / Deduplication Check
+    # 2. Automated System-1 Hybrid (Thread/Quote + Vector Top-K) Deduplication Check
+    cand_embedding: Optional[List[float]] = None
     if not target_fact_id and corroborate_with_system1:
         from .fact_corroboration_decider import match_or_deduplicate_fact
-        verdict, matched_id, rationale = match_or_deduplicate_fact(
-            conn=conn,
-            chat_id=chat_id,
-            candidate_summary=fact_summary,
-            category=canon_cat,
-            sphere_id=canon_sph,
-            candidate_quotes=norm_quotes,
-            subject=subj_val,
+        verdict, matched_id, rationale, cand_embedding = match_or_deduplicate_fact(
+            conn=conn, chat_id=chat_id, candidate_summary=fact_summary,
+            category=canon_cat, sphere_id=canon_sph, candidate_quotes=norm_quotes,
+            subject=subj_val, thread_id=thread_id, return_embedding=True,
         )
         if verdict == "corroborates_existing" and matched_id:
             target_fact_id = matched_id
@@ -286,6 +283,11 @@ def record_discovered_fact(
         """, (new_fact_id, chat_id, thread_id, q["msg_id"], q.get("sender", ""), q.get("timestamp", ""), q["verbatim_quote"], q.get("evidence_role", "core_evidence"), now_iso))
 
     conn.commit()
+    try:
+        from .fact_corroboration_decider import upsert_fact_embedding
+        upsert_fact_embedding(conn, new_fact_id, chat_id, canon_cat, canon_sph, fact_summary, primary_quote, subj_val, embedding=cand_embedding)
+    except Exception:
+        pass
     eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
     if eff_tid:
         try:
