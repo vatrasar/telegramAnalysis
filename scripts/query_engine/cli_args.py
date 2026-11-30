@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--exclude-words", "--noise-words", type=str, help="Comma-separated custom noise/stop words to exclude from candidates in this run")
     parser.add_argument("--add-noise-word", "--add-noise-words", type=str, help="Permanently register custom noise/stop words for the chat in database")
     parser.add_argument("--suggest-clusters", "--cluster-candidates", action="store_true", help="Generate hybrid graph and co-occurrence clusters for candidates with conflation alerts")
-    parser.add_argument("--cluster-size", type=int, default=3, help="Target cluster size for --suggest-clusters (default: 3)")
+    parser.add_argument("--cluster-size", type=int, default=6, help="Target cluster size for --suggest-clusters (default: 6)")
     parser.add_argument("--triage-candidates-system1", action="store_true", help="Run automated high-throughput System-1 triage to classify candidates into legitimate persons vs noise")
     parser.add_argument("--no-auto-discard-noise", dest="auto_discard_noise", action="store_false", default=True, help="Disable automatic persistence of discarded candidates as noise in chat_descriptors")
     parser.add_argument("--force-candidates-triage", action="store_true", help="Force re-evaluation of previously screened candidate entities")

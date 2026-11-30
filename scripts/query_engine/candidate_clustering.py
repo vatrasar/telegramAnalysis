@@ -58,12 +58,59 @@ def compute_pairwise_similarity(c1: Dict[str, Any], c2: Dict[str, Any]) -> Tuple
     return round(score, 3), shared_count, shared_threads
 
 
+def _pack_components(
+    components: List[List[int]],
+    candidates: List[Dict[str, Any]],
+    target_cluster_size: int,
+) -> List[List[int]]:
+    """Bin-pack small components first within the same category, then across categories."""
+    if len(components) <= 1 or target_cluster_size <= 1:
+        return components
+
+    def _comp_cat(comp: List[int]) -> str:
+        names = [candidates[i]["mention"] for i in comp]
+        roles = [r for i in comp for r in candidates[i].get("roles", [])]
+        return infer_candidate_category(" ".join(names), roles)
+
+    def _ffd_pack(items: List[List[int]], cap: int) -> List[List[int]]:
+        bins: List[List[int]] = []
+        for comp in sorted(items, key=len, reverse=True):
+            placed = False
+            for b in bins:
+                if len(b) + len(comp) <= cap:
+                    b.extend(comp)
+                    placed = True
+                    break
+            if not placed:
+                bins.append(list(comp))
+        return bins
+
+    # Pass 1: pack components sharing the same inferred category up to target_cluster_size
+    by_cat: Dict[str, List[List[int]]] = defaultdict(list)
+    for comp in components:
+        by_cat[_comp_cat(comp)].append(comp)
+
+    cat_packed: List[List[int]] = []
+    for cat in sorted(by_cat.keys()):
+        cat_packed.extend(_ffd_pack(by_cat[cat], target_cluster_size))
+
+    # Pass 2: merge remaining tiny clusters (<= max(2, target_cluster_size // 2)) across categories
+    tiny_threshold = max(2, target_cluster_size // 2)
+    full_bins = [b for b in cat_packed if len(b) > tiny_threshold]
+    tiny_bins = [b for b in cat_packed if len(b) <= tiny_threshold]
+    merged_tiny = _ffd_pack(tiny_bins, target_cluster_size)
+
+    result = full_bins + merged_tiny
+    result.sort(key=lambda comp: max(candidates[i]["count"] for i in comp), reverse=True)
+    return result
+
+
 def generate_candidate_clusters(
     candidates: List[Dict[str, Any]],
     chat_id: str,
-    target_cluster_size: int = 3,
+    target_cluster_size: int = 6,
 ) -> Dict[str, Any]:
-    """Generate cohesive 2-3 candidate clusters and flag potential conflation risks."""
+    """Generate cohesive candidate clusters (bin-packed to target_cluster_size) and flag conflation risks."""
     if not candidates:
         return {
             "chat_id": chat_id,
@@ -121,23 +168,14 @@ def generate_candidate_clusters(
         # Expand neighbours sorted by edge weight
         neighbours = sorted(adjacency[root], key=lambda x: x[1], reverse=True)
         for neigh, score, _, _ in neighbours:
-            if neigh not in visited and len(component) < target_cluster_size + 1:
+            if neigh not in visited and len(component) < target_cluster_size:
                 component.append(neigh)
                 visited.add(neigh)
 
         raw_components.append(component)
 
-    # Handle isolated figures by grouping them semantically by inferred category
-    unconnected_indices = [idx for idx in range(n) if idx not in visited]
-    by_category: Dict[str, List[int]] = defaultdict(list)
-    for idx in unconnected_indices:
-        c = candidates[idx]
-        cat = infer_candidate_category(c["mention"], c.get("roles", []))
-        by_category[cat].append(idx)
-
-    for cat, idxs in by_category.items():
-        for i in range(0, len(idxs), target_cluster_size):
-            raw_components.append(idxs[i:i + target_cluster_size])
+    # Bin-pack small components & singletons (same category first, then remaining tiny bins)
+    raw_components = _pack_components(raw_components, candidates, target_cluster_size)
 
     # Build final structured cluster objects
     clusters: List[Dict[str, Any]] = []
@@ -178,9 +216,10 @@ def generate_candidate_clusters(
             tids_preview = ", ".join(c_tids[:2]) + (f" (+{len(c_tids)-2})" if len(c_tids) > 2 else "")
             cands_with_threads_str_list.append(f"{m} [{tids_preview}]" if c_tids else m)
 
+        suffix = f" (+{len(names) - 3})" if len(names) > 3 else ""
         clusters.append({
             "cluster_id": cluster_id,
-            "cluster_label": f"Cluster {cluster_id}: {', '.join(names[:3])}",
+            "cluster_label": f"Cluster {cluster_id}: {', '.join(names[:3])}{suffix}",
             "suggested_category": cat,
             "candidate_names": names,
             "candidate_count": len(comp_candidates),

@@ -177,7 +177,7 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             sys.exit(1)
         filter_noise = not getattr(args, "raw_candidates", False)
         min_count = getattr(args, "min_count", 1)
-        target_size = getattr(args, "cluster_size", 3)
+        target_size = getattr(args, "cluster_size", 6)
         extra_noise = []
         if getattr(args, "exclude_words", None):
             extra_noise = [w.strip() for w in args.exclude_words.split(",") if w.strip()]
