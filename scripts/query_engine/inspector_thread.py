@@ -7,7 +7,8 @@ from typing import List, Dict, Any, Optional
 
 from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
-from .inspected_threads import get_thread_audit_and_facts, mark_thread_inspected
+from .inspected_threads import get_thread_audit_and_facts
+from .thread_locks import try_acquire_lock, wait_for_thread_lock
 
 
 def get_thread(
@@ -173,20 +174,77 @@ def get_thread(
     }
 
 
+def _has_admissible_cache(t: Dict[str, Any]) -> bool:
+    """Return True only when SQLite holds verified facts or a real full audit (never quote-less query_reader or PARTIAL)."""
+    if t.get("facts"):
+        return True
+    aud = t.get("audit")
+    return bool(aud and (aud.get("coverage") or "").lower() == "full" and aud.get("inspected_by") != "query_reader")
+
+
+def _print_audit_section(aud: Dict[str, Any]) -> None:
+    cov = (aud.get("coverage") or "full").upper()
+    print("-" * 70)
+    print(f"ℹ️  THREAD AUDIT CACHE: Inspected by '{aud['inspected_by']}' (Coverage: {cov})")
+    print(f"   Date: {aud['inspected_at'][:16].replace('T', ' ')} | Stage: {aud['stage']}")
+    if aud.get("entities_detected"):
+        print(f"   👥 Identified Entities: {aud['entities_detected']}")
+    if aud.get("unresolved_pronouns"):
+        print(f"   ❓ Unresolved / 'he/she' Clues: {aud['unresolved_pronouns']}")
+    if aud.get("findings_summary"):
+        print(f"   📋 Audit Findings: {aud['findings_summary']}")
+    if aud.get("covered_spheres"):
+        print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
+
+
+def _print_facts_section(facts: List[Dict[str, Any]]) -> None:
+    print("-" * 70)
+    print(f"📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE ({len(facts)} recorded in DB):")
+    for f in facts:
+        sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
+        anchors = []
+        all_quotes = list(f.get("quotes", []))
+        if not all_quotes and f.get("verbatim_quote"):
+            all_quotes.append({"verbatim_quote": f["verbatim_quote"], "msg_id": f.get("anchor_msg_id")})
+        for q in all_quotes:
+            vq = q.get("verbatim_quote") or ""
+            m = re.search(r'\[#(\d+(?:-#\d+)?)\s*\|\s*(\d{4}-\d{2}-\d{2})\]', vq)
+            if m:
+                tag = f"[#{m.group(1)} | {m.group(2)}]"
+            elif q.get("msg_id") and q.get("timestamp"):
+                tag = f"[#{q['msg_id']} | {q['timestamp'][:10]}]"
+            elif q.get("msg_id"):
+                tag = f"[#{q['msg_id']}]"
+            else:
+                tag = ""
+            if tag and tag not in anchors:
+                anchors.append(tag)
+        anchors_str = " ".join(anchors) if anchors else (f"[#{f['anchor_msg_id']}]" if f.get("anchor_msg_id") else "")
+        print(f"   • Fact #{f['fact_id']}{sph} {anchors_str}: {f['fact_summary']}")
+
+
+def _print_cache_hit_banner(t: Dict[str, Any], waited: bool = False) -> None:
+    suffix = " (after waiting for concurrent auditor)" if waited else ""
+    if t.get("facts"):
+        print(f"💡 CACHE HIT{suffix}: Verified evidentiary anchors already registered in SQLite.")
+        print("   RULE: Cite anchor tags ([#ID | YYYY-MM-DD]) or Fact IDs directly — facts in DB are pre-verified.")
+    else:
+        print(f"💡 CACHE HIT{suffix}: Review the previous auditor's full findings above.")
+    print("   Notice on --force: Use --force ONLY for unmapped third-party entities or factual contradictions.")
+    print("=" * 70 + "\n")
+
+
 def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = False) -> None:
-    """Print ASCII transcript of a dialogue thread."""
+    """Print ASCII transcript of a dialogue thread (with single-flight SQLite read lease)."""
     print("\n" + "=" * 70)
     c_label = f" [Chat: {t.get('chat_name', t.get('chat_id'))}]" if t.get("chat_name") else ""
     chain_mode = t.get("chain_mode", "single")
     if chain_mode == "forward":
-        chain_desc = f" [FORWARD: {len(t['chain_thread_ids'])} parts to conversation end: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [FORWARD: {len(t['chain_thread_ids'])} parts to conversation end: {', '.join(t['chain_thread_ids'])}]")
     elif chain_mode == "backward":
-        chain_desc = f" [BACKWARD: {len(t['chain_thread_ids'])} parts from conversation start: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [BACKWARD: {len(t['chain_thread_ids'])} parts from conversation start: {', '.join(t['chain_thread_ids'])}]")
     elif chain_mode == "full":
-        chain_desc = f" [FULL CHAIN: {len(t['chain_thread_ids'])} parts: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [FULL CHAIN: {len(t['chain_thread_ids'])} parts: {', '.join(t['chain_thread_ids'])}]")
     else:
         print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}")
         if t.get("parent_thread_id"):
@@ -203,45 +261,9 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print(f"👥 Extracted Entities: {t['candidate_entities']}")
 
     if t.get("audit"):
-        aud = t["audit"]
-        cov = (aud.get("coverage") or "full").upper()
-        print("-" * 70)
-        print(f"ℹ️  THREAD AUDIT CACHE: Inspected by '{aud['inspected_by']}' (Coverage: {cov})")
-        print(f"   Date: {aud['inspected_at'][:16].replace('T', ' ')} | Stage: {aud['stage']}")
-        if aud.get("entities_detected"):
-            print(f"   👥 Identified Entities: {aud['entities_detected']}")
-        if aud.get("unresolved_pronouns"):
-            print(f"   ❓ Unresolved / 'he/she' Clues: {aud['unresolved_pronouns']}")
-        if aud.get("findings_summary"):
-            print(f"   📋 Audit Findings: {aud['findings_summary']}")
-        if aud.get("covered_spheres"):
-            print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
+        _print_audit_section(t["audit"])
     if t.get("facts"):
-        print("-" * 70)
-        print(f"📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE ({len(t['facts'])} recorded in DB):")
-        for f in t["facts"]:
-            sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
-            anchors = []
-            all_quotes = list(f.get("quotes", []))
-            if not all_quotes and f.get("verbatim_quote"):
-                all_quotes.append({"verbatim_quote": f["verbatim_quote"], "msg_id": f.get("anchor_msg_id")})
-            for q in all_quotes:
-                vq = q.get("verbatim_quote") or ""
-                m = re.search(r'\[#(\d+(?:-#\d+)?)\s*\|\s*(\d{4}-\d{2}-\d{2})\]', vq)
-                if m:
-                    tag = f"[#{m.group(1)} | {m.group(2)}]"
-                    if tag not in anchors:
-                        anchors.append(tag)
-                elif q.get("msg_id") and q.get("timestamp"):
-                    tag = f"[#{q['msg_id']} | {q['timestamp'][:10]}]"
-                    if tag not in anchors:
-                        anchors.append(tag)
-                elif q.get("msg_id"):
-                    tag = f"[#{q['msg_id']}]"
-                    if tag not in anchors:
-                        anchors.append(tag)
-            anchors_str = " ".join(anchors) if anchors else (f"[#{f['anchor_msg_id']}]" if f.get("anchor_msg_id") else "")
-            print(f"   • Fact #{f['fact_id']}{sph} {anchors_str}: {f['fact_summary']}")
+        _print_facts_section(t["facts"])
     print("=" * 70)
 
     if summary_only:
@@ -249,21 +271,30 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print("=" * 70)
         return
 
-    if (t.get("audit") or t.get("facts")) and not force:
-        if t.get("facts"):
-            print("💡 CACHE HIT: Verified evidentiary anchors already registered in SQLite.")
-            print("   RULE: Anchor tags ([#ID | YYYY-MM-DD]) satisfy the Verbatim Quote Anchoring Standard.")
-            print("   Cite these anchor tags or Fact IDs directly in your dossier / report sections.")
-            print("   You do NOT need to re-read or re-audit raw dialogue — facts in DB are pre-verified.")
-            print("   Notice on --force: Use --force ONLY if your specific inquiry concerns an unmapped,")
-            print("   completely novel topic or missing raw context that is not covered by these facts.")
-        else:
-            print("💡 CACHE HIT: Review the previous auditor's findings above.")
-            print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
-            print("   Notice on --force: Use --force ONLY if your specific inquiry requires examining unquoted")
-            print("   raw dialogue or verifying new entities not covered in the audit findings above.")
-        print("=" * 70 + "\n")
+    if _has_admissible_cache(t) and not force:
+        _print_cache_hit_banner(t, waited=False)
         return
+
+    # Single-flight read lease: if another agent is reading this thread now, wait for its findings first
+    if not force and t.get("db_path") and t.get("chat_id") and t.get("thread_id"):
+        db_p, cid, tid = t["db_path"], t["chat_id"], t["thread_id"]
+        if not try_acquire_lock(db_p, cid, tid):
+            waited = wait_for_thread_lock(db_p, cid, tid)
+            try:
+                conn = sqlite3.connect(db_p, timeout=15.0)
+                t["audit"], t["facts"] = get_thread_audit_and_facts(conn, cid, tid)
+                conn.close()
+            except sqlite3.Error:
+                pass
+            if _has_admissible_cache(t):
+                if t.get("audit"):
+                    _print_audit_section(t["audit"])
+                if t.get("facts"):
+                    _print_facts_section(t["facts"])
+                print("=" * 70)
+                _print_cache_hit_banner(t, waited=waited)
+                return
+            try_acquire_lock(db_p, cid, tid)
 
     if t.get("messages"):
         if t.get("anchor_message"):
@@ -277,23 +308,6 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
             print(f"[#{m['id']} | {m['date'][:16].replace('T', ' ')}] {m['sender']}: {prefix}{fmt_m}")
     else:
         print(t["dialogue_text"])
-
-    # Auto-record inspection so future readers benefit from thread discovery status
-    if not t.get("audit") and t.get("db_path") and not summary_only:
-        try:
-            conn = sqlite3.connect(t["db_path"])
-            mark_thread_inspected(
-                conn=conn,
-                chat_id=t["chat_id"],
-                thread_id=t["thread_id"],
-                inspected_by="query_reader",
-                stage="initial_read",
-                findings=t.get("summary_short") or "",
-                coverage="full"
-            )
-            conn.close()
-        except Exception:
-            pass
 
     # Directional continuation options for partitioned threads (only when viewing single part)
     if not t.get("is_full_chain") and (t.get("parent_thread_id") or t.get("child_thread_ids")):

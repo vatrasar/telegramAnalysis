@@ -3,6 +3,7 @@
 import sqlite3
 import datetime as dt_module
 from typing import List, Dict, Any, Optional, Tuple
+from .thread_locks import release_thread_read_lock
 
 
 def ensure_inspected_threads_table(conn: sqlite3.Connection) -> None:
@@ -96,6 +97,7 @@ def mark_thread_inspected(
         WHERE chat_id = ? AND thread_id = ?;
         """, (f"[Inspected in {stage} by {inspected_by}] {findings}".strip(), now_iso, chat_id, thread_id))
 
+    release_thread_read_lock(conn, chat_id, thread_id)
     conn.commit()
     return {
         "status": "success",

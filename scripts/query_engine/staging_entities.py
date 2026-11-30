@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 
 from .entities import ensure_entities_tables, register_entity, get_chat_entities
+from .thread_locks import release_thread_read_lock
 
 
 def ensure_staging_tables(conn: sqlite3.Connection) -> None:
@@ -68,6 +69,8 @@ def stage_entity(
     """, (chat_id, name.strip(), role.strip() if role else None, None, desc.strip() if desc else None,
           thread_id.strip() if thread_id else None, proposed_by, now_iso))
     staging_id = cur.lastrowid
+    if thread_id:
+        release_thread_read_lock(conn, chat_id, thread_id.strip())
     conn.commit()
     conn.close()
 
