@@ -426,22 +426,34 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
         "4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt.",
         RECEIPT_SCHEMA,
     )
-    if run_audit and Path(out_path).exists():
-        aud = run_cli(
-            ["python3", "project/scripts/audit_epistemic.py", "-f", out_path, "--strict", "--json"],
+    if Path(out_path).exists():
+        eqa = run_cli(
+            ["python3", "project/scripts/editorial_qa.py", "-f", out_path, "--strict", "--json"],
             check=False,
         )
-        if aud.returncode != 0:
-            log(f"⚠️ Epistemic audit flagged `{fname}` — sending targeted fix turn to drafter...")
+        aud = (
+            run_cli(["python3", "project/scripts/audit_epistemic.py", "-f", out_path, "--strict", "--json"], check=False)
+            if run_audit
+            else None
+        )
+        ep_fail = aud is not None and aud.returncode != 0
+        qa_fail = eqa.returncode != 0
+        if ep_fail or qa_fail:
+            reasons = []
+            if ep_fail:
+                reasons.append(f"EPISTEMIC AUDIT:\n{aud.stdout[-2000:]}")
+            if qa_fail:
+                reasons.append(f"EDITORIAL QA:\n{eqa.stdout[-1500:]}")
+            log(f"⚠️ Audit/QA flagged `{fname}` — sending targeted fix turn to drafter...")
             res = await drafter(
-                f"`audit_epistemic.py --strict` flagged epistemic breaches in `{out_path}`:\n"
-                f"{aud.stdout[-2500:]}\n"
-                f"Fix every flagged breach in `{out_path}` while keeping verified SQLite anchors. Return JSON receipt.",
+                f"Automated checks flagged issues in `{out_path}`:\n"
+                + "\n\n".join(reasons)
+                + f"\nFix every flagged issue in `{out_path}` while keeping verified SQLite anchors. Return JSON receipt.",
                 RECEIPT_SCHEMA,
             )
-            log(f"🔧 `{fname}` revised after epistemic audit")
-        else:
-            log(f"✅ `{fname}` passed epistemic audit cleanly")
+            log(f"🔧 `{fname}` revised after Audit/QA")
+        elif run_audit:
+            log(f"✅ `{fname}` passed epistemic & editorial QA cleanly")
     del drafter
     return {"file": out_path, **res}
 
@@ -458,15 +470,28 @@ log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) + portrait prompt in parallel
 draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
 portrait_res = await portrait_task
 
-log("▸ Running Dossier Editor (synthesizing `07_matrix.md` + final Editorial QA)...")
+log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")
 editor_res = await agent(
-    f"Synthesize `{SECTIONS_DIR}/07_matrix.md` and run final Editorial QA across "
-    f"`{SECTIONS_DIR}/` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`). Return structured JSON.",
+    f"Synthesize `{SECTIONS_DIR}/07_matrix.md` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) from SQLite "
+    "(`--entity-briefs`, `checklist.py --conclusions`) and only opening lines (1–90) of `01_dossier.md` / "
+    "`04_attachment_ocean.md` if needed. Do NOT read full chapters (editorial_qa.py handles mechanical QA). "
+    "Return structured JSON.",
     EDITOR_SCHEMA,
-    role="Dossier Editor & QA",
+    role="Dossier Editor (Matrix)",
     type_name="dossier-editor",
 )
-log(f"▸ Editorial QA: {'✅ PASSED' if editor_res['qa_passed'] else '⚠️ ISSUES FLAGGED'} · fixes applied: {len(editor_res.get('fixes_made', []))}")
+qa_all = run_cli(
+    ["python3", "project/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
+    check=False,
+)
+qa_passed = qa_all.returncode == 0
+qa_issues = 0
+if qa_all.stdout.strip():
+    try:
+        qa_issues = json.loads(qa_all.stdout).get("issue_count", 0)
+    except ValueError:
+        qa_issues = 0
+log(f"▸ Deterministic Editorial QA (`editorial_qa.py`): {'✅ PASSED' if qa_passed else f'⚠️ {qa_issues} issue(s) flagged'}")
 
 final_report = str(Path(f"reports/{CHAT_ID}_personality_analysis.md").resolve())
 run_cli([
@@ -487,7 +512,7 @@ summary = {
     "subject": SUBJECT,
     "final_report": final_report,
     "drafted_chapters": [r["file"] for r in draft_results] + [editor_res["matrix_file"], f"{SECTIONS_DIR}/08_portrait_prompt.md"],
-    "qa_passed": editor_res["qa_passed"],
+    "qa_passed": qa_passed,
     "attachment_style": editor_res["attachment_style"],
     "ocean_summary": editor_res["ocean_summary"],
     "core_thesis": editor_res["core_thesis"],
