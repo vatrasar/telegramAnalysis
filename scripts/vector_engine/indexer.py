@@ -266,8 +266,11 @@ def index_facts(
         batch_texts.append(embed_text)
         batch_metadata.append((f_id, c_id, cat, sph, summ, quote, subj))
 
-    if provider in ("openrouter", "api"):
-        api_key = config.get("api_key")
+    if provider in ("openrouter", "api", "openai"):
+        api_key = config.get("api_key", "")
+        if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key:
+            conn.close()
+            return False
         model = model_override or config.get("model", "openai/text-embedding-3-small")
         endpoint = config.get("endpoint", DEFAULT_OPENROUTER_ENDPOINT)
         embeddings = fetch_openrouter_embeddings(batch_texts, model, api_key, endpoint)

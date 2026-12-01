@@ -13,7 +13,7 @@ from .client import (
     dot_product,
     fetch_openrouter_embeddings,
 )
-from .indexer import index_threads
+from .indexer import index_threads, index_facts
 from .chunks import resolve_thread_snippet, DEFAULT_CONTEXT_WINDOW
 
 
@@ -272,6 +272,13 @@ def search_semantic_facts(
     config = load_config()
     provider = config.get("provider", "openrouter").lower()
     effective_min_score = min_score if min_score is not None else float(config.get("min_semantic_score", DEFAULT_MIN_SCORE))
+    api_key = config.get("api_key", "")
+    has_openrouter = (
+        provider in ("openrouter", "api", "openai")
+        and bool(api_key)
+        and "YOUR_OPENROUTER_API_KEY" not in api_key
+    )
+    has_local = provider == "local" and is_local_ml_available()
 
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
@@ -280,21 +287,55 @@ def search_semantic_facts(
         from .indexer import init_fact_vector_table
         init_fact_vector_table(conn)
 
+    # Auto-index any discovered_facts missing from fact_embeddings when a provider is available.
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
+    if cur.fetchone()[0] > 0 and (has_openrouter or has_local):
+        missing_sql = (
+            "SELECT count(*) FROM discovered_facts f "
+            "LEFT JOIN fact_embeddings fe ON f.fact_id = fe.fact_id "
+            "WHERE fe.fact_id IS NULL"
+        )
+        missing_params: List[Any] = []
+        if chat_filter:
+            missing_sql += " AND f.chat_id = ?"
+            missing_params.append(chat_filter)
+        cur.execute(missing_sql, missing_params)
+        missing_count = int(cur.fetchone()[0])
+        if missing_count > 0:
+            conn.close()
+            try:
+                index_facts(db_path, chat_filter=chat_filter)
+            except (RuntimeError, ValueError, OSError) as exc:
+                print(
+                    f"[!] Warning: Auto-indexing {missing_count} missing fact(s) failed ({exc}).",
+                    file=sys.stderr,
+                )
+            conn = sqlite3.connect(db_path)
+            cur = conn.cursor()
+
     query_vec = None
-    if provider in ("openrouter", "api") and config.get("api_key"):
+    if has_openrouter:
         try:
-            q_embs = fetch_openrouter_embeddings([query], config["api_key"], model=config.get("model", "openai/text-embedding-3-small"))
+            model = config.get("model", "openai/text-embedding-3-small")
+            endpoint = config.get("endpoint", DEFAULT_OPENROUTER_ENDPOINT)
+            q_embs = fetch_openrouter_embeddings([query], model, api_key, endpoint)
             if q_embs:
                 query_vec = q_embs[0]
-        except Exception:
-            pass
-    elif provider == "local" and is_local_ml_available():
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(
+                f"[!] Warning: Semantic fact embedding failed ({exc}). Falling back to keyword LIKE search.",
+                file=sys.stderr,
+            )
+    elif has_local:
         try:
             from sentence_transformers import SentenceTransformer
             model = SentenceTransformer(config.get("model", DEFAULT_LOCAL_MODEL))
             query_vec = model.encode([query], normalize_embeddings=True).tolist()[0]
-        except Exception:
-            pass
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(
+                f"[!] Warning: Local semantic fact embedding failed ({exc}). Falling back to keyword LIKE search.",
+                file=sys.stderr,
+            )
 
     if query_vec is None:
         sql = """
