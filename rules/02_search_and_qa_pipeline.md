@@ -17,7 +17,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
 - [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
-- [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 7-vector bio cards into `chat_entities` for `--entity-briefs`]
+- [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 6-vector bio cards into `chat_entities` for `--entity-briefs`]
 - [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
   1. Enrich & triage: `python3 project/scripts/triage_threads.py -C <chat_id> --enrich`
   2. Screen candidates: `python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1` -> `--suggest-clusters --json`

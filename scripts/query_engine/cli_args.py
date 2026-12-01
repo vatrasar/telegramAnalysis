@@ -179,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
         const="both",
         choices=["both", "subject", "interlocutor"],
         default=None,
-        help="Extract verified 7-vector biographical grounding (age, job, education, location, relationship, family, worldview) for Subject and/or Primary Interlocutor via System-1"
+        help="Extract verified 6-vector biographical grounding (age, job, education, location, relationship, family) for Subject and/or Primary Interlocutor via System-1"
     )
     parser.add_argument("--interlocutor-grounding", action="store_true", help="Extract verified 6-vector biographical grounding facts and chronology for the primary chat partner via System-1")
     parser.add_argument("--dyad-episodes", action="store_true", help="Extract and classify pivotal interaction episodes of the central relational dyad via System-1")

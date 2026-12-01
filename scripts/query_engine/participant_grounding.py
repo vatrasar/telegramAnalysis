@@ -1,8 +1,8 @@
 """System-1 Participant Biographical Grounding Engine.
 
 Provides automated, deterministic biographical grounding for both the Chat Subject
-and Primary Interlocutor across 7 vectors: age, job, education, location,
-relationship, family, and worldview.
+and Primary Interlocutor across 6 vectors: age, job, education, location,
+relationship, and family.
 """
 
 import json
@@ -42,11 +42,6 @@ BIOGRAPHICAL_KEYWORDS = {
     "family": [
         "my father", "my mother", "mom", "dad", "brother", "sister", "parents",
         "mama", "tata", "brat", "siostra", "rodzice", "rodzina", "ojciec", "matka"
-    ],
-    "worldview": [
-        "atheist", "agnostic", "religion", "church", "god", "faith", "islam", "christian",
-        "ateista", "agnostyk", "religia", "kościół", "bóg", "wiara", "katolik", "katoliczk",
-        "chrześcijanin", "prawosław", "muzułman", "buddyst", "niewierząc", "wierząc", "modlę", "modlitwa", "msza", "cerkiew"
     ]
 }
 
@@ -350,7 +345,7 @@ def build_participant_grounding_cards(
     target: str = "both",
     limit_per_domain: int = 6
 ) -> Dict[str, Any]:
-    """Build 7-vector biographical grounding cards for Subject, Primary Interlocutor, or both."""
+    """Build 6-vector biographical grounding cards for Subject, Primary Interlocutor, or both."""
     participants = get_chat_participants(conn, chat_id)
     cards: List[Dict[str, Any]] = []
 

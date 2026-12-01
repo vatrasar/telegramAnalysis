@@ -1,6 +1,6 @@
 ---
 name: participant-grounder
-description: Grounds basic biographical facts (age, job, education, location, marital/partner status, family, worldview) for the Chat Subject and Primary Interlocutor at startup using token-efficient System-1 filtering.
+description: Grounds basic biographical facts (age, job, education, location, marital/partner status, family) for the Chat Subject and Primary Interlocutor at startup using token-efficient System-1 filtering.
 subagent: true
 mainAgent: false
 model: inherit
@@ -14,20 +14,20 @@ tools: [read_file, run_command, send_message]
 
 ## 1. Execution Workflow (Strict Token Budget)
 
-1. **Unified Quantitative + System-1 7-Vector Grounding:**
+1. **Unified Quantitative + System-1 6-Vector Grounding:**
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --stats --participant-grounding
    ```
-   - Extracts exact sender names (`Chat Subject`, `Primary Interlocutor`) and runs local SQLite keyword filtering + System-1 Decisions API verification across 7 vectors (`age`, `job`, `education`, `location`, `relationship`, `family`, `worldview`).
+   - Extracts exact sender names (`Chat Subject`, `Primary Interlocutor`) and runs local SQLite keyword filtering + System-1 Decisions API verification across 6 vectors (`age`, `job`, `education`, `location`, `relationship`, `family`).
 
 2. **Bounded Fallback Probe (Max 2 Queries Total):**
-   - ONLY if critical core fields (`age`, `job`, `relationship`, `worldview`) returned `"No verified data"` for a participant, run **at most 2 fallback queries total** across the entire run (`--semantic "<query>" -l 5` or `-s "<keyword>" -l 5`), escalating to `--around <msg_id> -n 3` only if a snippet is ambiguous.
+   - ONLY if critical core fields (`age`, `job`, `relationship`) returned `"No verified data"` for a participant, run **at most 2 fallback queries total** across the entire run (`--semantic "<query>" -l 5` or `-s "<keyword>" -l 5`), escalating to `--around <msg_id> -n 3` only if a snippet is ambiguous.
    - If still unmentioned after 2 probes, accept as unknown — `!FORBID` archive-wide hunting.
 
 3. **Persist Concise Bio Cards into `chat_entities` (for `--entity-briefs`):**
    Use exact sender names from `--stats`:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family, worldview with [#ID]>"
+   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family with [#ID]>"
    python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
    ```
 
