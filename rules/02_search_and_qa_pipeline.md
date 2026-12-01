@@ -85,3 +85,4 @@ python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --me
 - [ANCHORS: every factual claim, amount, date, or quote REQUIRE `[#<msg_id> | YYYY-MM-DD]` + explicit sender vs. third-party distinction]
 - [ABSENCE-OF-EVIDENCE: if semantic + lexical probes find no proof, state absence clearly !FORBID guessing]
 - [NO-PROFILING: !FORBID unsolicited psychological profiling (no Big Five, attachment styles, or 8-part dossiers)]
+- [COMPACT-HINT: at end of reply, recommend user run `/compact` after: (1) first-run ingestion + Phase-A Entity Grounding + first answer, or (2) broad `N > 10` `search-investigator` fan-out — verified state/facts already persisted in `chat.db`]
