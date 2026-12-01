@@ -45,11 +45,10 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
 
 ## 2. Operational Execution Workflow
 
-### Step 0: Pre-Extracted Facts & Inspected Threads (Anti-Redundancy Gate)
+### Step 0: Situational Awareness, Pre-Extracted Facts & Inspected Threads (Anti-Redundancy Gate)
 ```bash
+python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
 python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
-```
-```bash
 python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
 ```
 Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if `coverage: partial` or your sphere's topic is NOT covered by cached facts, inspect via `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.

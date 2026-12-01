@@ -402,7 +402,9 @@ def build_entity_profile_queue(
         """
         SELECT entity_id, name_or_alias, verified_role, notes
         FROM chat_entities
-        WHERE chat_id = ? AND LOWER(name_or_alias) != 'interlocutor_dyad'
+        WHERE chat_id = ?
+          AND LOWER(name_or_alias) != 'interlocutor_dyad'
+          AND LOWER(COALESCE(verified_role, '')) NOT IN ('chat subject', 'primary interlocutor', 'primary interlocutor dyad')
         ORDER BY name_or_alias ASC;
         """,
         (chat_id,),

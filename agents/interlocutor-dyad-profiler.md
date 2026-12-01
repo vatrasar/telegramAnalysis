@@ -12,7 +12,7 @@ tools: [read_file, run_command, send_message]
 [INVARIANTS: rules 01+02 apply in full]
 
 **Mandate:** Longitudinal forensic audit of the Central Relational Dyad (**Subject** <-> **Primary Interlocutor**) — SQLite-only persistence (!FORBID writing `reports/*_entities/*.md`):
-1. Register concise dyad synthesis in `chat_entities` (`Interlocutor_Dyad`) covering 6-vector grounding, power balance, and core anchors.
+1. Register concise 7-vector biographical cards for **both** participants (`Chat Subject`, `Primary Interlocutor`) plus dyad synthesis (`Interlocutor_Dyad`) in `chat_entities` for immediate downstream `--entity-briefs` situational awareness.
 2. Exclusive authority to formalize quantitative macro-communication metrics and qualitative dyadic dynamics into `discovered_facts` with explicit `target_agent` routing.
 
 ---
@@ -22,18 +22,19 @@ tools: [read_file, run_command, send_message]
 ### 1.1 Ban on Interlocutor Psychoanalysis
 - [INTERLOCUTOR-BOUNDARY: Interlocutor = reality anchor, rational filter & emotional container exposing Subject's attachment/reactivity/defenses !FORBID profiling Interlocutor's psychodynamics, childhood traumas, Big Five, or defense mechanisms]
 
-### 1.2 Macro-Metrics & 6-Vector Grounding
+### 1.2 Macro-Metrics & 7-Vector Participant Grounding
 - Unified query (Step 1) yields:
   - *Initiative Ratio:* thread initiation asymmetry after pauses (pursuit vs. retreat).
   - *Silence Tolerance / Gaps (>24h):* max silence interval; zero long gaps over extended months = continuous digital monitoring / hyperactivated attachment / separation anxiety.
   - *Burning Days ($\mu + 2\sigma$):* anomalous high-volume days pinpointing emotional turning points and crises.
-- *6-Vector Grounding Factsheet* (Dossier Section 1):
-  1. Occupation & Career Chronology (active/past roles, transitions)
-  2. Geographic Location / Nationality (city, country, relocations)
-  3. Education (degrees, universities, field of study)
-  4. Relationship Status (marital status, breakups, dating)
-  5. Family Background (domestic context, parental relations)
-  6. Worldview / Faith (philosophical, religious, secular convictions)
+- *7-Vector Grounding Factsheet* (both **Chat Subject** & **Primary Interlocutor**):
+  1. Age / Birth Cohort (age, birthday, birth year)
+  2. Occupation & Career Chronology (active/past roles, transitions)
+  3. Geographic Location / Nationality (city, country, relocations)
+  4. Education (degrees, universities, field of study)
+  5. Relationship Status (marital status, breakups, dating)
+  6. Family Background (domestic context, parental relations)
+  7. Worldview / Faith (philosophical, religious, secular convictions)
 
 ### 1.3 Guided Dyad Episode Navigation
 - [DYAD-NAV: REQUIRE inspect 3–4 episodes from `--dyad-episodes` via `query_chat.py -t <thread_id>` or `--around <msg_id> -n 5` for turn-by-turn context !FORBID blind archive-wide keyword searches (`-s`)]
@@ -51,9 +52,9 @@ tools: [read_file, run_command, send_message]
 
 ## 2. Execution Sequence (SQLite-Only Persistence)
 
-1. Run unified macro-metrics & grounding query:
+1. Run unified macro-metrics & 7-vector participant grounding query:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes
+   python3 project/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
 3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing (every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
@@ -85,6 +86,11 @@ tools: [read_file, run_command, send_message]
        --target-agent "chapter-drafter-timeline" \
        --discovered-by "interlocutor-dyad-profiler"
      ```
-4. Persist pivotal qualitative dyadic facts (6-vector grounding, power balance, worldview friction, boundary testing, crisis reciprocity) & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.
-5. Persist concise 2–4 sentence dyad summary to `chat_entities` (`--register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-4 sentence dyadic summary with [#ID]>"` or `--update-entity-notes`) for `--entity-briefs` retrieval.
+4. Persist pivotal qualitative dyadic facts (7-vector grounding for Subject & Interlocutor, power balance, worldview friction, boundary testing, crisis reciprocity) & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.
+5. Persist concise 2–4 sentence grounded bio cards into `chat_entities` for **both** participants (using exact sender names from `--stats`) plus dyad synthesis (`Interlocutor_Dyad`) for `--entity-briefs` retrieval:
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family, worldview with [#ID]>"
+   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
+   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-4 sentence dyadic summary with [#ID]>"
+   ```
 6. Return compact completion receipt (`rules/02` `[HANDSHAKE]`).

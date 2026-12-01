@@ -348,8 +348,9 @@ log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merg
 dyad_task = tracked_agent(
     "stage2",
     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-    f"Run `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, "
-    "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and dyad synthesis to `chat_entities` "
+    f"Run `--stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes`, "
+    "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and concise 7-vector bio cards "
+    "for `Chat Subject`, `Primary Interlocutor`, and `Interlocutor_Dyad` into `chat_entities` "
     "(SQLite-only; do NOT write `.md` files), and return JSON receipt.",
     RECEIPT_SCHEMA,
     role=f"Interlocutor Dyad Profiler - {CHAT_ID}",
