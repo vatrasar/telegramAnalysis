@@ -14,14 +14,14 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scr
 
 ### 2.1 Qualitative Search & Context Verification
 ```bash
-# Pre-verified facts & semantic thread search (with chunk-level #start-#end snippets):
+# Pre-verified facts & semantic thread search (use short natural phrases; repeat --semantic for multiple angles):
 python3 project/scripts/query_chat.py -C "<chat_id>" --semantic-facts "<question>"
-python3 project/scripts/query_chat.py -C "<chat_id>" --semantic "<concept or question>" -n 10
+python3 project/scripts/query_chat.py -C "<chat_id>" --semantic "<phrase 1>" --semantic "<phrase 2>" -n 10
 python3 project/scripts/query_chat.py -C "<chat_id>" --facts-for-thread <thread_id>
 
-# Lexical FTS5 search (exact nouns, handles, numbers, dates, sender filter):
-python3 project/scripts/query_chat.py -C "<chat_id>" -s "keyword1 OR keyword2" -S "<SenderName>" -n 10
-python3 project/scripts/query_chat.py -C "<chat_id>" -st "topic keyword"
+# Lexical FTS5 search (supports OR/AND/NOT and prefix wildcards word*, sender filter):
+python3 project/scripts/query_chat.py -C "<chat_id>" -s "keyword1* OR keyword2*" -S "<SenderName>" -n 15
+python3 project/scripts/query_chat.py -C "<chat_id>" -st "topic1 OR topic2*"
 
 # Multi-thread snippet reconnaissance (Scaledown extraction + windowed turns):
 python3 project/scripts/query_chat.py -C "<chat_id>" -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"

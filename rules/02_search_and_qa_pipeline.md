@@ -55,14 +55,16 @@ python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id
 ```
 
 ### 5.2 Semantic Thread Search (Primary Discovery)
-`--semantic` returns thread matches with chunk-level matched snippets (`#start_msg_id-#end_msg_id`) automatically:
+`--semantic` returns thread matches with chunk-level matched snippets (`#start_msg_id-#end_msg_id`) automatically.
+- [SEMANTIC-QUERY-HYGIENE: use short, natural descriptive phrases; !FORBID stuffing 5+ unrelated keywords into one `--semantic` string — repeat `--semantic "<phrase1>" --semantic "<phrase2>"` in one command instead]
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive concept or question>" -n 10
+python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive phrase 1>" --semantic "<descriptive phrase 2>" -n 10
 ```
 
 ### 5.3 Lexical FTS5 Search (Exact Nouns, Numbers, URLs, Dates)
+Supports `OR`/`AND`/`NOT` and prefix wildcards (`word*` for plurals/inflections):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -s "<exact term or phrase>" -S "<sender>" -n 10
+python3 project/scripts/query_chat.py -C <chat_id> -s "hospital* OR clinic*" -S "<sender>" -n 15
 ```
 
 ### 5.4 Single-Shot Multi-Thread Snippet Reconnaissance (`-ts`)
