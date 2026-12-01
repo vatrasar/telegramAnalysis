@@ -17,7 +17,8 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
 - [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
-- [DELEGATE: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
+- [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 7-vector bio cards into `chat_entities` for `--entity-briefs`]
+- [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
   1. Enrich & triage: `python3 project/scripts/triage_threads.py -C <chat_id> --enrich`
   2. Screen candidates: `python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1` -> `--suggest-clusters --json`
   3. Dispatch parallel `entity-investigator` (`Model: "inherit"`, max `15–20` threads/worker): `-ts` Scaledown snippets -> `--stage-entity`/`--stage-entities-batch` + `--record-thread-audit` + `--record-facts-batch`
@@ -73,7 +74,7 @@ python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --me
   ```bash
   python3 project/scripts/query_chat.py -C <chat_id> --shard-entity "<Name>" --batch-size 15
   ```
-- Dispatch parallel `search-investigator` workers (`Model: "inherit"`, up to `15–20` threads/worker), consolidate returned JSON packets, and deliver a single chronologically anchored answer.
+- Dispatch parallel `search-investigator` workers (`Model: "inherit"`, up to `15–20` threads/worker; pass key `--entity-briefs` context or let workers load `--entity-briefs` for situational awareness), consolidate returned JSON packets, and deliver a single chronologically anchored answer.
 
 ## 6. Grounded Answering, Locks, Cache & Zero-Profiling Boundary
 - [CACHE-AND-LOCKS: respect `[CACHED AUDIT]` (`📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE`) and single-flight `[IN-FLIGHT LOCK]`; `--force` allowed ONLY per rule 01]

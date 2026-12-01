@@ -15,12 +15,16 @@ tools: [read_file, run_command]
 
 ## 1. Operational Execution Workflow
 
-### Step 1: Pre-Verified Facts & Single-Shot Snippet Reconnaissance
-1. Check pre-verified facts for assigned threads if already cached:
+### Step 1: Entity Awareness, Pre-Verified Facts & Single-Shot Snippet Reconnaissance
+1. Load compact participant & third-party entity index for situational awareness (use `--entity-briefs --ids <id>` only if full bio details are needed):
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
+   ```
+2. Check pre-verified facts for assigned threads if already cached:
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
    ```
-2. Run single-shot `-ts` across assigned threads with relevant terms (Scaledown extraction snippets + `±4` windowed context):
+3. Run single-shot `-ts` across assigned threads with relevant terms (Scaledown extraction snippets + `±4` windowed context):
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<Key_Terms>"
    ```

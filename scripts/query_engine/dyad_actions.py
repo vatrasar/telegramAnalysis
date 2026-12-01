@@ -6,8 +6,10 @@ from typing import Dict, Any, Optional
 
 from .interlocutor_dyad import (
     build_interlocutor_grounding_card,
+    build_participant_grounding_cards,
     build_dyad_episodes_map,
     print_interlocutor_grounding_report,
+    print_participant_grounding_report,
     print_dyad_episodes_report,
 )
 from .entity_profile_decider import (
@@ -23,13 +25,14 @@ def handle_dyad_and_profile_actions(
     batch_config: Dict[str, Any],
     resolved_chat_id: Optional[str]
 ) -> bool:
-    """Handle CLI dispatch for --interlocutor-grounding, --dyad-episodes, --entity-profile-map, and --entity-profile-queue."""
+    """Handle CLI dispatch for --participant-grounding, --interlocutor-grounding, --dyad-episodes, --entity-profile-map, and --entity-profile-queue."""
+    participant_target = getattr(args, "participant_grounding", None) or batch_config.get("participant_grounding")
     do_grounding = getattr(args, "interlocutor_grounding", False) or batch_config.get("interlocutor_grounding", False)
     do_dyad_episodes = getattr(args, "dyad_episodes", False) or batch_config.get("dyad_episodes", False)
     entity_map_target = getattr(args, "entity_profile_map", None) or batch_config.get("entity_profile_map")
     do_profile_queue = getattr(args, "entity_profile_queue", False) or batch_config.get("entity_profile_queue", False)
 
-    if not do_grounding and not do_dyad_episodes and not entity_map_target and not do_profile_queue:
+    if not participant_target and not do_grounding and not do_dyad_episodes and not entity_map_target and not do_profile_queue:
         return False
 
     if not resolved_chat_id:
@@ -39,6 +42,15 @@ def handle_dyad_and_profile_actions(
     conn = sqlite3.connect(args.db)
 
     try:
+        if participant_target:
+            print(f"[*] Extracting System-1 7-Vector Participant Grounding ({participant_target}) for chat '{resolved_chat_id}'...")
+            res = build_participant_grounding_cards(conn, resolved_chat_id, target=participant_target)
+            if getattr(args, "json", False):
+                import json
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print_participant_grounding_report(res)
+
         if do_grounding:
             print(f"[*] Extracting System-1 Interlocutor Biographical Grounding for chat '{resolved_chat_id}'...")
             card = build_interlocutor_grounding_card(conn, resolved_chat_id)
