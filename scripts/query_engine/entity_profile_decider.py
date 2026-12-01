@@ -23,6 +23,7 @@ from .sharding import _extract_clean_aliases
 from .entity_profile_data import (
     _extract_negative_boundaries,
     _load_entity_metadata,
+    _load_entity_profile_context,
     _load_thread_transcripts,
     _format_transcript,
 )
@@ -84,6 +85,7 @@ def evaluate_entity_thread_system1(
     role: str = "",
     negative_boundaries: Optional[List[str]] = None,
     rows: Optional[List[Tuple[Any, ...]]] = None,
+    context: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Evaluate a thread for an entity using System-1 dual-gate filtering.
 
@@ -113,6 +115,8 @@ def evaluate_entity_thread_system1(
         header_parts.append(f"Verified Role: {role}")
     if alias_str:
         header_parts.append(f"Known Aliases/Patterns: {alias_str}")
+    if context:
+        header_parts.append(f"Context: {context}")
     if negative_boundaries:
         header_parts.append(f"Negative Boundaries (DO NOT conflate): {'; '.join(negative_boundaries)}")
 
@@ -230,8 +234,9 @@ def _sweep_all_threads_multi_entity_system1(
         questions: Dict[str, Any] = {}
         for idx, spec in enumerate(chunk):
             alias_s = ", ".join(sorted(spec["aliases"]))
+            ctx_s = f" | Context: {spec['context'][:160]}" if spec.get("context") else ""
             bounds_s = f" | Boundaries: {'; '.join(spec['boundaries'])}" if spec["boundaries"] else ""
-            dir_lines.append(f"- e_{idx}: '{spec['name']}' (Role: {spec['role'] or 'unknown'} | Aliases: {alias_s}{bounds_s})")
+            dir_lines.append(f"- e_{idx}: '{spec['name']}' (Role: {spec['role'] or 'unknown'} | Aliases: {alias_s}{ctx_s}{bounds_s})")
             questions[f"e_{idx}"] = {
                 "type": "noul",
                 "instructions": (
@@ -289,7 +294,11 @@ def map_entity_profile_system1(
     model = _resolve_triage_model(cfg)
 
     aliases = _extract_clean_aliases(conn, chat_id, entity_name)
-    role, boundaries = _load_entity_metadata(conn, chat_id, entity_name)
+    profile_ctx = _load_entity_profile_context(conn, chat_id, entity_name)
+    role = profile_ctx["role"]
+    boundaries = profile_ctx["boundaries"]
+    context = profile_ctx["context"]
+    anchor_thread_ids = profile_ctx["anchor_thread_ids"]
     transcripts = _load_thread_transcripts(conn, chat_id, thread_ids=candidate_thread_ids)
 
     evaluated_threads: List[Dict[str, Any]] = []
@@ -311,6 +320,7 @@ def map_entity_profile_system1(
                     role,
                     boundaries,
                     rows,
+                    context,
                 )
                 for tid, rows in transcripts
             ]
@@ -325,6 +335,22 @@ def map_entity_profile_system1(
                         bio_accum["locations"].add(bio["location"])
                     if bio["markers"]:
                         bio_accum["markers"].add(bio["markers"])
+
+    found_tids = {t["thread_id"] for t in evaluated_threads}
+    for anchor_tid in anchor_thread_ids:
+        if anchor_tid not in found_tids:
+            evaluated_threads.append({
+                "thread_id": anchor_tid,
+                "confidence": 1.0,
+                "relational_depth": round(min_salience, 2),
+                "biographical_salience": round(min_salience, 2),
+                "max_salience": round(min_salience, 2),
+                "quote_preview": "",
+                "anchor_guaranteed": True,
+                "module_a_bio": {"occupation": "", "location": "", "markers": ""},
+                "module_b_relational": {"anchor_quote": ""},
+            })
+            found_tids.add(anchor_tid)
 
     sorted_threads = sorted(
         evaluated_threads,
@@ -383,6 +409,11 @@ def build_entity_profile_queue(
     )
     rows = cur.fetchall()
 
+    profile_contexts = {
+        name: _load_entity_profile_context(conn, chat_id, name)
+        for _, name, _, _ in rows
+    }
+
     hits_by_entity: Optional[Dict[str, List[str]]] = None
     if len(rows) > 1:
         cfg = load_config()
@@ -392,11 +423,12 @@ def build_entity_profile_queue(
         entity_specs = [
             {
                 "name": name,
-                "role": (role or "").strip(),
+                "role": profile_contexts[name]["role"] or (role or "").strip(),
                 "aliases": _extract_clean_aliases(conn, chat_id, name),
-                "boundaries": _extract_negative_boundaries(notes),
+                "context": profile_contexts[name]["context"],
+                "boundaries": profile_contexts[name]["boundaries"],
             }
-            for _, name, role, notes in rows
+            for _, name, role, _ in rows
         ]
         hits_by_entity = _sweep_all_threads_multi_entity_system1(
             transcripts, entity_specs, api_key, model, concurrency=concurrency
@@ -404,8 +436,9 @@ def build_entity_profile_queue(
 
     queue: List[Dict[str, Any]] = []
     for entity_id, name, role, notes in rows:
+        anchor_tids = profile_contexts[name]["anchor_thread_ids"]
         if hits_by_entity is not None:
-            matched_tids = hits_by_entity.get(name, [])
+            matched_tids = list(dict.fromkeys(hits_by_entity.get(name, []) + anchor_tids))
             if matched_tids:
                 pm = map_entity_profile_system1(
                     conn,
@@ -433,7 +466,7 @@ def build_entity_profile_queue(
             "salient_count": len(tids),
             "salient_thread_ids": tids,
             "aliases": pm.get("aliases", []),
-            "negative_boundaries": _extract_negative_boundaries(notes),
+            "negative_boundaries": profile_contexts[name]["boundaries"],
         })
 
     return {
