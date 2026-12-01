@@ -1,58 +1,54 @@
 """System-1 Participant Biographical Grounding Engine.
 
-Provides automated, deterministic biographical grounding for both the Chat Subject
-and Primary Interlocutor across 6 vectors: age, job, education, location,
-relationship, and family.
+Scans chat threads in parallel via OpenRouter Decisions API (native System-1 noul
+classification) parameterized with the exact Chat Subject and Primary Interlocutor
+names across 6 biographical vectors: age, job, education, location, relationship, family.
 """
 
 import json
 import sqlite3
 import time
-import urllib.request
 import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from common.config import load_config, get_api_key
+from common.config import get_api_key, load_config
 
+BIOGRAPHICAL_VECTORS: Tuple[str, ...] = (
+    "age",
+    "job",
+    "education",
+    "location",
+    "relationship",
+    "family",
+)
 
-BIOGRAPHICAL_KEYWORDS = {
-    "age": [
-        "years old", "age", "born", "birthday",
-        "rocznik", "urodziny", "urodzony", "urodzona",
-        "mam lat", "lat mam", "skończyłem", "skończyłam", "wieku"
-    ],
-    "job": [
-        "work", "job", "boss", "company", "office", "project", "client", "salary", "career", "hire",
-        "fired", "praca", "szef", "firma", "biuro", "projekt", "klient", "zarobki", "korpo", "pracuję", "pracowalem", "pracowałem"
-    ],
-    "education": [
-        "study", "studies", "university", "college", "bachelor", "master", "degree", "exam", "campus",
-        "studia", "uniwersytet", "licencjat", "magisterka", "egzamin", "studiuję", "studiowalem", "obrona", "uczelnia"
-    ],
-    "location": [
-        "live in", "moved to", "apartment", "city", "country", "relocate", "hometown",
-        "mieszkam", "przeprowadzka", "miasto", "kraj", "mieszkanie", "pochodzę"
-    ],
-    "relationship": [
-        "girlfriend", "wife", "husband", "boyfriend", "fiance", "dating", "broke up", "single", "partner", "married", "divorced",
-        "dziewczyna", "żona", "mąż", "męża", "mężem", "żonaty", "zamężna", "narzeczony", "narzeczona",
-        "chłopak", "randka", "rozstanie", "rozwód", "rozwiedziony", "rozwiedziona", "singiel", "partnerka"
-    ],
-    "family": [
-        "my father", "my mother", "mom", "dad", "brother", "sister", "parents",
-        "mama", "tata", "brat", "siostra", "rodzice", "rodzina", "ojciec", "matka"
-    ]
+_VECTOR_PROMPTS: Dict[str, str] = {
+    "age": "Does this conversation reveal a factual detail about {name}'s age, birth year, or birthday?",
+    "job": "Does this conversation reveal a factual detail about {name}'s job, profession, business, company, or career?",
+    "education": "Does this conversation reveal a factual detail about {name}'s education, university, degree, or field of study?",
+    "location": "Does this conversation reveal a factual detail about where {name} lives, is from, or moved to (city, country, hometown)?",
+    "relationship": "Does this conversation reveal a factual detail about {name}'s romantic relationship or marital status (single, dating, partner, married, divorced)?",
+    "family": "Does this conversation reveal a factual detail about {name}'s family members (parents, siblings, children)?",
 }
+
+_MAX_CHUNK_CHARS = 24000
 
 
 def _resolve_decider_model(cfg: Dict[str, Any]) -> str:
-    """Resolve configured System-1 decider model without silent non-decider fallback."""
-    return (
+    """Resolve configured System-1 decider model without silent fallback."""
+    model = (
         cfg.get("triage_model")
         or cfg.get("models", {}).get("system1_decider")
-        or "~perplexity/pplx-decider-latest"
-    )
+        or ""
+    ).strip()
+    if not model:
+        raise ValueError(
+            "Missing 'triage_model' (or 'models.system1_decider') in config/embeddings_config.json"
+        )
+    return model
 
 
 def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str) -> Optional[str]:
@@ -62,12 +58,15 @@ def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str) -> Optional
     row = cur.fetchone()
     subject = (row[0] or "").strip().lower() if row else ""
 
-    cur.execute("""
-    SELECT sender, count(*) as cnt FROM messages
-    WHERE chat_id = ? AND sender IS NOT NULL AND trim(sender) != ''
-    GROUP BY sender
-    ORDER BY cnt DESC;
-    """, (chat_id,))
+    cur.execute(
+        """
+        SELECT sender, count(*) as cnt FROM messages
+        WHERE chat_id = ? AND sender IS NOT NULL AND trim(sender) != ''
+        GROUP BY sender
+        ORDER BY cnt DESC;
+        """,
+        (chat_id,),
+    )
     rows = cur.fetchall()
     for s, _cnt in rows:
         clean_s = s.strip()
@@ -80,12 +79,15 @@ def get_chat_participants(conn: sqlite3.Connection, chat_id: str) -> Dict[str, O
     """Identify the Chat Subject and Primary Interlocutor from chat metadata and message counts."""
     interlocutor = get_primary_interlocutor(conn, chat_id)
     cur = conn.cursor()
-    cur.execute("""
-    SELECT sender, count(*) as cnt FROM messages
-    WHERE chat_id = ? AND sender IS NOT NULL AND trim(sender) != ''
-    GROUP BY sender
-    ORDER BY cnt DESC;
-    """, (chat_id,))
+    cur.execute(
+        """
+        SELECT sender, count(*) as cnt FROM messages
+        WHERE chat_id = ? AND sender IS NOT NULL AND trim(sender) != ''
+        GROUP BY sender
+        ORDER BY cnt DESC;
+        """,
+        (chat_id,),
+    )
     senders = [r[0].strip() for r in cur.fetchall() if r[0] and r[0].strip()]
 
     if not senders:
@@ -100,194 +102,284 @@ def get_chat_participants(conn: sqlite3.Connection, chat_id: str) -> Dict[str, O
     return {"subject": subject, "interlocutor": interlocutor}
 
 
-def _call_decisions_api(payload: Dict[str, Any], api_key: str, max_retries: int = 5) -> Dict[str, Any]:
+def _call_decisions_api(
+    payload: Dict[str, Any], api_key: str, max_retries: int = 5
+) -> Dict[str, Any]:
     """Execute POST request to OpenRouter Decisions API with retry backoff."""
     url = "https://openrouter.ai/api/alpha/decisions"
     headers = {
         "Authorization": f"Bearer {api_key.strip()}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/vatrasar/telegramAnalysis",
-        "X-Title": "System-1 Participant Grounding Engine"
+        "X-Title": "System-1 Participant Grounding Engine",
     }
     req_data = json.dumps(payload).encode("utf-8")
     for attempt in range(max_retries):
         try:
             req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=45) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(3.0 * (attempt + 1))
+            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
+                time.sleep(2.5 * (attempt + 1))
                 continue
-            raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}")
+            raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}") from e
         except Exception as e:
             if attempt < max_retries - 1:
                 time.sleep(1.2 ** attempt)
                 continue
-            raise e
+            raise
     return {}
 
 
-def extract_autobiographical_candidates(
+def _fetch_chat_threads(conn: sqlite3.Connection, chat_id: str) -> List[Dict[str, Any]]:
+    """Fetch threads for chat_id, falling back to grouping messages if threads table is empty."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT thread_id, start_date, end_date, dialogue_text
+        FROM threads
+        WHERE chat_id = ? AND dialogue_text IS NOT NULL AND trim(dialogue_text) != ''
+        ORDER BY start_timestamp ASC;
+        """,
+        (chat_id,),
+    )
+    rows = cur.fetchall()
+    if rows:
+        return [
+            {
+                "thread_id": r[0],
+                "start_date": str(r[1] or "")[:10],
+                "end_date": str(r[2] or "")[:10],
+                "dialogue_text": r[3],
+            }
+            for r in rows
+        ]
+
+    # Fallback for minimal test databases that populate messages without threads
+    cur.execute(
+        """
+        SELECT thread_id, min(date), max(date),
+               group_concat('[#' || id || ' | ' || substr(date, 1, 16) || '] ' || sender || ': ' || text, char(10))
+        FROM messages
+        WHERE chat_id = ? AND thread_id IS NOT NULL AND text IS NOT NULL
+        GROUP BY thread_id
+        ORDER BY min(timestamp) ASC;
+        """,
+        (chat_id,),
+    )
+    return [
+        {
+            "thread_id": r[0],
+            "start_date": str(r[1] or "")[:10],
+            "end_date": str(r[2] or "")[:10],
+            "dialogue_text": r[3] or "",
+        }
+        for r in cur.fetchall()
+        if r[3]
+    ]
+
+
+def _build_thread_questions(targets: List[Tuple[str, str, str]]) -> Dict[str, Any]:
+    """Build System-1 noul questions parameterized by exact participant names."""
+    questions: Dict[str, Any] = {}
+    for target_key, _role_label, speaker_name in targets:
+        for domain in BIOGRAPHICAL_VECTORS:
+            q_key = f"{target_key}__{domain}"
+            questions[q_key] = {
+                "type": "noul",
+                "instructions": _VECTOR_PROMPTS[domain].format(name=speaker_name),
+            }
+    return questions
+
+
+def _scan_single_thread(
+    thread: Dict[str, Any],
+    questions: Dict[str, Any],
+    api_key: str,
+    model: str,
+) -> Dict[str, float]:
+    """Evaluate one thread (chunked if huge) via System-1 Decisions API and return max noul per question."""
+    text = thread["dialogue_text"]
+    chunks = [
+        text[i : i + _MAX_CHUNK_CHARS]
+        for i in range(0, len(text), _MAX_CHUNK_CHARS)
+    ] or [""]
+
+    best_scores: Dict[str, float] = {k: 0.0 for k in questions}
+    for chunk in chunks:
+        payload = {
+            "model": model,
+            "state": (
+                f"THREAD {thread['thread_id']} [{thread['start_date']} .. {thread['end_date']}]:\n"
+                f"{chunk}"
+            ),
+            "questions": questions,
+        }
+        res = _call_decisions_api(payload, api_key)
+        answers = res.get("answers", {})
+        for q_key in questions:
+            prob = float(answers.get(q_key, {}).get("noul", 0.0))
+            if prob > best_scores[q_key]:
+                best_scores[q_key] = prob
+    return best_scores
+
+
+def scan_threads_for_participants_system1(
     conn: sqlite3.Connection,
     chat_id: str,
+    targets: List[Tuple[str, str, str]],
+    min_prob: float = 0.65,
+    max_threads_per_vector: int = 5,
+    concurrency: int = 8,
+) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """Scan all chat threads in parallel via System-1 and return matched threads per target/vector."""
+    cfg = load_config()
+    api_key = get_api_key(cfg)
+    model = _resolve_decider_model(cfg)
+
+    threads = _fetch_chat_threads(conn, chat_id)
+    questions = _build_thread_questions(targets)
+
+    results: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
+        t_key: {d: [] for d in BIOGRAPHICAL_VECTORS} for t_key, _, _ in targets
+    }
+    if not threads or not questions:
+        return results
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as executor:
+        future_map = {
+            executor.submit(_scan_single_thread, th, questions, api_key, model): th
+            for th in threads
+        }
+        for future in as_completed(future_map):
+            th = future_map[future]
+            scores = future.result()
+            for t_key, _, _ in targets:
+                for domain in BIOGRAPHICAL_VECTORS:
+                    prob = scores.get(f"{t_key}__{domain}", 0.0)
+                    if prob >= min_prob:
+                        results[t_key][domain].append(
+                            {
+                                "thread_id": th["thread_id"],
+                                "start_date": th["start_date"],
+                                "probability": round(prob, 3),
+                            }
+                        )
+
+    for t_key in results:
+        for domain in BIOGRAPHICAL_VECTORS:
+            results[t_key][domain].sort(key=lambda x: x["probability"], reverse=True)
+            results[t_key][domain] = results[t_key][domain][:max_threads_per_vector]
+
+    return results
+
+
+def _format_vector_summary(matches: List[Dict[str, Any]]) -> str:
+    """Format matched thread list into a compact human-readable status string."""
+    if not matches:
+        return "No threads matched (System-1 scan)"
+    parts = [f"{m['thread_id']} [{m['start_date']}, p={m['probability']:.2f}]" for m in matches]
+    return f"Matched {len(matches)} thread(s): " + ", ".join(parts)
+
+
+def _assemble_card(
+    chat_id: str,
+    role_label: str,
     speaker: str,
-    limit_per_domain: int = 6
-) -> Dict[str, List[Dict[str, Any]]]:
-    """Filter messages where sender == speaker for autobiographical keyword hits."""
-    cur = conn.cursor()
-    domain_candidates: Dict[str, List[Dict[str, Any]]] = {d: [] for d in BIOGRAPHICAL_KEYWORDS}
-
-    for domain, kws in BIOGRAPHICAL_KEYWORDS.items():
-        like_clauses = " OR ".join(["lower(text) LIKE ?" for _ in kws])
-        params = [chat_id, speaker] + [f"%{kw}%" for kw in kws]
-        sql = f"""
-        SELECT id, thread_id, date, text
-        FROM messages
-        WHERE chat_id = ? AND sender = ? AND text IS NOT NULL AND length(text) >= 10
-          AND ({like_clauses})
-        ORDER BY date ASC;
-        """
-        cur.execute(sql, params)
-        rows = cur.fetchall()
-
-        if len(rows) > limit_per_domain:
-            step = len(rows) / limit_per_domain
-            picked = [rows[int(i * step)] for i in range(limit_per_domain)]
-        else:
-            picked = rows
-
-        for r in picked:
-            domain_candidates[domain].append({
-                "message_id": r[0],
-                "thread_id": r[1],
-                "timestamp": r[2],
-                "text": r[3]
-            })
-    return domain_candidates
-
-
-def evaluate_grounding_candidate_system1(
-    candidate: Dict[str, Any],
-    domain: str,
-    api_key: str,
-    model: str
-) -> Optional[Dict[str, Any]]:
-    """Evaluate candidate utterance via System-1 to verify factual self-disclosure."""
-    text_snippet = candidate["text"][:1200]
-    payload = {
-        "model": model,
-        "state": f"SPEAKER AUTOBIOGRAPHICAL UTTERANCE [{candidate['timestamp']}]:\n{text_snippet}",
-        "questions": {
-            "is_factual_self_disclosure": {
-                "type": "noul",
-                "instructions": (
-                    f"Does the speaker disclose an authentic, factual personal detail about their own {domain} "
-                    f"(NOT hypothetical, NOT a joke, NOT referring to someone else)?"
-                )
-            },
-            "status_nature": {
-                "type": "choice",
-                "instructions": f"What is the factual status regarding {domain} disclosed here?",
-                "criteria": {
-                    "active_current": "An active, confirmed current reality or completed milestone",
-                    "historical_past": "A past status, previous job, or former reality",
-                    "unexecuted_plan": "A future desire, proposal, wish, or unconfirmed plan",
-                    "not_applicable": "Not an authentic personal self-disclosure"
-                }
-            }
-        }
-    }
-    res = _call_decisions_api(payload, api_key)
-    decisions = res.get("decisions", {})
-    p_fact = decisions.get("is_factual_self_disclosure", {}).get("probability", 0.0)
-    status = decisions.get("status_nature", {}).get("choice", "not_applicable")
-    quote_obj = decisions.get("verbatim_fact", {})
-    quote_text = quote_obj.get("text", "").strip() if quote_obj else ""
-    if not quote_text:
-        quote_text = str(candidate.get("text", "")).strip()
-
-    if p_fact >= 0.65 and status in ("active_current", "historical_past") and quote_text:
-        return {
-            "domain": domain,
-            "message_id": candidate["message_id"],
-            "thread_id": candidate["thread_id"],
-            "timestamp": candidate["timestamp"],
-            "status": status,
-            "confidence": round(p_fact, 3),
-            "verbatim_quote": quote_text
-        }
-    return None
-
-
-def reconcile_chronology_system1(
-    facts: List[Dict[str, Any]],
-    domain: str,
-    api_key: str,
-    model: str
+    model: str,
+    vector_matches: Dict[str, List[Dict[str, Any]]],
+    total_threads_scanned: int,
 ) -> Dict[str, Any]:
-    """Reconcile multiple chronological facts in the same domain."""
-    if not facts:
-        return {"domain": domain, "summary": "No verified data", "current": None, "history": []}
-    if len(facts) == 1:
-        f = facts[0]
-        return {
+    """Assemble a participant grounding card from System-1 thread matches."""
+    vectors: Dict[str, Any] = {}
+    unique_tids: List[str] = []
+    seen = set()
+
+    for domain in BIOGRAPHICAL_VECTORS:
+        matches = vector_matches.get(domain, [])
+        vectors[domain] = {
             "domain": domain,
-            "summary": f["verbatim_quote"],
-            "current": f,
-            "history": []
+            "summary": _format_vector_summary(matches),
+            "matched_threads": matches,
         }
-
-    sorted_facts = sorted(facts, key=lambda x: str(x.get("timestamp", "")))
-    fact_a = sorted_facts[0]
-    fact_b = sorted_facts[-1]
-
-    payload = {
-        "model": model,
-        "state": (
-            f"DOMAIN: {domain.upper()}\n"
-            f"EARLIER FACT A [{fact_a['timestamp']} | #{fact_a['message_id']}]: \"{fact_a['verbatim_quote']}\"\n"
-            f"LATER FACT B [{fact_b['timestamp']} | #{fact_b['message_id']}]: \"{fact_b['verbatim_quote']}\""
-        ),
-        "questions": {
-            "chronological_relation": {
-                "type": "choice",
-                "instructions": "Determine the chronological relationship between earlier FACT A and later FACT B:",
-                "criteria": {
-                    "career_or_status_progression": "FACT B is a later career/milestone evolution superseding FACT A over time",
-                    "parallel_or_combined": "Both facts are true simultaneously (e.g. dual roles, side-gig)",
-                    "contradiction_or_joke": "One of the facts is inaccurate, sarcastic, or retracted",
-                    "unrelated": "The statements refer to unrelated topics"
-                }
-            },
-            "current_effective_status": {
-                "type": "choice",
-                "instructions": "Which statement represents the current / latest established reality?",
-                "criteria": {
-                    "fact_b_latest": "FACT B is the latest active reality",
-                    "both_valid": "Both are concurrently valid",
-                    "fact_a_only": "FACT A remains valid",
-                    "unresolved": "Ambiguous"
-                }
-            }
-        }
-    }
-    res = _call_decisions_api(payload, api_key)
-    decisions = res.get("decisions", {})
-    rel = decisions.get("chronological_relation", {}).get("choice", "career_or_status_progression")
-
-    if rel == "career_or_status_progression":
-        summary = f"{fact_b['verbatim_quote']} (Since {fact_b['timestamp'][:7]}; Previously: {fact_a['verbatim_quote']} [{fact_a['timestamp'][:7]}])"
-    else:
-        summary = f"{fact_b['verbatim_quote']} [{fact_b['timestamp'][:10]}]"
+        for m in matches:
+            tid = m["thread_id"]
+            if tid not in seen:
+                seen.add(tid)
+                unique_tids.append(tid)
 
     return {
-        "domain": domain,
-        "summary": summary,
-        "current": fact_b,
-        "history": sorted_facts[:-1],
-        "relation_type": rel
+        "chat_id": chat_id,
+        "speaker": speaker,
+        "role": role_label,
+        "interlocutor": speaker,
+        "model": model,
+        "threads_scanned": total_threads_scanned,
+        "vectors": vectors,
+        "domains": vectors,
+        "matched_thread_ids": unique_tids,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def build_participant_grounding_cards(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    target: str = "both",
+    min_prob: float = 0.65,
+    max_threads_per_vector: int = 5,
+    concurrency: int = 8,
+) -> Dict[str, Any]:
+    """Build 6-vector System-1 thread-scan grounding cards for Subject, Primary Interlocutor, or both."""
+    participants = get_chat_participants(conn, chat_id)
+    targets: List[Tuple[str, str, str]] = []
+    if target in ("both", "subject") and participants.get("subject"):
+        targets.append(("subject", "Chat Subject", participants["subject"]))
+    if target in ("both", "interlocutor") and participants.get("interlocutor"):
+        targets.append(("interlocutor", "Primary Interlocutor", participants["interlocutor"]))
+
+    if not targets:
+        return {
+            "error": "No participants found for chat.",
+            "chat_id": chat_id,
+            "target": target,
+            "participants": [],
+            "all_matched_thread_ids": [],
+        }
+
+    cfg = load_config()
+    model = _resolve_decider_model(cfg)
+    threads = _fetch_chat_threads(conn, chat_id)
+    scan_results = scan_threads_for_participants_system1(
+        conn,
+        chat_id,
+        targets,
+        min_prob=min_prob,
+        max_threads_per_vector=max_threads_per_vector,
+        concurrency=concurrency,
+    )
+
+    cards: List[Dict[str, Any]] = []
+    all_tids: List[str] = []
+    seen_all = set()
+    for t_key, role_label, speaker in targets:
+        card = _assemble_card(
+            chat_id, role_label, speaker, model, scan_results[t_key], len(threads)
+        )
+        cards.append(card)
+        for tid in card["matched_thread_ids"]:
+            if tid not in seen_all:
+                seen_all.add(tid)
+                all_tids.append(tid)
+
+    return {
+        "chat_id": chat_id,
+        "target": target,
+        "threads_scanned": len(threads),
+        "participants": cards,
+        "all_matched_thread_ids": all_tids,
     }
 
 
@@ -296,80 +388,36 @@ def build_speaker_grounding_card(
     chat_id: str,
     speaker: str,
     role_label: str = "Participant",
-    limit_per_domain: int = 6
+    min_prob: float = 0.65,
+    max_threads_per_vector: int = 5,
+    concurrency: int = 8,
 ) -> Dict[str, Any]:
-    """Execute automated System-1 biographical grounding pipeline for a single chat participant."""
+    """Execute System-1 thread-scan biographical grounding for a single chat participant."""
     cfg = load_config()
-    api_key = get_api_key(cfg)
     model = _resolve_decider_model(cfg)
-
-    domain_cands = extract_autobiographical_candidates(
-        conn, chat_id, speaker, limit_per_domain=limit_per_domain
+    threads = _fetch_chat_threads(conn, chat_id)
+    targets = [("speaker", role_label, speaker)]
+    scan_results = scan_threads_for_participants_system1(
+        conn,
+        chat_id,
+        targets,
+        min_prob=min_prob,
+        max_threads_per_vector=max_threads_per_vector,
+        concurrency=concurrency,
     )
-    grounded_vectors: Dict[str, Any] = {}
-
-    for domain, cands in domain_cands.items():
-        verified_facts = []
-        for c in cands:
-            fact = evaluate_grounding_candidate_system1(c, domain, api_key, model)
-            time.sleep(0.8)
-            if fact:
-                verified_facts.append(fact)
-        grounded_vectors[domain] = reconcile_chronology_system1(verified_facts, domain, api_key, model)
-
-    return {
-        "chat_id": chat_id,
-        "speaker": speaker,
-        "role": role_label,
-        "interlocutor": speaker,
-        "model": model,
-        "vectors": grounded_vectors,
-        "domains": grounded_vectors,
-        "generated_at": datetime.now(timezone.utc).isoformat()
-    }
+    return _assemble_card(
+        chat_id, role_label, speaker, model, scan_results["speaker"], len(threads)
+    )
 
 
 def build_interlocutor_grounding_card(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Any]:
-    """Execute complete automated System-1 biographical grounding pipeline for the primary interlocutor."""
+    """Execute System-1 thread-scan biographical grounding for the primary interlocutor."""
     interlocutor = get_primary_interlocutor(conn, chat_id)
     if not interlocutor:
         return {"error": "No interlocutor found for chat."}
     return build_speaker_grounding_card(
         conn, chat_id, interlocutor, role_label="Primary Interlocutor"
     )
-
-
-def build_participant_grounding_cards(
-    conn: sqlite3.Connection,
-    chat_id: str,
-    target: str = "both",
-    limit_per_domain: int = 6
-) -> Dict[str, Any]:
-    """Build 6-vector biographical grounding cards for Subject, Primary Interlocutor, or both."""
-    participants = get_chat_participants(conn, chat_id)
-    cards: List[Dict[str, Any]] = []
-
-    targets: List[tuple] = []
-    if target in ("both", "subject") and participants.get("subject"):
-        targets.append(("Chat Subject", participants["subject"]))
-    if target in ("both", "interlocutor") and participants.get("interlocutor"):
-        targets.append(("Primary Interlocutor", participants["interlocutor"]))
-
-    if not targets:
-        return {"error": "No participants found for chat.", "chat_id": chat_id, "target": target, "participants": []}
-
-    for role_label, speaker in targets:
-        cards.append(
-            build_speaker_grounding_card(
-                conn, chat_id, speaker, role_label=role_label, limit_per_domain=limit_per_domain
-            )
-        )
-
-    return {
-        "chat_id": chat_id,
-        "target": target,
-        "participants": cards
-    }
 
 
 def print_interlocutor_grounding_report(card: Dict[str, Any]) -> None:
@@ -380,19 +428,18 @@ def print_interlocutor_grounding_report(card: Dict[str, Any]) -> None:
 
     name = card.get("speaker") or card.get("interlocutor") or "Unknown"
     role = card.get("role", "INTERLOCUTOR")
-    print("\n" + "=" * 80)
-    print(f"👤 {role.upper()} GROUNDING CARD: {name.upper()} [Chat: {card['chat_id']}]")
-    print("=" * 80)
-    print(f"{'Domain Vector':<20} | {'Current Grounded Status':<55}")
-    print("-" * 80)
+    scanned = card.get("threads_scanned", 0)
+    print("\n" + "=" * 90)
+    print(f"👤 {role.upper()} GROUNDING CARD: {name.upper()} [Chat: {card['chat_id']} | Threads scanned: {scanned}]")
+    print("=" * 90)
+    print(f"{'Domain Vector':<15} | {'System-1 Matched Threads'}")
+    print("-" * 90)
 
     for domain, data in card.get("vectors", {}).items():
-        summary = data.get("summary", "No verified data")
-        if len(summary) > 55:
-            summary = summary[:52] + "..."
-        print(f"{domain.capitalize():<20} | {summary:<55}")
+        summary = data.get("summary", "No threads matched (System-1 scan)")
+        print(f"{domain.capitalize():<15} | {summary}")
 
-    print("=" * 80)
+    print("=" * 90)
 
 
 def print_participant_grounding_report(result: Dict[str, Any]) -> None:
@@ -402,3 +449,10 @@ def print_participant_grounding_report(result: Dict[str, Any]) -> None:
         return
     for card in result.get("participants", []):
         print_interlocutor_grounding_report(card)
+    all_tids = result.get("all_matched_thread_ids", [])
+    chat_id = result.get("chat_id", "<chat_id>")
+    if all_tids:
+        print(f"\n📌 SYSTEM-1 FLAGGED THREADS ({len(all_tids)} unique):")
+        print(f"   python3 project/scripts/query_chat.py -C {chat_id} -ts {','.join(all_tids)}")
+    else:
+        print("\n📌 SYSTEM-1 FLAGGED THREADS: None (0 threads crossed threshold).")

@@ -10,14 +10,12 @@ from typing import Dict, Any, List, Optional, Set
 
 from common.config import load_config, get_api_key
 from .participant_grounding import (
-    BIOGRAPHICAL_KEYWORDS,
+    BIOGRAPHICAL_VECTORS,
     _call_decisions_api,
     _resolve_decider_model,
     get_chat_participants,
     get_primary_interlocutor,
-    extract_autobiographical_candidates,
-    evaluate_grounding_candidate_system1,
-    reconcile_chronology_system1,
+    scan_threads_for_participants_system1,
     build_speaker_grounding_card,
     build_interlocutor_grounding_card,
     build_participant_grounding_cards,
