@@ -31,7 +31,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker proced
 - [MANUAL-FALLBACK (single-stage runs or environments without `run_workflow`):
   - **B.1:** `query_chat.py -C <chat_id> --triage-status` -> `triage_threads.py` -> `triage_threads.py -C <chat_id> --enrich`.
   - **B.2:** skill `entity-watchdog-audit` + `entity-supervisor` (`Model: "inherit"`); done when `--check-watchdog-gate` exits 0.
-  - **B.3:** skill `life-spheres-investigation` + `sphere-supervisor` (`Model: "inherit"`).
+  - **B.3:** `sphere-supervisor` (`Model: "inherit"`) + `life-sphere-investigator` workers (criteria via `checklist.py --list --sphere <Letter> --detailed`).
   - **B.4:** skill `subagent-thread-delta-audit` + `thread-supervisor` (`Model: "inherit"`); init `thread_checklist.py --init -C <chat_id>`.
   - **B.5:** Triple Hard-Stop Gate (`--check-watchdog-gate`, `thread_checklist.py --check`, `checklist.py --check` all exit 0; if watchdog exits 1 from late-staged entities, wake `entity-supervisor` in Late-Discovery Mode; `!FORBID` manual `facts_snapshot.md`; review `--list-custom-sections`).
   - **B.6:** skills `forensic-personality-frameworks` + `dossier-report-assembly` + `dossier-supervisor` (`Model: "inherit"`).]

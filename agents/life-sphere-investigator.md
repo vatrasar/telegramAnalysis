@@ -70,7 +70,10 @@ Skip threads already covered by `--facts-for-sphere` / `--facts-for-thread`; cou
   -> update `checklist.py` and draft `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md` from SQLite records only.
 
 ### Step 1: Review Item Criteria
-Consult `project/skills/life-spheres-investigation/SKILL.md` for assigned `item_id` definitions and criteria.
+Load your assigned sphere's `item_id` definitions and criteria directly from `checklist.py` (single source of truth):
+```bash
+python3 project/scripts/checklist.py -C <chat_id> --list --sphere <sphere_letter> --detailed
+```
 
 ### Step 2: Directional Thread Escalation (Only When Substantive)
 Escalate `-ts` -> `-t <thread_id>` ONLY for major milestones/conflicts/turning points needing antecedents/resolution (`-t <child_thread_id>`, `--forward`, `-t <parent_thread_id>`, `--backward`). !FORBID `--semantic`/`-s`; unmentioned criteria -> `--batch-update ... --set-status no_data` (Step 6).

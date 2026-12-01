@@ -401,7 +401,7 @@ def make_sphere_agent(sp: Tuple[str, str, str]):
     letter, slug, title = sp
     prompt = (
         f"Investigate Life Sphere `{letter}` ({title}) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-        f"1. Pull `--facts-for-sphere {letter}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
+        f"1. Pull sphere criteria via `python3 project/scripts/checklist.py -C {CHAT_ID} --list --sphere {letter} --detailed`, then `--facts-for-sphere {letter}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
         f"2. Audit assigned threads via `-ts <tids> --sphere {letter}` (adaptive scaling U<=20 vs U>20).\n"
         f"3. Stage any unmapped third parties via `--stage-entity`; persist atomic facts via `--record-facts-batch`; update `checklist.py` (`completed` or `--batch-update ... --set-status no_data`).\n"
         f"4. If any criteria are `completed`, draft `{SECTIONS_DIR}/03_{letter.lower()}_{slug}.md` in Polish (omit `no_data` items; skip file only if 100% `no_data`).\n"
