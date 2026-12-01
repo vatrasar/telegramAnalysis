@@ -6,6 +6,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 
+PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
+
+
 def _first_sentence(text: str, max_len: int = 120) -> str:
     """Return a concise one-line summary from role or notes."""
     clean = " ".join((text or "").split())
@@ -41,7 +44,10 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
     for r in rows:
         role = (r["verified_role"] or "").strip()
         notes = (r["notes"] or "").strip()
-        one_liner = _first_sentence(role if role else notes)
+        if role.lower() in PARTICIPANT_ROLES and notes:
+            one_liner = f"{role}: {_first_sentence(notes, max_len=110)}"
+        else:
+            one_liner = _first_sentence(role if role else notes)
         index.append({
             "entity_id": r["entity_id"],
             "name_or_alias": r["name_or_alias"],
@@ -98,29 +104,33 @@ def get_entity_briefs_detail(
         )
         descs = [dict(d) for d in cur.fetchall()]
 
-        # Linked discovered_facts mentioning entity_id or alias
-        cur.execute(
-            """
-            SELECT fact_id, category, sphere_id, fact_summary, anchor_msg_id
-            FROM discovered_facts
-            WHERE chat_id = ?
-              AND (LOWER(fact_summary) LIKE ? OR LOWER(fact_summary) LIKE ? OR LOWER(category) LIKE ?)
-            ORDER BY fact_id ASC;
-            """,
-            (chat_id, f"%{alias.lower()}%", f"%{eid.lower()}%", f"%{eid.lower()}%"),
-        )
+        # Linked discovered_facts mentioning entity_id or alias (skip for participants to avoid DB dump)
         facts: List[Dict[str, Any]] = []
-        for f_row in cur.fetchall():
+        facts_omitted_reason: Optional[str] = None
+        if (ent["verified_role"] or "").strip().lower() in PARTICIPANT_ROLES:
+            facts_omitted_reason = "Participant entity: use --subject-brief or --export-facts --fact-ids to avoid context bloat"
+        else:
             cur.execute(
-                "SELECT msg_id, evidence_role, verbatim_quote FROM fact_quotes WHERE fact_id = ? ORDER BY rowid ASC;",
-                (f_row["fact_id"],),
+                """
+                SELECT fact_id, category, sphere_id, fact_summary, anchor_msg_id
+                FROM discovered_facts
+                WHERE chat_id = ?
+                  AND (LOWER(fact_summary) LIKE ? OR LOWER(fact_summary) LIKE ? OR LOWER(category) LIKE ?)
+                ORDER BY fact_id ASC;
+                """,
+                (chat_id, f"%{alias.lower()}%", f"%{eid.lower()}%", f"%{eid.lower()}%"),
             )
-            quotes = [dict(q) for q in cur.fetchall()]
-            f_dict = dict(f_row)
-            f_dict["quotes"] = quotes
-            facts.append(f_dict)
+            for f_row in cur.fetchall():
+                cur.execute(
+                    "SELECT msg_id, evidence_role, verbatim_quote FROM fact_quotes WHERE fact_id = ? ORDER BY rowid ASC;",
+                    (f_row["fact_id"],),
+                )
+                quotes = [dict(q) for q in cur.fetchall()]
+                f_dict = dict(f_row)
+                f_dict["quotes"] = quotes
+                facts.append(f_dict)
 
-        results.append({
+        item_dict: Dict[str, Any] = {
             "entity_id": eid,
             "name_or_alias": alias,
             "verified_role": ent["verified_role"],
@@ -133,7 +143,10 @@ def get_entity_briefs_detail(
             "descriptors": descs,
             "facts": facts,
             "updated_at": ent["updated_at"],
-        })
+        }
+        if facts_omitted_reason:
+            item_dict["facts_omitted_reason"] = facts_omitted_reason
+        results.append(item_dict)
 
     conn.close()
     return results
@@ -192,6 +205,7 @@ def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None
     print("-" * 80)
     print("⚠️  SITUATIONAL INDEX ONLY: Before writing about ANY character in a chapter,")
     print("    fetch full details via: --entity-briefs --ids <id1,id2,...>")
+    print("    For full Subject Master Brief (without dumping facts): --subject-brief")
     print("=" * 80)
 
 
@@ -211,7 +225,9 @@ def print_entity_briefs_detail(details: List[Dict[str, Any]]) -> None:
         if d.get("descriptors"):
             desc_str = ", ".join(f"{x['descriptor']} ({x['cardinality']})" for x in d["descriptors"])
             print(f"  Descriptors: {desc_str}")
-        if d.get("facts"):
+        if d.get("facts_omitted_reason"):
+            print(f"  Linked Facts: ({d['facts_omitted_reason']})")
+        elif d.get("facts"):
             print(f"  Linked Facts ({len(d['facts'])}):")
             for f in d["facts"]:
                 sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""

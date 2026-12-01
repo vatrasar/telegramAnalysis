@@ -38,14 +38,18 @@ When a chat log is updated with newly exported messages:
    python3 project/scripts/query_chat.py -C <chat_id> --watchdog-scan
    python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
    ```
-   Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`.
+   Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`, then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
+   ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --refresh-subject-brief --brief-mode factual --min-new-facts 10
+   ```
 
 ## 5. Semantic Search Priority, Chunk Snippets & Autonomous Sharding
 
 ### 5.1 Pre-Verified Fact & Entity Lookup (Run First)
-Before deep chat searches, check pre-verified SQLite facts and compact entity briefs (fetch full entity details via `--entity-briefs --ids <id1,id2,...>` only when needed):
+Before deep chat searches, check pre-verified SQLite facts, Subject Master Brief, and compact entity briefs (fetch full third-party entity details via `--entity-briefs --ids <id1,id2,...>` only when needed):
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
+python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
 python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
 python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
@@ -77,7 +81,7 @@ python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --me
 
 ## 6. Grounded Answering, Locks, Cache & Zero-Profiling Boundary
 - [CACHE-AND-LOCKS: respect `[CACHED AUDIT]` (`📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE`) and single-flight `[IN-FLIGHT LOCK]`; `--force` allowed ONLY per rule 01]
-- [IN-FLIGHT-PERSIST: record verified factual milestones immediately via `--record-facts-batch` (auto-registers inspected threads)]
+- [IN-FLIGHT-PERSIST: record verified factual milestones immediately via `--record-facts-batch` (auto-registers inspected threads); when `>= 10` new facts accumulate, refresh via `query_chat.py -C <chat_id> --refresh-subject-brief --brief-mode factual --min-new-facts 10`]
 - [ANCHORS: every factual claim, amount, date, or quote REQUIRE `[#<msg_id> | YYYY-MM-DD]` + explicit sender vs. third-party distinction]
 - [ABSENCE-OF-EVIDENCE: if semantic + lexical probes find no proof, state absence clearly !FORBID guessing]
 - [NO-PROFILING: !FORBID unsolicited psychological profiling (no Big Five, attachment styles, or 8-part dossiers)]

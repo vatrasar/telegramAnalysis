@@ -16,8 +16,9 @@ tools: [read_file, run_command]
 ## 1. Operational Execution Workflow
 
 ### Step 1: Entity Awareness, Pre-Verified Facts & Single-Shot Snippet Reconnaissance
-1. Load compact participant & third-party entity index for situational awareness (use `--entity-briefs --ids <id>` only if full bio details are needed):
+1. Load compact Subject Master Brief + third-party entity index for situational awareness (use `--entity-briefs --ids <id>` only if full third-party bio details are needed):
    ```bash
+   python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
    python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
    ```
 2. Check pre-verified facts for assigned threads if already cached:
