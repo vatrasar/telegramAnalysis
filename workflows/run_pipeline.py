@@ -429,6 +429,13 @@ comp_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'complet
 nodata_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'no_data'", (CHAT_ID,))
 log(f"✅ Gate #2 PASSED · 50/50 criteria ({comp_cnt} with evidence · {nodata_cnt} no_data) · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} total facts [{fmt_time(t_s)}]")
 
+log("▸ Refreshing Subject Master Brief (post-Stage 3 synthesis via scaledown/summarize)...")
+sb3 = run_cli(
+    ["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--refresh-subject-brief", "--stage", "post_stage3", "--brief-mode", "profiling"],
+    check=False,
+)
+log(sb3.stdout.strip().splitlines()[-1] if sb3.returncode == 0 and sb3.stdout.strip() else "⚠️ Subject Master Brief post_stage3 refresh skipped/non-zero")
+
 # =============================================================================
 # STAGE 4: THREAD DELTA AUDIT & EVIDENCE CURATION
 # =============================================================================
@@ -515,6 +522,13 @@ except sqlite3.OperationalError:
     custom_sections = []
 log(f"✅ Triple Hard-Stop Gate PASSED (Watchdog ✅ · Spheres ✅ · Delta ✅) · custom sections: {len(custom_sections)} [{fmt_time(t_s)}]")
 
+log("▸ Refreshing Subject Master Brief (pre-Stage 6 synthesis via scaledown/summarize)...")
+sb6 = run_cli(
+    ["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--refresh-subject-brief", "--stage", "pre_stage6", "--brief-mode", "profiling"],
+    check=False,
+)
+log(sb6.stdout.strip().splitlines()[-1] if sb6.returncode == 0 and sb6.stdout.strip() else "⚠️ Subject Master Brief pre_stage6 refresh skipped/non-zero")
+
 # =============================================================================
 # STAGE 6: MODULAR CHAPTER DRAFTING, SELF-HEALING AUDIT & ASSEMBLY
 # =============================================================================
@@ -549,8 +563,8 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
             "STRICT RULES:\n"
             "- If `parent_must_not_fetch_facts` is true: do NOT fetch facts/conclusions/entity-briefs in this agent; "
             "immediately spawn `recommended_subagents` parallel `subsection-drafter` workers passing each ONLY its bundle "
-            "(`output_files`, `fact_ids`, `spheres`, `fetch_facts_cmd`, `fetch_conclusions_cmd`), then run `stitch_cmd`.\n"
-            "- If `mode == SINGLE_PASS`: fetch ONLY `fetch_facts_cmd` (`--export-facts --fact-ids ...`) + `--entity-briefs` and draft directly.\n"
+            "(`output_files`, `fact_ids`, `spheres`, `fetch_subject_brief_cmd`, `fetch_facts_cmd`, `fetch_conclusions_cmd`), then run `stitch_cmd`.\n"
+            "- If `mode == SINGLE_PASS`: fetch ONLY `fetch_facts_cmd` (`--export-facts --fact-ids ...`) + `--subject-brief` + `--entity-briefs` and draft directly.\n"
             "- High-register Polish prose, `[#ID | YYYY-MM-DD]` anchors, 4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt."
         ),
         with_feedback_schema(RECEIPT_SCHEMA),

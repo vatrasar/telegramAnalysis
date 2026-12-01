@@ -273,6 +273,7 @@ def _pack_into_bundles(
                 "fact_count": len(fids),
                 "fact_ids": fids,
                 "spheres": spheres,
+                "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --subject-brief",
                 "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --export-facts --fact-ids {fids_csv}" if fids else "",
                 "fetch_conclusions_cmd": (
                     f"python3 project/scripts/checklist.py -C {chat_id} --conclusions --sphere {','.join(spheres)}"
@@ -333,6 +334,7 @@ def build_chapter_plan(
             "max_subsection_facts": max_raw_sub,
             "parent_must_not_fetch_facts": False,
             "fact_ids": fids,
+            "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --subject-brief",
             "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --export-facts --fact-ids {fids_csv}" if fids else "",
             "subsection_counts": [{"slug": s["slug"], "fact_count": len(s["facts"])} for s in sections],
             "bundles": [],

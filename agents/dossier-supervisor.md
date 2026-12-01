@@ -40,7 +40,7 @@ Verify existing Step B.3 sections and map targets:
 
 ### Step 2: Parallel Chapter Drafting (Adaptive Fact-Volume Scaling)
 Dispatch one `chapter-drafter` (`Model: "inherit"`) in parallel per target chapter: `01_dossier.md`, `02_cast.md`, `04_attachment_ocean.md`, each `03_custom_<slug>.md`, `05_tactical_playbook.md`, `06_reliability_and_defenses.md`.
-- Evidence sources: SQLite via `--entity-briefs`, `--conclusions`, `--export-chapter-evidence`, `cluster_facts.py`.
+- Evidence sources: SQLite via `--subject-brief`, `--entity-briefs`, `--conclusions`, `--export-chapter-evidence`, `cluster_facts.py`. Before dispatching `chapter-drafter`, refresh the Master Brief (`python3 project/scripts/query_chat.py -C <chat_id> --refresh-subject-brief --stage pre_stage6 --brief-mode profiling`).
 - Scaling by chapter fact count `F`:
   - `F <= 40` (`SINGLE_PASS`): draft directly to disk -> `audit_epistemic.py -f` (0 `subsection-drafter`).
   - `40 < F <= 100` (`GROUPED_SUBSECTIONS`): 2–3 `subsection-drafter` workers -> `stitch_chapter.py --audit-epistemic --strict-epistemic`.

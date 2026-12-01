@@ -17,8 +17,9 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
 ## 1. Role-Specific Gates, Tools & Taxonomies
 
 ### 1.1 Spotter-Guided Sniper Reconnaissance & Autonomous Escalation
-- Once per batch, load compact participant & entity briefs (`Chat Subject`, `Primary Interlocutor`, third parties) for situational awareness:
+- Once per batch, load compact Subject Master Brief + entity briefs (`Chat Subject`, `Primary Interlocutor`, third parties) for situational awareness:
   ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
   ```
 - When Thread Supervisor supplies a Spotter Epicenter Anchor (`#<anchor_msg_id>`) + candidate quote from System-1 delta triage, start with surgical reconnaissance:

@@ -18,10 +18,10 @@ For ALL non-Cast chapters (Chapters 1, 4, 7, 8, custom sections), **FIRST** run 
 python3 project/scripts/plan_chapter_draft.py -C <chat_id> --chapter <chapter_filename> --json
 ```
 Follow the returned `mode` strictly:
-1. `SINGLE_PASS` (`recommended_subagents == 0`, `F <= 40`): fetch ONLY planned `fact_ids` via `fetch_facts_cmd` (`--export-facts --fact-ids ...`), `--conclusions --sphere ...`, and `--entity-briefs` -> draft directly to `reports/<chat_id>_sections/<chapter_filename>.md` -> `audit_epistemic.py -f`.
+1. `SINGLE_PASS` (`recommended_subagents == 0`, `F <= 40`): fetch ONLY planned `fact_ids` via `fetch_facts_cmd` (`--export-facts --fact-ids ...`), `--conclusions --sphere ...`, `--subject-brief`, and `--entity-briefs` -> draft directly to `reports/<chat_id>_sections/<chapter_filename>.md` -> `audit_epistemic.py -f`.
 2. `GROUPED_SUBSECTIONS` (`2–3` workers) or `FULL_FANOUT` (`1` worker per subsection / split heavy sub-part when a subsection exceeds 20 facts):
    - **[PARENT-ISOLATION: !FORBID calling `--export-chapter-evidence`, `--export-facts`, `--conclusions`, or `--entity-briefs --ids` inside `chapter-drafter` when `recommended_subagents > 0`!]**
-   - Dispatch `recommended_subagents` parallel `subsection-drafter` workers (`Model: "inherit"`), passing EACH worker ONLY its own `bundle` JSON (`output_files`, `spheres`, `fact_ids`, `fetch_facts_cmd`, `fetch_conclusions_cmd`).
+   - Dispatch `recommended_subagents` parallel `subsection-drafter` workers (`Model: "inherit"`), passing EACH worker ONLY its own `bundle` JSON (`output_files`, `spheres`, `fact_ids`, `fetch_subject_brief_cmd`, `fetch_facts_cmd`, `fetch_conclusions_cmd`).
    - Wait for compact `<=4`-line receipts via `send_message`, then run the exact `stitch_cmd` from the planner (`stitch_chapter.py -d ... -o ... --audit-epistemic --strict-epistemic`; `!FORBID` `--help`).
 3. **Chapter 2 (`02_cast.md`) Exception:** always single-agent via `cast_table.py --upsert-batch` -> `--verify` -> `--render`.
 4. [SUBSECTION-IPC: `subsection-drafter` writes directly to disk, returns <=4-line receipt via `send_message` !FORBID prose summaries]
@@ -82,6 +82,7 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
 - [ENTITY-FETCH: in `SINGLE_PASS`, REQUIRE `--entity-briefs` then `--entity-briefs --ids <id1,id2,...>` before writing about ANY character]
 - **CLI Retrieval (`SINGLE_PASS` only):**
   ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
   python3 project/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <id1,id2,...>
   python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere <letters>
   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
