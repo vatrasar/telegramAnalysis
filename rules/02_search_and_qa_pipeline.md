@@ -43,11 +43,10 @@ When a chat log is updated with newly exported messages:
 ## 5. Semantic Search Priority, Chunk Snippets & Autonomous Sharding
 
 ### 5.1 Pre-Verified Fact & Entity Lookup (Run First)
-Before deep chat searches, check pre-verified SQLite facts and entity registry:
+Before deep chat searches, check pre-verified SQLite facts and compact entity briefs (fetch full entity details via `--entity-briefs --ids <id1,id2,...>` only when needed):
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
 python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-python3 project/scripts/query_chat.py -C <chat_id> --entities
 python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
 
