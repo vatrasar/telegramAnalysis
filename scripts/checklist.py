@@ -217,6 +217,39 @@ def main():
 
     conn = connect_db(args.db)
 
+    from common.scope import (
+        build_scoped_chat_key,
+        discover_chats_for_subject,
+        get_chat_labels,
+        is_all_chats_token,
+    )
+
+    if args.conclusions and is_all_chats_token(args.chat) and args.subject:
+        cids = discover_chats_for_subject(conn, args.subject)
+        labels = get_chat_labels(conn, cids)
+        all_items: List[Dict[str, Any]] = []
+        for cid in cids:
+            scoped_cid = build_scoped_chat_key(cid, args.subject)
+            items_c = list_checklist_items(conn, scoped_cid, status_filter="completed")
+            lbl = labels.get(cid, cid)
+            for it in items_c:
+                item_copy = dict(it)
+                if len(cids) > 1 and item_copy.get("evidence_summary"):
+                    item_copy["evidence_summary"] = f"[{lbl}] {item_copy['evidence_summary']}"
+                item_copy["source_chat_id"] = cid
+                all_items.append(item_copy)
+        if args.sphere:
+            wanted_spheres = {s.strip().upper() for s in args.sphere.split(",") if s.strip()}
+            filtered = [it for it in all_items if it["sphere_id"].upper() in wanted_spheres]
+        else:
+            filtered = all_items
+        if args.json:
+            print(json.dumps({"chat_id": "all", "subject": args.subject, "sphere": args.sphere, "conclusions": filtered}, indent=2, ensure_ascii=False))
+        else:
+            print_conclusions(filtered, f"all (subject: {args.subject})", sphere_filter=args.sphere, force_all=args.all)
+        conn.close()
+        sys.exit(0)
+
     try:
         chat_id = resolve_chat_id(conn, args.chat, subject=args.subject)
     except ValueError as e:

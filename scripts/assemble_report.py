@@ -212,18 +212,29 @@ def main():
         if os.path.exists(db_path):
             import sqlite3
             try:
-                from common.scope import require_single_chat_or_all, build_scoped_chat_key
+                from common.scope import (
+                    require_single_chat_or_all,
+                    build_scoped_chat_key,
+                    discover_chats_for_subject,
+                    is_all_chats_token,
+                )
             except ImportError:
                 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                from common.scope import require_single_chat_or_all, build_scoped_chat_key
+                from common.scope import (
+                    require_single_chat_or_all,
+                    build_scoped_chat_key,
+                    discover_chats_for_subject,
+                    is_all_chats_token,
+                )
 
             try:
-                cid = require_single_chat_or_all(db_path, args.chat_id, allow_all=False)
+                cid = require_single_chat_or_all(db_path, args.chat_id, allow_all=bool(args.subject))
             except ValueError as exc:
                 print(f"[!] Error: {exc}", file=sys.stderr)
                 sys.exit(1)
 
-            if cid:
+            use_all = cid is None and is_all_chats_token(args.chat_id) and bool(args.subject)
+            if cid or use_all:
                 conn = sqlite3.connect(db_path)
                 try:
                     from checklist import check_gate as check_spheres_gate
@@ -237,17 +248,29 @@ def main():
                     from query_chat import check_watchdog_gate
                     from cast_engine import check_cast_gate
 
-                scoped_cid = build_scoped_chat_key(cid, args.subject)
+                target_cids = discover_chats_for_subject(conn, args.subject) if use_all else [cid]
+                if not target_cids:
+                    print(f"[!] Error: No analyzed chats found for subject '{args.subject}'.", file=sys.stderr)
+                    conn.close()
+                    sys.exit(1)
+
                 subj_lbl = f" (subject: {args.subject})" if args.subject else ""
-                print(f"[*] Verifying Mandatory Hard-Stop Blocking Gates for chat '{cid}'{subj_lbl} in '{db_path}'...")
-                watchdog_code = check_watchdog_gate(conn, cid)
-                spheres_res = check_spheres_gate(conn, scoped_cid)
-                spheres_code = spheres_res[0] if isinstance(spheres_res, tuple) else spheres_res
-                threads_code = check_threads_gate(conn, scoped_cid)
-                cast_code = check_cast_gate(conn, cid, subject=args.subject)
+                print(f"[*] Verifying Mandatory Hard-Stop Blocking Gates for {'all subject chats' if use_all else cid}{subj_lbl} in '{db_path}'...")
+                failed = False
+                for t_cid in target_cids:
+                    scoped_cid = build_scoped_chat_key(t_cid, args.subject)
+                    watchdog_code = check_watchdog_gate(conn, t_cid)
+                    spheres_res = check_spheres_gate(conn, scoped_cid)
+                    spheres_code = spheres_res[0] if isinstance(spheres_res, tuple) else spheres_res
+                    threads_code = check_threads_gate(conn, scoped_cid)
+                    if watchdog_code != 0 or spheres_code != 0 or threads_code != 0:
+                        failed = True
+                cast_code = check_cast_gate(conn, "all" if use_all else cid, subject=args.subject)
+                if cast_code != 0:
+                    failed = True
                 conn.close()
 
-                if watchdog_code != 0 or spheres_code != 0 or threads_code != 0 or cast_code != 0:
+                if failed:
                     print("\n[!] ASSEMBLY BLOCKED: One or more investigative/verification gates failed!", file=sys.stderr)
                     print("    You must resolve 100% of Entity Watchdog audits, Life Spheres dimensions, Thread audits, and Cast Table verifications before assembling.", file=sys.stderr)
                     sys.exit(1)

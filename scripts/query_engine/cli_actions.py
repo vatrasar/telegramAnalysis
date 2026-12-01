@@ -65,6 +65,10 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             print_chat_entities(entities, chat_name=resolved_chat_name)
         return True
 
+    if getattr(args, "merge_subject_entities", None):
+        from .subject_entities import handle_merge_subject_entities_action
+        return handle_merge_subject_entities_action(args)
+
     if getattr(args, "entity_briefs", False) or getattr(args, "update_entity_notes", None):
         from .entity_briefs import handle_entity_briefs_action
         try:

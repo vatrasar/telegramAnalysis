@@ -51,15 +51,16 @@ def find_subsection_files(subsections_dir: str) -> List[str]:
     return sorted(files, key=sort_key)
 
 
-def extract_quote_anchors(content: str) -> List[Tuple[int, str]]:
-    """Extract message IDs and raw tags from quote anchors [#<msg_id> | ...]."""
-    # Pattern matching [#12345 | 2022-01-01] or [#12345]
-    pattern = r"\[#(\d+)(?:\s*\|\s*[^\]]+)?\]"
+def extract_quote_anchors(content: str) -> List[Tuple[Tuple[str, int], str]]:
+    """Extract (chat_label_or_empty, msg_id) keys and raw tags from quote anchors."""
+    # Matches [#12345 | 2022-01-01], [#12345], and [Chat1 #12345 | 2022-01-01]
+    pattern = r"\[(?:([^\]#]*?)\s)?#(\d+)(?:\s*\|\s*[^\]]+)?\]"
     matches = re.finditer(pattern, content)
-    quotes = []
+    quotes: List[Tuple[Tuple[str, int], str]] = []
     for m in matches:
-        msg_id = int(m.group(1))
-        quotes.append((msg_id, m.group(0)))
+        chat_lbl = (m.group(1) or "").strip()
+        msg_id = int(m.group(2))
+        quotes.append(((chat_lbl, msg_id), m.group(0)))
     return quotes
 
 
@@ -110,7 +111,7 @@ def stitch_subsections(
         raise ValueError(f"No markdown files found in: {subsections_dir}")
 
     all_warnings: List[str] = []
-    seen_quotes: Dict[int, List[str]] = {}  # msg_id -> list of section filenames
+    seen_quotes: Dict[Tuple[str, int], List[str]] = {}  # (chat_label, msg_id) -> list of section filenames
     stitched_blocks: List[str] = []
     parsed_sections: List[ParsedSection] = []
     total_words = 0
@@ -136,10 +137,10 @@ def stitch_subsections(
 
         # Track quotes and duplicates
         quotes = extract_quote_anchors(content)
-        for msg_id, tag in quotes:
-            if msg_id not in seen_quotes:
-                seen_quotes[msg_id] = []
-            seen_quotes[msg_id].append(base)
+        for qkey, tag in quotes:
+            if qkey not in seen_quotes:
+                seen_quotes[qkey] = []
+            seen_quotes[qkey].append(base)
 
         words = len(content.split())
         total_words += words
@@ -152,14 +153,15 @@ def stitch_subsections(
             parsed_sections.extend(sec_units)
 
     # Check for duplicate quotes across DIFFERENT subsections
-    duplicates: Dict[int, List[str]] = {}
+    duplicates: Dict[str, List[str]] = {}
     citation_notices: List[str] = []
-    for msg_id, sections in seen_quotes.items():
+    for (chat_lbl, msg_id), sections in seen_quotes.items():
         unique_sections = sorted(list(set(sections)))
         if len(unique_sections) > 1:
-            duplicates[msg_id] = unique_sections
+            disp = f"{chat_lbl} #{msg_id}" if chat_lbl else f"#{msg_id}"
+            duplicates[disp] = unique_sections
             citation_notices.append(
-                f"Quote anchor [#{msg_id}] cited across multiple subsections ({', '.join(unique_sections)}). "
+                f"Quote anchor [{disp}] cited across multiple subsections ({', '.join(unique_sections)}). "
                 "Permitted if analyzing distinct psychological dimensions; drafters must not re-query raw chat logs for replacements."
             )
 
@@ -171,21 +173,21 @@ def stitch_subsections(
         try:
             import sqlite3
             from common.scope import require_single_chat_or_all
-            cid = require_single_chat_or_all(db_candidate, chat_id, allow_all=False)
-            if cid:
-                c_conn = sqlite3.connect(db_candidate)
-                chap_name = os.path.splitext(os.path.basename(output_filepath))[0]
-                for fpath in files:
-                    with open(fpath, "r", encoding="utf-8") as f_in:
-                        f_content = f_in.read()
-                    record_citations_from_text(
-                        c_conn,
-                        chat_id=cid,
-                        content=f_content,
-                        chapter=chap_name,
-                        section_file=os.path.basename(fpath)
-                    )
-                c_conn.close()
+            cid = require_single_chat_or_all(db_candidate, chat_id, allow_all=True)
+            cite_cid = cid or "all"
+            c_conn = sqlite3.connect(db_candidate)
+            chap_name = os.path.splitext(os.path.basename(output_filepath))[0]
+            for fpath in files:
+                with open(fpath, "r", encoding="utf-8") as f_in:
+                    f_content = f_in.read()
+                record_citations_from_text(
+                    c_conn,
+                    chat_id=cite_cid,
+                    content=f_content,
+                    chapter=chap_name,
+                    section_file=os.path.basename(fpath)
+                )
+            c_conn.close()
         except ValueError as exc:
             print(f"[!] Warning: {exc}; skipping report_citations persistence.", file=sys.stderr)
         except Exception as exc:

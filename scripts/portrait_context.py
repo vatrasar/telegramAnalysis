@@ -26,7 +26,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from common.config import load_config, get_api_key, get_workspace_root
-from common.scope import build_report_dir
+from common.scope import build_report_dir, discover_chats_for_subject, is_all_chats_token
 from assemble_report import find_section_files
 
 
@@ -56,12 +56,24 @@ def fetch_facts_summary(
     if cur.fetchone()[0] == 0:
         return 0, []
 
-    sql = """
-        SELECT coalesce(category, 'general'), coalesce(sphere_id, ''), fact_summary
-        FROM discovered_facts
-        WHERE chat_id = ?
-    """
-    params: List[Any] = [chat_id]
+    if is_all_chats_token(chat_id) and subject and str(subject).strip():
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            return 0, []
+        placeholders = ",".join("?" for _ in cids)
+        sql = f"""
+            SELECT coalesce(category, 'general'), coalesce(sphere_id, ''), fact_summary
+            FROM discovered_facts
+            WHERE chat_id IN ({placeholders})
+        """
+        params: List[Any] = list(cids)
+    else:
+        sql = """
+            SELECT coalesce(category, 'general'), coalesce(sphere_id, ''), fact_summary
+            FROM discovered_facts
+            WHERE chat_id = ?
+        """
+        params = [chat_id]
     if subject and str(subject).strip():
         sql += " AND lower(coalesce(subject, '')) = lower(?)"
         params.append(str(subject).strip())

@@ -24,6 +24,7 @@ class RowVerificationResult:
     entity_id: str
     display_name: str
     passed: bool
+    chat_id: str = ""
     deterministic_errors: List[str] = field(default_factory=list)
     system1_breaches: List[str] = field(default_factory=list)
     scores: Dict[str, float] = field(default_factory=dict)
@@ -88,7 +89,11 @@ def _extract_msg_refs(status_text: str, motifs_text: str, evidence_msg_ids: List
     return all_ids, claimed_dates
 
 
-def verify_row_deterministic(conn: sqlite3.Connection, row: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any], List[Dict[str, Any]]]:
+def verify_row_deterministic(
+    conn: sqlite3.Connection,
+    row: Dict[str, Any],
+    subject: Optional[str] = None,
+) -> Tuple[List[str], Dict[str, Any], List[Dict[str, Any]]]:
     """Verify entity existence, message IDs, and dates against SQLite chat.db."""
     errors: List[str] = []
     chat_id = row["chat_id"]
@@ -138,29 +143,37 @@ def verify_row_deterministic(conn: sqlite3.Connection, row: Dict[str, Any]) -> T
         for m in BARE_ID_RE.finditer(entity_data["notes"]):
             context_ids.add(int(m.group(1)))
 
+    allowed_chats = [chat_id]
+    if subject and str(subject).strip():
+        from query_engine.subject_entities import get_subject_entity_merges
+        merges = get_subject_entity_merges(conn, str(subject).strip())
+        for (m_cid, _m_eid), (c_cid, c_eid) in merges.items():
+            if (c_cid, c_eid) == (chat_id, entity_id) and m_cid not in allowed_chats:
+                allowed_chats.append(m_cid)
+
     placeholders = ",".join("?" for _ in context_ids)
+    chat_placeholders = ",".join("?" for _ in allowed_chats)
     cur.execute(
-        f"SELECT id, date, sender, text FROM messages WHERE chat_id = ? AND id IN ({placeholders}) ORDER BY id ASC;",
-        [chat_id, *sorted(context_ids)],
+        f"SELECT chat_id, id, date, sender, text FROM messages WHERE chat_id IN ({chat_placeholders}) AND id IN ({placeholders}) ORDER BY id ASC;",
+        allowed_chats + sorted(context_ids),
     )
     msg_rows = cur.fetchall()
-    msg_map = {
-        r[0]: {"id": r[0], "date": r[1], "sender": r[2], "text": r[3]}
-        for r in msg_rows
-    }
+    msg_by_id: Dict[int, List[Dict[str, Any]]] = {}
+    for r in msg_rows:
+        msg_by_id.setdefault(r[1], []).append({"chat_id": r[0], "id": r[1], "date": r[2], "sender": r[3], "text": r[4]})
 
     for mid in sorted(cited_ids):
-        if mid not in msg_map:
+        if mid not in msg_by_id:
             errors.append(f"Hallucinated message ID #{mid}: not found in messages for chat '{chat_id}'.")
         elif mid in claimed_dates:
-            actual_date = str(msg_map[mid]["date"])[:10]
+            actual_dates = {str(m["date"])[:10] for m in msg_by_id[mid]}
             for claimed in sorted(claimed_dates[mid]):
-                if claimed != actual_date:
+                if claimed not in actual_dates:
                     errors.append(
-                        f"Date mismatch for #{mid}: draft claims '{claimed}', DB has '{actual_date}'."
+                        f"Date mismatch for #{mid}: draft claims '{claimed}', DB has '{', '.join(sorted(actual_dates))}'."
                     )
 
-    source_messages = [msg_map[mid] for mid in sorted(msg_map)]
+    source_messages = [m for mid in sorted(msg_by_id) for m in msg_by_id[mid]]
     return errors, entity_data, source_messages
 
 
@@ -281,13 +294,14 @@ def verify_cast_rows(
     pending_s1: List[Tuple[Dict[str, Any], str]] = []
 
     for row in rows:
-        det_errors, entity_data, source_messages = verify_row_deterministic(conn, row)
+        det_errors, entity_data, source_messages = verify_row_deterministic(conn, row, subject=subject)
         if det_errors:
             results.append(
                 RowVerificationResult(
                     entity_id=row["entity_id"],
                     display_name=row["display_name"],
                     passed=False,
+                    chat_id=row["chat_id"],
                     deterministic_errors=det_errors,
                     verdict="deterministic_fail",
                 )
@@ -298,6 +312,7 @@ def verify_cast_rows(
                     entity_id=row["entity_id"],
                     display_name=row["display_name"],
                     passed=True,
+                    chat_id=row["chat_id"],
                     verdict="deterministic_pass",
                 )
             )
@@ -330,6 +345,7 @@ def verify_cast_rows(
                 entity_id=r["entity_id"],
                 display_name=r["display_name"],
                 passed=(len(breaches) == 0),
+                chat_id=r["chat_id"],
                 system1_breaches=breaches,
                 scores={
                     "owner_mismatch": round(p_owner, 3),
@@ -357,7 +373,7 @@ def verify_cast_rows(
             SET verification_status = ?, verification_notes = ?, verified_at = ?
             WHERE chat_id = ? AND subject = ? AND entity_id = ?;
             """,
-            (status, notes, now, chat_id, subj_slug, res.entity_id),
+            (status, notes, now, res.chat_id or chat_id, subj_slug, res.entity_id),
         )
     conn.commit()
 

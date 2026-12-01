@@ -9,11 +9,13 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from common.config import get_api_key, load_config
-from common.scope import build_scoped_chat_key
+from common.scope import build_scoped_chat_key, discover_chats_for_subject, is_all_chats_token
 from .subject_brief_store import (
     ensure_metadata_table,
     get_brief_metadata,
+    get_brief_text,
     save_brief_metadata,
+    save_brief_text,
     table_exists as _table_exists,
     count_facts as _count_facts,
     fetch_participant_rows as _fetch_participant_rows,
@@ -53,6 +55,21 @@ def get_subject_brief_data(db_path: str, chat_id: str, subject: Optional[str] = 
     """Return Subject Master Brief, Primary Interlocutor, Dyad card, metadata, and fact count."""
     conn = sqlite3.connect(db_path)
     try:
+        if is_all_chats_token(chat_id) and subject and str(subject).strip():
+            cids = discover_chats_for_subject(conn, str(subject).strip())
+            brief_text = get_brief_text(conn, "all", subject=subject)
+            meta = get_brief_metadata(conn, "all", subject=subject)
+            fact_count = _count_facts(conn, "all", subject=subject)
+            return {
+                "chat_id": "all",
+                "source_chats": cids,
+                "subject_filter": subject,
+                "subject": {"entity_id": "subject_all", "name_or_alias": subject, "notes": brief_text} if brief_text else None,
+                "interlocutor": None,
+                "dyad": None,
+                "metadata": meta,
+                "current_fact_count": fact_count,
+            }
         participants = _fetch_participant_rows(conn, chat_id, subject=subject)
         meta = get_brief_metadata(conn, chat_id, subject=subject)
         fact_count = _count_facts(conn, chat_id, subject=subject)
@@ -185,19 +202,34 @@ def refresh_subject_brief(
     subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Refresh and persist the Subject Master Brief into chat_entities.notes when threshold passes."""
+    use_all = is_all_chats_token(chat_id)
+    if use_all and not (subject and str(subject).strip()):
+        raise ValueError("--subject is required when refreshing Subject Master Brief with -C all.")
+
     scoped_cid = build_scoped_chat_key(chat_id, subject)
     conn = sqlite3.connect(db_path)
     try:
-        meta = get_brief_metadata(conn, chat_id, subject=subject)
-        current_facts = _count_facts(conn, chat_id, subject=subject)
+        meta = get_brief_metadata(conn, "all" if use_all else chat_id, subject=subject)
+        current_facts = _count_facts(conn, "all" if use_all else chat_id, subject=subject)
         has_spheres = False
         if _table_exists(conn, "life_spheres_checklist"):
             cur = conn.cursor()
-            cur.execute(
-                "SELECT 1 FROM life_spheres_checklist WHERE chat_id = ? AND status = 'completed' LIMIT 1;",
-                (scoped_cid,),
-            )
-            has_spheres = cur.fetchone() is not None
+            if use_all:
+                cids = discover_chats_for_subject(conn, str(subject).strip())
+                for cid in cids:
+                    cur.execute(
+                        "SELECT 1 FROM life_spheres_checklist WHERE chat_id = ? AND status = 'completed' LIMIT 1;",
+                        (build_scoped_chat_key(cid, subject),),
+                    )
+                    if cur.fetchone() is not None:
+                        has_spheres = True
+                        break
+            else:
+                cur.execute(
+                    "SELECT 1 FROM life_spheres_checklist WHERE chat_id = ? AND status = 'completed' LIMIT 1;",
+                    (scoped_cid,),
+                )
+                has_spheres = cur.fetchone() is not None
     finally:
         conn.close()
 
@@ -215,8 +247,8 @@ def refresh_subject_brief(
         }
 
     resolved_mode = mode if mode in ("profiling", "factual") else ("profiling" if has_spheres else "factual")
-    subject_eid = _ensure_subject_entity(db_path, chat_id, subject=subject)
-    inputs = collect_synthesis_inputs(db_path, chat_id, subject=subject)
+    subject_eid = "subject_all" if use_all else _ensure_subject_entity(db_path, chat_id, subject=subject)
+    inputs = collect_synthesis_inputs(db_path, "all" if use_all else chat_id, subject=subject)
     brief_text = synthesize_subject_brief(
         inputs=inputs,
         mode=resolved_mode,
@@ -238,13 +270,17 @@ def refresh_subject_brief(
 
     conn = sqlite3.connect(db_path)
     try:
-        cur = conn.cursor()
-        cur.execute(
-            "UPDATE chat_entities SET notes = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
-            (brief_text, now, chat_id, subject_eid),
-        )
-        conn.commit()
-        save_brief_metadata(conn, chat_id, new_meta, subject=subject)
+        if use_all:
+            save_brief_text(conn, "all", brief_text, subject=subject)
+            save_brief_metadata(conn, "all", new_meta, subject=subject)
+        else:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE chat_entities SET notes = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
+                (brief_text, now, chat_id, subject_eid),
+            )
+            conn.commit()
+            save_brief_metadata(conn, chat_id, new_meta, subject=subject)
     finally:
         conn.close()
 
@@ -295,12 +331,14 @@ def print_subject_brief(data: Dict[str, Any]) -> None:
 def handle_subject_brief_action(args: Any, resolved_chat_id: Optional[str]) -> bool:
     """Handle --subject-brief and --refresh-subject-brief CLI flags."""
     subj = getattr(args, "subject", None)
+    use_all = (resolved_chat_id is None or is_all_chats_token(getattr(args, "chat", None))) and bool(subj)
+    target_cid = "all" if use_all else resolved_chat_id
     if getattr(args, "refresh_subject_brief", False):
-        if not resolved_chat_id:
-            raise ValueError("Please specify chat using -C <chat_id> for --refresh-subject-brief.")
+        if not target_cid:
+            raise ValueError("Please specify chat using -C <chat_id> (or -C all --subject <name>) for --refresh-subject-brief.")
         res = refresh_subject_brief(
             db_path=args.db,
-            chat_id=resolved_chat_id,
+            chat_id=target_cid,
             stage=getattr(args, "stage", None) or "manual",
             mode=getattr(args, "brief_mode", "auto") or "auto",
             min_new_facts=int(getattr(args, "min_new_facts", 0) or 0),
@@ -319,9 +357,9 @@ def handle_subject_brief_action(args: Any, resolved_chat_id: Optional[str]) -> b
         return True
 
     if getattr(args, "subject_brief", False):
-        if not resolved_chat_id:
-            raise ValueError("Please specify chat using -C <chat_id> for --subject-brief.")
-        data = get_subject_brief_data(args.db, resolved_chat_id, subject=subj)
+        if not target_cid:
+            raise ValueError("Please specify chat using -C <chat_id> (or -C all --subject <name>) for --subject-brief.")
+        data = get_subject_brief_data(args.db, target_cid, subject=subj)
         if getattr(args, "json", False):
             print(json.dumps(data, indent=2, ensure_ascii=False))
         else:

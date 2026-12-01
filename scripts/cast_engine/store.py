@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from common.scope import normalize_subject_slug
+from common.scope import discover_chats_for_subject, is_all_chats_token, normalize_subject_slug
 
 
 def ensure_cast_table(conn: sqlite3.Connection) -> None:
@@ -90,17 +90,40 @@ def upsert_cast_row(
     conn.execute("PRAGMA foreign_keys = ON;")
     cur = conn.cursor()
 
-    # Validate foreign key explicitly for clear error message
-    cur.execute(
-        "SELECT name_or_alias, confidence FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
-        (chat_id, entity_id),
-    )
-    ent = cur.fetchone()
-    if not ent:
-        raise ValueError(
-            f"Entity '{entity_id}' does not exist in chat_entities for chat '{chat_id}'. "
-            "Provide a valid entity_id from `query_chat.py -C <chat_id> --entities --json`."
+    if is_all_chats_token(chat_id):
+        if not subject or not str(subject).strip():
+            raise ValueError("--subject is required when using -C all with cast_table.")
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            raise ValueError(f"No analyzed chats found for subject '{subject}'.")
+        from query_engine.subject_entities import get_subject_entity_merges
+        merges = get_subject_entity_merges(conn, str(subject).strip())
+        placeholders = ",".join("?" for _ in cids)
+        cur.execute(
+            f"SELECT chat_id, name_or_alias, confidence FROM chat_entities WHERE chat_id IN ({placeholders}) AND entity_id = ?;",
+            cids + [entity_id],
         )
+        candidates = cur.fetchall()
+        non_merged = [c for c in candidates if (c[0], entity_id) not in merges]
+        picked = non_merged[0] if non_merged else (candidates[0] if candidates else None)
+        if not picked:
+            raise ValueError(
+                f"Entity '{entity_id}' does not exist in chat_entities for subject '{subject}'."
+            )
+        chat_id = picked[0]
+        ent = (picked[1], picked[2])
+    else:
+        # Validate foreign key explicitly for clear error message
+        cur.execute(
+            "SELECT name_or_alias, confidence FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
+            (chat_id, entity_id),
+        )
+        ent = cur.fetchone()
+        if not ent:
+            raise ValueError(
+                f"Entity '{entity_id}' does not exist in chat_entities for chat '{chat_id}'. "
+                "Provide a valid entity_id from `query_chat.py -C <chat_id> --entities --json`."
+            )
     if str(ent[1]).lower() == "rejected":
         raise ValueError(
             f"Entity '{entity_id}' has confidence='rejected' in chat_entities and cannot be added to cast table."
@@ -171,7 +194,7 @@ def upsert_cast_rows_batch(
             msg_ids = [int(x) for x in raw_ids]
         res = upsert_cast_row(
             conn=conn,
-            chat_id=chat_id,
+            chat_id=str(row.get("chat_id") or chat_id),
             entity_id=row["entity_id"],
             display_name=row["display_name"],
             status_text=row["status_text"],
@@ -194,17 +217,34 @@ def list_cast_rows(
     ensure_cast_table(conn)
     subj_slug = normalize_subject_slug(subject)
     cur = conn.cursor()
-    query = """
-        SELECT d.chat_id, d.entity_id, d.display_name, d.display_role_pl,
-               d.status_text, d.motifs_text, d.evidence_msg_ids,
-               d.verification_status, d.verification_notes, d.verified_at, d.updated_at,
-               e.name_or_alias, e.verified_role
-        FROM cast_table_drafts d
-        LEFT JOIN chat_entities e
-          ON d.chat_id = e.chat_id AND d.entity_id = e.entity_id
-        WHERE d.chat_id = ? AND d.subject = ?
-    """
-    params: List[Any] = [chat_id, subj_slug]
+    if is_all_chats_token(chat_id) and subject and str(subject).strip():
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            return []
+        placeholders = ",".join("?" for _ in cids)
+        query = f"""
+            SELECT d.chat_id, d.entity_id, d.display_name, d.display_role_pl,
+                   d.status_text, d.motifs_text, d.evidence_msg_ids,
+                   d.verification_status, d.verification_notes, d.verified_at, d.updated_at,
+                   e.name_or_alias, e.verified_role
+            FROM cast_table_drafts d
+            LEFT JOIN chat_entities e
+              ON d.chat_id = e.chat_id AND d.entity_id = e.entity_id
+            WHERE d.chat_id IN ({placeholders}) AND d.subject = ?
+        """
+        params: List[Any] = list(cids) + [subj_slug]
+    else:
+        query = """
+            SELECT d.chat_id, d.entity_id, d.display_name, d.display_role_pl,
+                   d.status_text, d.motifs_text, d.evidence_msg_ids,
+                   d.verification_status, d.verification_notes, d.verified_at, d.updated_at,
+                   e.name_or_alias, e.verified_role
+            FROM cast_table_drafts d
+            LEFT JOIN chat_entities e
+              ON d.chat_id = e.chat_id AND d.entity_id = e.entity_id
+            WHERE d.chat_id = ? AND d.subject = ?
+        """
+        params = [chat_id, subj_slug]
     if status_filter:
         query += " AND d.verification_status = ?"
         params.append(status_filter)
@@ -253,6 +293,38 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
     ensure_cast_table(conn)
     subj_slug = normalize_subject_slug(subject)
     cur = conn.cursor()
+    if is_all_chats_token(chat_id) and subject and str(subject).strip():
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            return []
+        from query_engine.subject_entities import get_subject_entity_merges
+        merges = get_subject_entity_merges(conn, str(subject).strip())
+        placeholders = ",".join("?" for _ in cids)
+        cur.execute(
+            f"""
+            SELECT e.chat_id, e.entity_id, e.name_or_alias, e.verified_role, e.confidence
+            FROM chat_entities e
+            LEFT JOIN cast_table_drafts d
+              ON e.chat_id = d.chat_id AND d.subject = ? AND e.entity_id = d.entity_id
+            WHERE e.chat_id IN ({placeholders})
+              AND LOWER(COALESCE(e.confidence, '')) != 'rejected'
+              AND d.entity_id IS NULL
+            ORDER BY e.name_or_alias COLLATE NOCASE ASC;
+            """,
+            [subj_slug] + list(cids),
+        )
+        return [
+            {
+                "chat_id": r[0],
+                "entity_id": r[1],
+                "name_or_alias": r[2],
+                "verified_role": r[3],
+                "confidence": r[4],
+            }
+            for r in cur.fetchall()
+            if (r[0], r[1]) not in merges
+        ]
+
     cur.execute(
         """
         SELECT e.entity_id, e.name_or_alias, e.verified_role, e.confidence
@@ -282,14 +354,28 @@ def check_cast_gate(conn: sqlite3.Connection, chat_id: str, subject: Optional[st
     ensure_cast_table(conn)
     subj_slug = normalize_subject_slug(subject)
     cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT entity_id, verification_status, verification_notes
-        FROM cast_table_drafts
-        WHERE chat_id = ? AND subject = ? AND verification_status != 'verified';
-        """,
-        (chat_id, subj_slug),
-    )
+    if is_all_chats_token(chat_id) and subject and str(subject).strip():
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            return 0
+        placeholders = ",".join("?" for _ in cids)
+        cur.execute(
+            f"""
+            SELECT entity_id, verification_status, verification_notes
+            FROM cast_table_drafts
+            WHERE chat_id IN ({placeholders}) AND subject = ? AND verification_status != 'verified';
+            """,
+            list(cids) + [subj_slug],
+        )
+    else:
+        cur.execute(
+            """
+            SELECT entity_id, verification_status, verification_notes
+            FROM cast_table_drafts
+            WHERE chat_id = ? AND subject = ? AND verification_status != 'verified';
+            """,
+            (chat_id, subj_slug),
+        )
     bad = cur.fetchall()
     if bad:
         print(f"[!] Cast Table Gate FAILED for chat '{chat_id}': {len(bad)} row(s) not verified:")

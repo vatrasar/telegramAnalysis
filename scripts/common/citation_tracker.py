@@ -56,8 +56,8 @@ def record_citation(
 
 
 def extract_anchor_ids_from_text(content: str) -> List[int]:
-    """Extract message IDs from quote anchors [#<msg_id> | ...] or [#<msg_id>]."""
-    matches = re.findall(r"\[#(\d+)(?:\s*\|\s*[^\]]+)?\]", content)
+    """Extract message IDs from quote anchors [#<msg_id> | ...] or [<Chat> #<msg_id> | ...]."""
+    matches = re.findall(r"\[(?:[^\]#]*?\s)?#(\d+)(?:\s*\|\s*[^\]]+)?\]", content)
     return [int(m) for m in matches]
 
 
@@ -77,17 +77,41 @@ def record_citations_from_text(
 
 def get_cited_quotes_map(
     conn: sqlite3.Connection,
-    chat_id: str
+    chat_id: Optional[str],
+    chat_ids: Optional[List[str]] = None,
 ) -> Dict[int, List[Dict[str, str]]]:
     """Retrieve map of anchor_msg_id -> list of citation locations."""
     ensure_citations_table(conn)
     cur = conn.cursor()
-    cur.execute("""
-    SELECT anchor_msg_id, chapter, coalesce(section_file, '')
-    FROM report_citations
-    WHERE chat_id = ?
-    ORDER BY citation_id ASC;
-    """, (chat_id,))
+    if chat_ids:
+        placeholders = ",".join("?" for _ in chat_ids)
+        cur.execute(
+            f"""
+            SELECT anchor_msg_id, chapter, coalesce(section_file, '')
+            FROM report_citations
+            WHERE chat_id IN ({placeholders})
+            ORDER BY citation_id ASC;
+            """,
+            list(chat_ids),
+        )
+    elif chat_id is None or str(chat_id).strip().lower() == "all":
+        cur.execute(
+            """
+            SELECT anchor_msg_id, chapter, coalesce(section_file, '')
+            FROM report_citations
+            ORDER BY citation_id ASC;
+            """
+        )
+    else:
+        cur.execute(
+            """
+            SELECT anchor_msg_id, chapter, coalesce(section_file, '')
+            FROM report_citations
+            WHERE chat_id = ?
+            ORDER BY citation_id ASC;
+            """,
+            (chat_id,),
+        )
     
     citations_map: Dict[int, List[Dict[str, str]]] = {}
     for mid, chap, sec in cur.fetchall():

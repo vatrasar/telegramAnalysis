@@ -201,7 +201,11 @@ def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None
         if item["is_ex_partner"]:
             tags.append("ex")
         tag_str = f" [{','.join(tags)}]" if tags else ""
-        print(f"  • {item['entity_id']:<28} | {item['name_or_alias']}{tag_str} — {item['one_liner']}")
+        chats_list = item.get("source_chats")
+        chat_tag = f" [chats: {','.join(chats_list)}]" if chats_list and len(chats_list) > 1 else (
+            f" [{item['chat_id']}]" if item.get("chat_id") else ""
+        )
+        print(f"  • {item['entity_id']:<28} | {item['name_or_alias']}{tag_str}{chat_tag} — {item['one_liner']}")
     print("-" * 80)
     print("⚠️  SITUATIONAL INDEX ONLY: Before writing about ANY character in a chapter,")
     print("    fetch full details via: --entity-briefs --ids <id1,id2,...>")
@@ -218,7 +222,9 @@ def print_entity_briefs_detail(details: List[Dict[str, Any]]) -> None:
     print(f"👤 ENTITY FULL DETAILS ({len(details)} selected)")
     print("=" * 80)
     for d in details:
-        print(f"\n[{d['entity_id']}] {d['name_or_alias']} | Role: {d['verified_role'] or 'N/A'}")
+        chats_list = d.get("source_chats")
+        chat_info = f" | Chats: {','.join(chats_list)}" if chats_list else ""
+        print(f"\n[{d['entity_id']}] {d['name_or_alias']} | Role: {d['verified_role'] or 'N/A'}{chat_info}")
         print(f"  Flags: romantic={d['is_romantic']}, ex_partner={d['is_ex_partner']}, confidence={d['confidence']}")
         if d.get("notes"):
             print(f"  Notes: {d['notes']}")
@@ -240,22 +246,35 @@ def print_entity_briefs_detail(details: List[Dict[str, Any]]) -> None:
 def handle_entity_briefs_action(args: Any, resolved_chat_id: Optional[str]) -> bool:
     """Handle --entity-briefs and --update-entity-notes CLI flags."""
     if getattr(args, "entity_briefs", False):
-        if not resolved_chat_id:
-            raise ValueError("Please specify chat using -C <chat_id> for --entity-briefs.")
+        from common.scope import is_all_chats_token
+        subj = getattr(args, "subject", None)
+        use_subject_all = (resolved_chat_id is None or is_all_chats_token(getattr(args, "chat", None))) and bool(subj)
+        if not resolved_chat_id and not use_subject_all:
+            raise ValueError("Please specify chat using -C <chat_id> (or -C all --subject <name>) for --entity-briefs.")
         raw_ids = getattr(args, "ids", None)
         if raw_ids:
             id_list = [x.strip() for x in raw_ids.split(",") if x.strip()]
-            details = get_entity_briefs_detail(args.db, resolved_chat_id, id_list)
+            if use_subject_all:
+                from .subject_entities import get_subject_entity_briefs_detail
+                details = get_subject_entity_briefs_detail(args.db, subj, id_list)
+            else:
+                details = get_entity_briefs_detail(args.db, resolved_chat_id, id_list)
             if getattr(args, "json", False):
                 print(json.dumps({"entities": details}, indent=2, ensure_ascii=False))
             else:
                 print_entity_briefs_detail(details)
         else:
-            index = get_entity_briefs_index(args.db, resolved_chat_id)
+            if use_subject_all:
+                from .subject_entities import get_subject_entity_briefs_index
+                index = get_subject_entity_briefs_index(args.db, subj)
+                label = f"all (subject: {subj})"
+            else:
+                index = get_entity_briefs_index(args.db, resolved_chat_id)
+                label = resolved_chat_id
             if getattr(args, "json", False):
                 print(json.dumps({"entity_index": index}, indent=2, ensure_ascii=False))
             else:
-                print_entity_briefs_index(index, resolved_chat_id)
+                print_entity_briefs_index(index, label)
         return True
 
     if getattr(args, "update_entity_notes", None):

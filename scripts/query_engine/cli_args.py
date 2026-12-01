@@ -189,5 +189,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dyad-episodes", action="store_true", help="Extract and classify pivotal interaction episodes of the central relational dyad via System-1")
     parser.add_argument("--entity-profile-map", type=str, metavar="NAME", help="Pre-map threads and extract Module A (Bio) & Module B (Relational) facts for target entity via System-1")
     parser.add_argument("--entity-profile-queue", action="store_true", help="Batch pre-map all registered entities via System-1 dual-gate into a compact Phase B dispatch queue")
+    parser.add_argument("--merge-subject-entities", type=str, metavar="JSON", help="Persist cross-chat canonical entity merges for --subject (JSON array)")
 
     return parser

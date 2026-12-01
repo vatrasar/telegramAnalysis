@@ -21,6 +21,7 @@ if SCRIPT_DIR not in sys.path:
 
 from common.config import get_workspace_root
 from common.citation_tracker import get_cited_quotes_map, format_citation_guidance
+from common.scope import discover_chats_for_subject, is_all_chats_token
 from vector_engine.client import deserialize_vector, dot_product
 
 
@@ -70,8 +71,21 @@ def fetch_facts_and_vectors(
     if has_embeddings:
         sql += " LEFT JOIN fact_embeddings fe ON f.fact_id = fe.fact_id "
 
-    sql += " WHERE f.chat_id = ? "
-    params: List[Any] = [chat_id]
+    use_all = is_all_chats_token(chat_id) or chat_id is None
+    params: List[Any] = []
+    if use_all:
+        if subject and str(subject).strip():
+            subject_chats = discover_chats_for_subject(conn, str(subject).strip())
+            if not subject_chats:
+                return []
+            placeholders = ",".join("?" for _ in subject_chats)
+            sql += f" WHERE f.chat_id IN ({placeholders}) "
+            params.extend(subject_chats)
+        else:
+            sql += " WHERE 1=1 "
+    else:
+        sql += " WHERE f.chat_id = ? "
+        params.append(chat_id)
 
     if category:
         sql += " AND lower(f.category) = lower(?) "
@@ -92,7 +106,7 @@ def fetch_facts_and_vectors(
     sql += " ORDER BY f.fact_id ASC "
     cur.execute(sql, params)
 
-    citations_map = get_cited_quotes_map(conn, chat_id)
+    citations_map = get_cited_quotes_map(conn, None if use_all else chat_id)
 
     results = []
     for r in cur.fetchall():

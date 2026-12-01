@@ -12,6 +12,7 @@ tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 Audits one assigned life sphere cluster against the longitudinal chat archive in isolated context; persists findings to SQLite (`checklist.py`, `discovered_facts`) and drafts the sphere's Polish section file.
 
 - [INVARIANTS: rules 01+02 apply in full (N-5..N+5 audit, anti-snippet, bare-pronoun, sender!=author, actuation, medical gate — requires direct serious first-person disclosure of professional diagnosis/prescription/treatment, span/timeline gate, rebuttal law, third-party boundary, pruning/no placeholders, fact-pinning, by-catch, DB-first IPC, handshake, no ad-hoc SQL, stateless, no_data legitimacy, late-entity staging, cached anchors, single-audit, fact reuse)]
+- [VEXTRA-MODE: when caller specifies VEXTRA / extraction-only, skip drafting `03_*.md`; persist facts + `checklist.py` only]
 
 ## 1. Role-Specific Rules & Probing Discipline
 

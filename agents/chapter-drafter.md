@@ -72,6 +72,7 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
   - Unspoken Core Need behind defensive postures.
   - Defusing Cognitive Distortions & Manipulation (concrete response templates).
 - **Custom Sections (`03_custom_<slug>.md`):** 2–4 cohesive thematic subsections in `reports/<chat_id>_sections/03_custom_<slug>.md` per approved topic roadmap.
+- **Life Sphere Chapters in Atena Mode (`03_a_social_matrix.md`..`03_f_leisure_and_animals.md`):** synthesized via `plan_chapter_draft.py` + `checklist.py --conclusions --sphere <Letter>` from accumulated SQLite facts (omit `no_data` items; when `-C all --subject "<subject>"` is active, cite `[<ChatLabel> #<msg_id> | YYYY-MM-DD]` as shown in `--export-facts`).
 
 ## 3. SQLite-First Evidence Retrieval & Pure Closed Synthesis
 

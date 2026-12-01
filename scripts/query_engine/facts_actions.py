@@ -307,7 +307,9 @@ def handle_facts_and_inspection_actions(
 
     # 7b. Export strictly scoped facts by IDs: --export-facts --fact-ids "1,4,12"
     if getattr(args, "export_facts", False):
-        if not resolved_chat_id:
+        from common.scope import is_all_chats_token
+        use_all = resolved_chat_id is None and is_all_chats_token(getattr(args, "chat", None))
+        if not resolved_chat_id and not use_all:
             print("[!] Error: Please specify chat using -C <chat_id> for --export-facts.")
             sys.exit(1)
         fids = parse_fact_ids_arg(getattr(args, "fact_ids", None))
@@ -315,7 +317,12 @@ def handle_facts_and_inspection_actions(
             print("[!] Error: Please provide --fact-ids '1,2,3' for --export-facts.")
             sys.exit(1)
         conn = sqlite3.connect(args.db)
-        res = export_facts_by_ids(conn=conn, chat_id=resolved_chat_id, fact_ids=fids)
+        res = export_facts_by_ids(
+            conn=conn,
+            chat_id="all" if use_all else resolved_chat_id,
+            fact_ids=fids,
+            subject=getattr(args, "subject", None),
+        )
         conn.close()
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))

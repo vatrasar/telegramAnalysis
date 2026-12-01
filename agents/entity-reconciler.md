@@ -23,6 +23,7 @@ tools: [read_file, run_command]
   3. Recurring / High-Salience: `>= 2` salient threads in `--entity-profile-queue`/`--entity-profile-map`, OR `1` thread with explicit conflict, trauma, abuse, authority pressure, clinical/mentor role, or deep confidant bond.
   !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal mentions, transactional bystanders, exclusive Interlocutor-sphere contacts]
 - [PHASE-B-BATCHING: pack light/standard entities (`<= 10` salient threads) into thematic batches of `<= 5` entities and `<= 15` combined unique salient threads; heavy entities (`> 10` salient threads) get a dedicated single-entity batch]
+- [CROSS-CHAT-ATENA-MODE: inspect `query_chat.py -C all --subject "<subject>" --entity-briefs --json` -> identify duplicate third parties across chats -> persist merges via `query_chat.py -C all --subject "<subject>" --merge-subject-entities '[...]'`]
 
 ## 2. Execution Procedure
 1. Inspect staging & registry:
