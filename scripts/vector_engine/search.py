@@ -18,7 +18,7 @@ from .chunks import resolve_thread_snippet, DEFAULT_CONTEXT_WINDOW
 
 
 DEFAULT_MIN_SCORE: float = 0.55
-SOFT_FALLBACK_FLOOR: float = 0.35
+SOFT_FALLBACK_FLOOR: float = 0.45
 
 
 def _fts5_fallback_search(
