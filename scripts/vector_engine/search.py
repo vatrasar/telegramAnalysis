@@ -18,6 +18,7 @@ from .chunks import resolve_thread_snippet, DEFAULT_CONTEXT_WINDOW
 
 
 DEFAULT_MIN_SCORE: float = 0.55
+SOFT_FALLBACK_FLOOR: float = 0.45
 
 
 def _fts5_fallback_search(
@@ -191,16 +192,38 @@ def search_semantic_batch(
     thread_rows = []
     for r in cur.fetchall():
         thread_rows.append((r[0], r[1], r[2], r[3], r[4], r[5], deserialize_vector(r[6]), r[7]))
+
+    # Load any already-cached chunk embeddings so single-sentence hits in long threads are not drowned out
+    chunk_vecs_by_thread: Dict[str, List[List[float]]] = {}
+    if thread_rows:
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_chunk_embeddings'")
+        if cur.fetchone()[0] > 0:
+            t_ids = [row[0] for row in thread_rows]
+            for i in range(0, len(t_ids), 500):
+                batch_ids = t_ids[i : i + 500]
+                ph = ",".join("?" for _ in batch_ids)
+                cur.execute(
+                    f"SELECT thread_id, embedding FROM thread_chunk_embeddings WHERE thread_id IN ({ph})",
+                    batch_ids,
+                )
+                for tid, emb_blob in cur.fetchall():
+                    chunk_vecs_by_thread.setdefault(tid, []).append(deserialize_vector(emb_blob))
+
     conn.close()
 
     results_map: Dict[str, List[Dict[str, Any]]] = {}
     for q_text, q_vec in zip(queries, query_vecs):
         scored = []
+        soft_candidates = []
         for t_id, c_id, c_name, s_date, parts, text, emb, c_hash in thread_rows:
             sim = dot_product(q_vec, emb)
-            if effective_min_score is not None and sim < effective_min_score:
-                continue
-            scored.append({
+            c_vecs = chunk_vecs_by_thread.get(t_id)
+            if c_vecs:
+                best_chunk_sim = max(dot_product(q_vec, cv) for cv in c_vecs)
+                if best_chunk_sim > sim:
+                    sim = best_chunk_sim
+
+            entry = {
                 "thread_id": t_id,
                 "chat_id": c_id,
                 "chat_name": c_name,
@@ -208,10 +231,21 @@ def search_semantic_batch(
                 "participants": parts,
                 "dialogue_text": text,
                 "content_hash": c_hash,
-                "score": round(float(sim), 4)
-            })
-        scored.sort(key=lambda x: x["score"], reverse=True)
-        top_threads = scored[:top_k]
+                "score": round(float(sim), 4),
+            }
+            if effective_min_score is None or sim >= effective_min_score:
+                scored.append(entry)
+            elif sim >= SOFT_FALLBACK_FLOOR:
+                soft_entry = dict(entry)
+                soft_entry["low_confidence"] = True
+                soft_candidates.append(soft_entry)
+
+        if scored:
+            scored.sort(key=lambda x: x["score"], reverse=True)
+            top_threads = scored[:top_k]
+        else:
+            soft_candidates.sort(key=lambda x: x["score"], reverse=True)
+            top_threads = soft_candidates[:top_k]
 
         # Extract focused snippets on-demand for top matching threads
         for item in top_threads:

@@ -129,7 +129,7 @@ def create_schema(conn: sqlite3.Connection):
         sender UNINDEXED,
         thread_id UNINDEXED,
         text,
-        tokenize = 'unicode61'
+        tokenize = 'porter unicode61'
     );
     """)
 
@@ -141,7 +141,7 @@ def create_schema(conn: sqlite3.Connection):
         start_date UNINDEXED,
         participants UNINDEXED,
         dialogue_text,
-        tokenize = 'unicode61'
+        tokenize = 'porter unicode61'
     );
     """)
 

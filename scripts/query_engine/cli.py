@@ -281,7 +281,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
             if args.json:
                 search_results[q] = msgs
             else:
-                print_search_messages(q, msgs, sphere=sph_val)
+                print_search_messages(q, msgs, sphere=sph_val, limit=limit)
         if args.json:
             aggregated["search_messages"] = search_results
 
@@ -302,7 +302,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
             if args.json:
                 st_results[q] = threads
             else:
-                print_search_threads_fts(q, threads, sphere=sph_val)
+                print_search_threads_fts(q, threads, sphere=sph_val, limit=limit)
         if args.json:
             aggregated["search_threads"] = st_results
 

@@ -1,7 +1,7 @@
 """Message and thread search operations (FTS5 full-text and vector semantic)."""
 
 import sqlite3
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from .formatters import format_message_text
 
@@ -10,6 +10,52 @@ try:
 except ImportError:
     search_semantic = None
     search_semantic_batch = None
+
+_FTS_BINARY_OPS = {"OR", "AND", "NOT"}
+
+
+def _build_fts5_query(query: str) -> Tuple[str, str]:
+    """Parse user search query into a safe FTS5 MATCH expression and a LIKE fallback string.
+
+    Supports uppercase boolean operators (OR, AND, NOT) and trailing prefix wildcards (term*).
+    Adjacent terms without an explicit operator default to AND.
+    """
+    cleaned_chars = [c if (c.isalnum() or c.isspace() or c in ("*", "_")) else " " for c in query]
+    raw_tokens = "".join(cleaned_chars).strip().split()
+    if not raw_tokens:
+        return "", ""
+
+    expr_parts: List[str] = []
+    like_terms: List[str] = []
+    expect_term = True
+
+    for tok in raw_tokens:
+        if tok in _FTS_BINARY_OPS:
+            if not expect_term and expr_parts:
+                expr_parts.append(tok)
+                expect_term = True
+            continue
+
+        is_prefix = tok.endswith("*")
+        stem = tok.rstrip("*")
+        if not stem:
+            continue
+
+        fts_term = f'"{stem}"*' if is_prefix else f'"{stem}"'
+        like_terms.append(stem)
+
+        if not expect_term:
+            expr_parts.append("AND")
+        expr_parts.append(fts_term)
+        expect_term = False
+
+    while expr_parts and expr_parts[-1] in _FTS_BINARY_OPS:
+        expr_parts.pop()
+
+    if not expr_parts:
+        return "", ""
+
+    return " ".join(expr_parts), " ".join(like_terms)
 
 
 def get_search_messages(
@@ -23,13 +69,12 @@ def get_search_messages(
     thread_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Search individual messages using FTS5 with optional sender/sphere/thread filters."""
+    fts_query, clean_q = _build_fts5_query(query)
+    if not fts_query:
+        return []
+
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
-
-    clean_q = "".join(c if c.isalnum() or c.isspace() else " " for c in query).strip()
-    if not clean_q:
-        conn.close()
-        return []
 
     # Resolve scoped thread IDs if sphere or thread_id filter is requested
     scoped_threads: Optional[List[str]] = None
@@ -51,9 +96,6 @@ def get_search_messages(
             # Sphere has zero associated threads in database -> return empty immediately
             conn.close()
             return []
-
-    terms = clean_q.split()
-    fts_query = " AND ".join(f'"{t}"' for t in terms)
 
     try:
         sql = """
@@ -126,11 +168,12 @@ def get_search_messages(
     return results
 
 
-def print_search_messages(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None) -> None:
+def print_search_messages(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None, limit: Optional[int] = None) -> None:
     """Print ASCII search results for individual messages."""
     print("\n" + "=" * 70)
     scope_str = f" [Sphere: {sphere}]" if sphere else ""
-    print(f"🔍 MESSAGE SEARCH: '{query}'{scope_str} ({len(rows)} matches)")
+    limit_note = " — limit reached, pass higher -n for more" if limit and len(rows) >= limit else ""
+    print(f"🔍 MESSAGE SEARCH: '{query}'{scope_str} ({len(rows)} matches{limit_note})")
     print("=" * 70)
     if not rows:
         if sphere:
@@ -168,13 +211,12 @@ def get_search_threads_fts(
     thread_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Search complete threads using FTS5 with optional sphere/thread scoping."""
+    fts_query, clean_q = _build_fts5_query(query)
+    if not fts_query:
+        return []
+
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
-
-    clean_q = "".join(c if c.isalnum() or c.isspace() else " " for c in query).strip()
-    if not clean_q:
-        conn.close()
-        return []
 
     scoped_threads: Optional[List[str]] = None
     if thread_id:
@@ -194,9 +236,6 @@ def get_search_threads_fts(
         if not scoped_threads:
             conn.close()
             return []
-
-    terms = clean_q.split()
-    fts_query = " AND ".join(f'"{t}"' for t in terms)
 
     try:
         sql = """
@@ -252,19 +291,18 @@ def get_search_threads_fts(
     ]
 
 
-def print_search_threads_fts(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None) -> None:
+def print_search_threads_fts(query: str, rows: List[Dict[str, Any]], sphere: Optional[str] = None, limit: Optional[int] = None) -> None:
     """Print ASCII search results for full dialogue threads."""
     print("\n" + "=" * 70)
     scope_str = f" [Sphere: {sphere}]" if sphere else ""
-    print(f"🔍 THREAD SEARCH (FTS5): '{query}'{scope_str} ({len(rows)} matches)")
+    limit_note = " — limit reached, pass higher -n for more" if limit and len(rows) >= limit else ""
+    print(f"🔍 THREAD SEARCH (FTS5): '{query}'{scope_str} ({len(rows)} matches{limit_note})")
     print("=" * 70)
     if not rows:
         if sphere:
             print(f"   No matching threads found within assigned Sphere {sphere} threads.")
         else:
             print("   No matching threads found.")
-        return
-        print("No matching threads found.")
         return
 
     for i, r in enumerate(rows, 1):
@@ -330,7 +368,8 @@ def print_semantic_results(concept: str, results: List[Dict[str, Any]]) -> None:
 
     for i, res in enumerate(results, 1):
         c_label = f" | Chat: {res.get('chat_name', res.get('chat_id'))}" if res.get("chat_name") else ""
-        print(f"\n[{i}] Thread: {res['thread_id']}{c_label} | Date: {res['start_date'][:10]} | Relevance Score: {res['score']}")
+        conf_tag = " [LOW CONFIDENCE - below threshold]" if res.get("low_confidence") else ""
+        print(f"\n[{i}] Thread: {res['thread_id']}{c_label} | Date: {res['start_date'][:10]} | Relevance Score: {res['score']}{conf_tag}")
         print(f"Participants: {res['participants']}")
         snippet = res.get("snippet")
         if snippet and not snippet.get("is_full_thread") and snippet.get("formatted_snippet"):
