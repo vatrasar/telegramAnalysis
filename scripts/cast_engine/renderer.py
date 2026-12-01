@@ -5,6 +5,7 @@ import sqlite3
 from typing import List, Optional
 
 from .store import ensure_cast_table, list_cast_rows, list_missing_entities
+from common.scope import build_report_dir
 
 
 def _sanitize_cell(text: str) -> str:
@@ -19,10 +20,11 @@ def render_cast_markdown(
     chat_id: str,
     strict_coverage: bool = False,
     section_title: str = "## 2. Obsada Postaci (Cast of Characters)",
+    subject: Optional[str] = None,
 ) -> str:
     """Render verified cast_table_drafts rows into a 3-column Markdown table."""
     ensure_cast_table(conn)
-    rows = list_cast_rows(conn, chat_id)
+    rows = list_cast_rows(conn, chat_id, subject=subject)
     if not rows:
         raise ValueError(f"No rows found in cast_table_drafts for chat '{chat_id}'.")
 
@@ -35,7 +37,7 @@ def render_cast_markdown(
         )
 
     if strict_coverage:
-        missing = list_missing_entities(conn, chat_id)
+        missing = list_missing_entities(conn, chat_id, subject=subject)
         if missing:
             names = ", ".join(m["entity_id"] for m in missing)
             raise RuntimeError(
@@ -66,10 +68,11 @@ def write_cast_markdown(
     chat_id: str,
     output_path: Optional[str] = None,
     strict_coverage: bool = False,
+    subject: Optional[str] = None,
 ) -> str:
-    """Render and write verified cast table to reports/<chat_id>_sections/02_cast.md."""
-    md = render_cast_markdown(conn, chat_id, strict_coverage=strict_coverage)
-    out = output_path or os.path.join("reports", f"{chat_id}_sections", "02_cast.md")
+    """Render and write verified cast table to reports/<chat_id>[_<subject>]_sections/02_cast.md."""
+    md = render_cast_markdown(conn, chat_id, strict_coverage=strict_coverage, subject=subject)
+    out = output_path or os.path.join(build_report_dir(chat_id, subject), "02_cast.md")
     out_dir = os.path.dirname(out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)

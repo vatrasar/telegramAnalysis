@@ -22,8 +22,22 @@ def handle_staging_cli_actions(
     resolved_chat_name: Optional[str]
 ) -> bool:
     """Handle CLI flags for candidate entity staging and supervisor review."""
-    if not resolved_chat_id:
+    has_staging_flag = any([
+        getattr(args, "stage_entity", None),
+        getattr(args, "stage_entities_batch", None),
+        getattr(args, "pending_entities", False),
+        getattr(args, "approve_entity", None) is not None,
+        getattr(args, "merge_entity", None),
+        getattr(args, "reject_entity", None) is not None,
+        getattr(args, "record_distinct_pair", None),
+        getattr(args, "resolve_entities_batch", None),
+    ])
+    if not has_staging_flag:
         return False
+
+    if not resolved_chat_id:
+        print("[!] Error: Staging actions require a single target chat via -C <chat_id> ('all' is not permitted).")
+        sys.exit(1)
 
     if getattr(args, "stage_entity", None):
         res = stage_entity(

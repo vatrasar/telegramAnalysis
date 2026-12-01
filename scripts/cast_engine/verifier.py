@@ -248,10 +248,13 @@ def verify_cast_rows(
     api_key: Optional[str] = None,
     decisions_fn: Optional[Callable[[str, str, str], Tuple[Dict[str, Any], float]]] = None,
     max_workers: int = 4,
+    subject: Optional[str] = None,
 ) -> List[RowVerificationResult]:
     """Verify cast_table_drafts rows deterministically and optionally via System-1 Decisions API."""
+    from common.scope import normalize_subject_slug
     ensure_cast_table(conn)
-    rows = list_cast_rows(conn, chat_id)
+    subj_slug = normalize_subject_slug(subject)
+    rows = list_cast_rows(conn, chat_id, subject=subject)
     if entity_id:
         rows = [r for r in rows if r["entity_id"] == entity_id]
     if not rows:
@@ -352,9 +355,9 @@ def verify_cast_rows(
             """
             UPDATE cast_table_drafts
             SET verification_status = ?, verification_notes = ?, verified_at = ?
-            WHERE chat_id = ? AND entity_id = ?;
+            WHERE chat_id = ? AND subject = ? AND entity_id = ?;
             """,
-            (status, notes, now, chat_id, res.entity_id),
+            (status, notes, now, chat_id, subj_slug, res.entity_id),
         )
     conn.commit()
 

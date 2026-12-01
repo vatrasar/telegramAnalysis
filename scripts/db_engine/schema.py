@@ -207,6 +207,7 @@ def create_schema(conn: sqlite3.Connection):
     cur.execute("""
     CREATE TABLE IF NOT EXISTS cast_table_drafts (
         chat_id TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT '',
         entity_id TEXT NOT NULL,
         display_name TEXT NOT NULL,
         display_role_pl TEXT,
@@ -217,10 +218,10 @@ def create_schema(conn: sqlite3.Connection):
         verification_notes TEXT,
         verified_at TEXT,
         updated_at TEXT NOT NULL,
-        PRIMARY KEY (chat_id, entity_id),
+        PRIMARY KEY (chat_id, subject, entity_id),
         FOREIGN KEY (chat_id, entity_id) REFERENCES chat_entities(chat_id, entity_id)
     );
     """)
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_cast_drafts_chat_status ON cast_table_drafts(chat_id, verification_status);")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_cast_drafts_chat_status ON cast_table_drafts(chat_id, subject, verification_status);")
 
     conn.commit()

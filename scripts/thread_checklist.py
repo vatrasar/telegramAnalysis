@@ -91,6 +91,7 @@ def main():
     parser = argparse.ArgumentParser(description="Thread Forensic Audit Checklist & Gatekeeper")
     parser.add_argument("--db", type=str, default=DEFAULT_DB_PATH, help="Path to SQLite database")
     parser.add_argument("--chat", "-C", type=str, help="Target chat_id or chat_name")
+    parser.add_argument("--subject", type=str, default=None, help="Target subject alias for subject-scoped thread audit")
     parser.add_argument("--init", action="store_true", help="Initialize thread audit checklist from triage and intensive threads")
     parser.add_argument("--reset", action="store_true", help="Wipe and rebuild checklist (used with --init)")
     parser.add_argument("--limit-intensive", type=int, default=0, help="Number of intensive discussions to include if triage is present (default: 0)")
@@ -151,7 +152,7 @@ def main():
         sys.exit(1)
 
     conn = connect_db(args.db)
-    chat_id = resolve_chat_id(conn, args.chat)
+    chat_id = resolve_chat_id(conn, args.chat, subject=args.subject)
 
     if not chat_id:
         print("[!] Error: Could not determine chat_id. Please specify -C <chat_id>.")
@@ -160,8 +161,10 @@ def main():
 
     if args.init:
         if not args.ignore_prerequisites:
+            from common.scope import split_scoped_chat_key
             from query_chat import check_watchdog_gate
-            watchdog_code = check_watchdog_gate(conn, chat_id, allow_late_staging=True)
+            raw_chat_id, _ = split_scoped_chat_key(chat_id)
+            watchdog_code = check_watchdog_gate(conn, raw_chat_id, allow_late_staging=True)
             if watchdog_code != 0:
                 print("\n[!] PREREQUISITE ERROR: You cannot initialize or audit the thread forensic checklist before resolving all third-party entities!", file=sys.stderr)
                 print(f"    Run the sequential watchdog scan first: python3 project/scripts/query_chat.py -C {chat_id} --watchdog-scan", file=sys.stderr)

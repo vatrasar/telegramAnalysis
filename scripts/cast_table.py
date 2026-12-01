@@ -32,6 +32,7 @@ def main() -> None:
         description="Stage, verify (SQLite + System-1), and render Cast of Characters table."
     )
     parser.add_argument("-C", "--chat-id", required=True, help="Target chat_id")
+    parser.add_argument("--subject", default=None, help="Target subject alias for subject-scoped cast table")
     parser.add_argument("--db", default=None, help="Path to SQLite database (default: chat.db)")
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
 
@@ -83,6 +84,7 @@ def main() -> None:
                 status_text=args.status_text,
                 motifs_text=args.motifs_text,
                 evidence_msg_ids=_parse_msg_ids(args.msg_ids),
+                subject=args.subject,
             )
             if args.json:
                 print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -98,14 +100,14 @@ def main() -> None:
                 rows_payload = json.loads(raw_arg)
             if not isinstance(rows_payload, list):
                 parser.error("--upsert-batch expects a JSON array of row objects.")
-            res_list = upsert_cast_rows_batch(conn, args.chat_id, rows_payload)
+            res_list = upsert_cast_rows_batch(conn, args.chat_id, rows_payload, subject=args.subject)
             if args.json:
                 print(json.dumps({"staged_count": len(res_list), "rows": res_list}, indent=2, ensure_ascii=False))
             else:
                 print(f"[✓] Batch-staged {len(res_list)} cast rows (status: pending verification).")
 
         elif args.list:
-            rows = list_cast_rows(conn, args.chat_id)
+            rows = list_cast_rows(conn, args.chat_id, subject=args.subject)
             if args.json:
                 print(json.dumps({"rows": rows}, indent=2, ensure_ascii=False))
             else:
@@ -116,7 +118,7 @@ def main() -> None:
                         print(f"      Notes: {r['verification_notes']}")
 
         elif args.missing:
-            missing = list_missing_entities(conn, args.chat_id)
+            missing = list_missing_entities(conn, args.chat_id, subject=args.subject)
             if args.json:
                 print(json.dumps({"missing": missing}, indent=2, ensure_ascii=False))
             else:
@@ -132,6 +134,7 @@ def main() -> None:
                 use_system1=not args.no_system1,
                 threshold=args.threshold,
                 model=args.model,
+                subject=args.subject,
             )
             failed = [r for r in results if not r.passed]
             total_cost = sum(r.cost_usd for r in results)
@@ -170,6 +173,7 @@ def main() -> None:
                 chat_id=args.chat_id,
                 output_path=args.output,
                 strict_coverage=args.strict_coverage,
+                subject=args.subject,
             )
             if args.json:
                 print(json.dumps({"rendered_path": out_path}, indent=2, ensure_ascii=False))

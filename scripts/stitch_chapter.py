@@ -101,7 +101,8 @@ def stitch_subsections(
     audit_epistemic: bool = False,
     strict_epistemic: bool = False,
     epistemic_threshold: float = 0.5,
-    decider_model: Optional[str] = None
+    decider_model: Optional[str] = None,
+    chat_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Concatenate subsection files with QA checks into a unified chapter file."""
     files = find_subsection_files(subsections_dir)
@@ -169,25 +170,26 @@ def stitch_subsections(
     if os.path.exists(db_candidate):
         try:
             import sqlite3
-            c_conn = sqlite3.connect(db_candidate)
-            c_cur = c_conn.cursor()
-            c_cur.execute("SELECT chat_id FROM chats LIMIT 1;")
-            c_row = c_cur.fetchone()
-            cid = c_row[0] if c_row else "default"
-            chap_name = os.path.splitext(os.path.basename(output_filepath))[0]
-            for fpath in files:
-                with open(fpath, "r", encoding="utf-8") as f_in:
-                    f_content = f_in.read()
-                record_citations_from_text(
-                    c_conn,
-                    chat_id=cid,
-                    content=f_content,
-                    chapter=chap_name,
-                    section_file=os.path.basename(fpath)
-                )
-            c_conn.close()
-        except Exception:
-            pass
+            from common.scope import require_single_chat_or_all
+            cid = require_single_chat_or_all(db_candidate, chat_id, allow_all=False)
+            if cid:
+                c_conn = sqlite3.connect(db_candidate)
+                chap_name = os.path.splitext(os.path.basename(output_filepath))[0]
+                for fpath in files:
+                    with open(fpath, "r", encoding="utf-8") as f_in:
+                        f_content = f_in.read()
+                    record_citations_from_text(
+                        c_conn,
+                        chat_id=cid,
+                        content=f_content,
+                        chapter=chap_name,
+                        section_file=os.path.basename(fpath)
+                    )
+                c_conn.close()
+        except ValueError as exc:
+            print(f"[!] Warning: {exc}; skipping report_citations persistence.", file=sys.stderr)
+        except Exception as exc:
+            print(f"[!] Warning: Failed to persist report_citations: {exc}", file=sys.stderr)
 
     # Optional System-1 Epistemic Invariants Audit
     epistemic_report = None
@@ -259,6 +261,10 @@ def main() -> None:
         help="Output chapter markdown filepath (e.g. reports/<chat_id>_sections/04_attachment_ocean.md)"
     )
     parser.add_argument(
+        "-C", "--chat-id", default=None,
+        help="Target chat_id for report_citations persistence (required when DB has multiple chats)"
+    )
+    parser.add_argument(
         "--chapter-title", default=None,
         help="Optional top-level chapter header (e.g. '# Rozdział 4: Styl Przywiązania i OCEAN')"
     )
@@ -297,7 +303,8 @@ def main() -> None:
             audit_epistemic=args.audit_epistemic,
             strict_epistemic=args.strict_epistemic,
             epistemic_threshold=args.threshold,
-            decider_model=args.model
+            decider_model=args.model,
+            chat_id=args.chat_id,
         )
     except Exception as e:
         if args.json:

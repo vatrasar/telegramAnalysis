@@ -26,6 +26,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from common.config import load_config, get_api_key, get_workspace_root
+from common.scope import build_report_dir
 from assemble_report import find_section_files
 
 
@@ -45,6 +46,7 @@ def resolve_db_path(override_path: Optional[str] = None) -> str:
 def fetch_facts_summary(
     conn: sqlite3.Connection,
     chat_id: str,
+    subject: Optional[str] = None,
 ) -> Tuple[int, List[Dict[str, str]]]:
     """Return total fact count and compact list of (category, sphere_id, fact_summary)."""
     cur = conn.cursor()
@@ -54,15 +56,17 @@ def fetch_facts_summary(
     if cur.fetchone()[0] == 0:
         return 0, []
 
-    cur.execute(
-        """
+    sql = """
         SELECT coalesce(category, 'general'), coalesce(sphere_id, ''), fact_summary
         FROM discovered_facts
         WHERE chat_id = ?
-        ORDER BY fact_id ASC
-        """,
-        (chat_id,),
-    )
+    """
+    params: List[Any] = [chat_id]
+    if subject and str(subject).strip():
+        sql += " AND lower(coalesce(subject, '')) = lower(?)"
+        params.append(str(subject).strip())
+    sql += " ORDER BY fact_id ASC"
+    cur.execute(sql, params)
     rows = [
         {"category": r[0], "sphere_id": r[1], "fact_summary": r[2]}
         for r in cur.fetchall()
@@ -167,24 +171,26 @@ def summarize_chapter(
 
 def build_portrait_context(
     chat_id: str,
-    sections_dir: str,
+    sections_dir: Optional[str] = None,
     db_path: Optional[str] = None,
     threshold: int = 100,
     max_tokens: int = 2000,
+    subject: Optional[str] = None,
 ) -> str:
     """Build the adaptive portrait context string for `portrait-prompter`."""
     resolved_db = resolve_db_path(db_path)
     if not os.path.exists(resolved_db):
         raise FileNotFoundError(f"Database not found: '{resolved_db}'")
 
+    resolved_sections_dir = sections_dir or build_report_dir(chat_id, subject)
     conn = sqlite3.connect(resolved_db)
     try:
-        fact_count, facts = fetch_facts_summary(conn, chat_id)
+        fact_count, facts = fetch_facts_summary(conn, chat_id, subject=subject)
     finally:
         conn.close()
 
-    dossier_header = extract_dossier_header(sections_dir)
-    matrix_text = read_matrix_section(sections_dir)
+    dossier_header = extract_dossier_header(resolved_sections_dir)
+    matrix_text = read_matrix_section(resolved_sections_dir)
     appearance_facts = filter_appearance_facts(facts)
 
     out: List[str] = []
@@ -260,9 +266,10 @@ def main() -> None:
         description="Build adaptive portrait context for Stage 6 portrait-prompter."
     )
     parser.add_argument("-C", "--chat-id", required=True, help="Target chat ID")
+    parser.add_argument("--subject", default=None, help="Target subject alias for subject-scoped portrait context")
     parser.add_argument(
-        "--sections-dir", "-d", required=True,
-        help="Path to drafted Stage 6 sections directory (e.g. reports/<chat_id>_sections/)"
+        "--sections-dir", "-d", default=None,
+        help="Path to drafted Stage 6 sections directory (default: subject-scoped reports/<chat_id>[_<subject>]_sections/)"
     )
     parser.add_argument("--db", default=None, help="Optional override path to chat.db")
     parser.add_argument(
@@ -282,6 +289,7 @@ def main() -> None:
             db_path=args.db,
             threshold=args.threshold,
             max_tokens=args.max_tokens,
+            subject=args.subject,
         )
         print(result)
     except Exception as exc:

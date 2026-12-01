@@ -32,6 +32,7 @@ from cluster_facts import (
     find_medoid_fact,
     resolve_db_path,
 )
+from common.scope import build_report_dir, build_scoped_chat_key
 
 # Canonical subsection blueprints: (slug, title, default_spheres, keywords)
 CHAPTER_BLUEPRINTS: Dict[str, List[Tuple[str, str, List[str], List[str]]]] = {
@@ -220,6 +221,7 @@ def _pack_into_bundles(
     mode: str,
     max_bundle_facts: int = 35,
     max_workers: int = 5,
+    subject: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Pack subsections into balanced workers (2-3 in GROUPED_SUBSECTIONS, up to max_workers in FULL_FANOUT)."""
     non_empty = [s for s in sections if s["facts"]] or sections
@@ -251,7 +253,9 @@ def _pack_into_bundles(
         raw_bundles.pop(best_i + 1)
 
     out_bundles: List[Dict[str, Any]] = []
-    sub_dir = f"reports/{chat_id}_sections/{chapter_key}_subsections"
+    report_dir = build_report_dir(chat_id, subject)
+    sub_dir = f"{report_dir}/{chapter_key}_subsections"
+    subj_flag = f" --subject {subject}" if subject and str(subject).strip() else ""
     for b_idx, b_secs in enumerate(raw_bundles, 1):
         fids = sorted({f["fact_id"] for s in b_secs for f in s["facts"]})
         spheres = sorted({sp for s in b_secs for sp in s["spheres"] if sp})
@@ -273,10 +277,10 @@ def _pack_into_bundles(
                 "fact_count": len(fids),
                 "fact_ids": fids,
                 "spheres": spheres,
-                "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --subject-brief",
+                "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
                 "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --export-facts --fact-ids {fids_csv}" if fids else "",
                 "fetch_conclusions_cmd": (
-                    f"python3 project/scripts/checklist.py -C {chat_id} --conclusions --sphere {','.join(spheres)}"
+                    f"python3 project/scripts/checklist.py -C {chat_id}{subj_flag} --conclusions --sphere {','.join(spheres)}"
                     if spheres
                     else ""
                 ),
@@ -293,12 +297,15 @@ def build_chapter_plan(
     grouped_limit: int = 100,
     subsection_threshold: int = 35,
     max_cluster_size: int = 25,
+    subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compute lightweight chapter drafting plan without dumping quote bodies."""
     chapter_key = normalize_chapter_key(chapter_raw)
+    subj_flag = f" --subject {subject}" if subject and str(subject).strip() else ""
     if chapter_key == "02_cast":
         return {
             "chat_id": chat_id,
+            "subject": subject,
             "chapter": chapter_key,
             "mode": "CAST_TABLE_SINGLE_AGENT",
             "recommended_subagents": 0,
@@ -310,12 +317,13 @@ def build_chapter_plan(
 
     conn = sqlite3.connect(db_path)
     try:
-        all_facts = fetch_facts_and_vectors(conn, chat_id)
+        all_facts = fetch_facts_and_vectors(conn, chat_id, subject=subject)
         if chapter_key in CHAPTER_BLUEPRINTS:
             chapter_facts = all_facts
             sections = _partition_facts_by_blueprint(chapter_facts, CHAPTER_BLUEPRINTS[chapter_key])
         else:
-            chapter_facts, sections = _partition_custom_chapter(conn, chat_id, chapter_key, all_facts, max_cluster_size)
+            scoped_cid = build_scoped_chat_key(chat_id, subject)
+            chapter_facts, sections = _partition_custom_chapter(conn, scoped_cid, chapter_key, all_facts, max_cluster_size)
     finally:
         conn.close()
 
@@ -327,6 +335,7 @@ def build_chapter_plan(
         fids_csv = ",".join(str(x) for x in fids)
         return {
             "chat_id": chat_id,
+            "subject": subject,
             "chapter": chapter_key,
             "mode": "SINGLE_PASS",
             "recommended_subagents": 0,
@@ -334,7 +343,7 @@ def build_chapter_plan(
             "max_subsection_facts": max_raw_sub,
             "parent_must_not_fetch_facts": False,
             "fact_ids": fids,
-            "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --subject-brief",
+            "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
             "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id} --export-facts --fact-ids {fids_csv}" if fids else "",
             "subsection_counts": [{"slug": s["slug"], "fact_count": len(s["facts"])} for s in sections],
             "bundles": [],
@@ -342,15 +351,17 @@ def build_chapter_plan(
 
     expanded = _split_heavy_subsections(sections, subsection_threshold, max_cluster_size)
     mode = "FULL_FANOUT" if total_facts > grouped_limit else "GROUPED_SUBSECTIONS"
-    bundles = _pack_into_bundles(expanded, chapter_key, chat_id, mode)
+    bundles = _pack_into_bundles(expanded, chapter_key, chat_id, mode, subject=subject)
+    report_dir = build_report_dir(chat_id, subject)
     stitch_cmd = (
-        f"python3 project/scripts/stitch_chapter.py "
-        f"-d reports/{chat_id}_sections/{chapter_key}_subsections "
-        f"-o reports/{chat_id}_sections/{chapter_key}.md "
+        f"python3 project/scripts/stitch_chapter.py -C {chat_id} "
+        f"-d {report_dir}/{chapter_key}_subsections "
+        f"-o {report_dir}/{chapter_key}.md "
         f"--audit-epistemic --strict-epistemic"
     )
     return {
         "chat_id": chat_id,
+        "subject": subject,
         "chapter": chapter_key,
         "mode": mode,
         "recommended_subagents": len(bundles),
@@ -366,6 +377,7 @@ def build_chapter_plan(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Lightweight Stage 6 chapter drafting & subagent planner")
     parser.add_argument("-C", "--chat-id", required=True, help="Target chat ID")
+    parser.add_argument("--subject", default=None, help="Target subject alias for subject-scoped plan")
     parser.add_argument("--chapter", required=True, help="Chapter key or filename (e.g. 04_attachment_ocean)")
     parser.add_argument("--db-path", default=None, help="Path to SQLite chat.db")
     parser.add_argument("--single-pass-limit", type=int, default=40, help="Max facts for 0-subagent SINGLE_PASS (default: 40)")
@@ -388,6 +400,7 @@ def main() -> None:
         grouped_limit=args.grouped_limit,
         subsection_threshold=args.subsection_threshold,
         max_cluster_size=args.max_cluster_size,
+        subject=args.subject,
     )
     if args.json:
         print(json.dumps(plan, indent=2, ensure_ascii=False))

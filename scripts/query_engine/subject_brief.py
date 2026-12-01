@@ -9,8 +9,17 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from common.config import get_api_key, load_config
-from .entities import ensure_entities_tables, register_entity
-from .participant_grounding import get_chat_participants
+from common.scope import build_scoped_chat_key
+from .subject_brief_store import (
+    ensure_metadata_table,
+    get_brief_metadata,
+    save_brief_metadata,
+    table_exists as _table_exists,
+    count_facts as _count_facts,
+    fetch_participant_rows as _fetch_participant_rows,
+    ensure_subject_entity as _ensure_subject_entity,
+    collect_brief_inputs as collect_synthesis_inputs,
+)
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
 DEFAULT_SUMMARY_MODEL = "scaledown/summarize"
@@ -40,169 +49,23 @@ _FACTUAL_SYSTEM_PROMPT = (
 )
 
 
-def ensure_metadata_table(conn: sqlite3.Connection) -> None:
-    """Create the key-value metadata table if it does not exist."""
-    cur = conn.cursor()
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS metadata (
-            key TEXT PRIMARY KEY,
-            value TEXT
-        );
-        """
-    )
-    conn.commit()
-
-
-def get_brief_metadata(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Any]:
-    """Read stored Subject Master Brief metadata JSON for a chat."""
-    ensure_metadata_table(conn)
-    cur = conn.cursor()
-    cur.execute("SELECT value FROM metadata WHERE key = ?;", (f"subject_brief_meta:{chat_id}",))
-    row = cur.fetchone()
-    if not row or not row[0]:
-        return {}
-    try:
-        data = json.loads(row[0])
-        return data if isinstance(data, dict) else {}
-    except json.JSONDecodeError:
-        return {}
-
-
-def save_brief_metadata(conn: sqlite3.Connection, chat_id: str, meta: Dict[str, Any]) -> None:
-    """Persist Subject Master Brief metadata JSON into metadata table."""
-    ensure_metadata_table(conn)
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?);",
-        (f"subject_brief_meta:{chat_id}", json.dumps(meta, ensure_ascii=False)),
-    )
-    conn.commit()
-
-
-def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?;",
-        (table_name,),
-    )
-    return cur.fetchone() is not None
-
-
-def _count_facts(conn: sqlite3.Connection, chat_id: str) -> int:
-    if not _table_exists(conn, "discovered_facts"):
-        return 0
-    cur = conn.cursor()
-    cur.execute("SELECT count(*) FROM discovered_facts WHERE chat_id = ?;", (chat_id,))
-    return int(cur.fetchone()[0])
-
-
-def _fetch_participant_rows(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Optional[Dict[str, Any]]]:
-    ensure_entities_tables(conn)
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT entity_id, name_or_alias, verified_role, associated_descriptors, notes, updated_at
-        FROM chat_entities
-        WHERE chat_id = ?
-          AND LOWER(COALESCE(confidence, '')) != 'rejected'
-          AND LOWER(COALESCE(verified_role, '')) IN ('chat subject', 'primary interlocutor', 'primary interlocutor dyad');
-        """,
-        (chat_id,),
-    )
-    out: Dict[str, Optional[Dict[str, Any]]] = {"subject": None, "interlocutor": None, "dyad": None}
-    for row in cur.fetchall():
-        role = (row["verified_role"] or "").strip().lower()
-        item = dict(row)
-        if role == "chat subject" and out["subject"] is None:
-            out["subject"] = item
-        elif role == "primary interlocutor" and out["interlocutor"] is None:
-            out["interlocutor"] = item
-        elif role == "primary interlocutor dyad" and out["dyad"] is None:
-            out["dyad"] = item
-    return out
-
-
-def get_subject_brief_data(db_path: str, chat_id: str) -> Dict[str, Any]:
+def get_subject_brief_data(db_path: str, chat_id: str, subject: Optional[str] = None) -> Dict[str, Any]:
     """Return Subject Master Brief, Primary Interlocutor, Dyad card, metadata, and fact count."""
     conn = sqlite3.connect(db_path)
     try:
-        participants = _fetch_participant_rows(conn, chat_id)
-        meta = get_brief_metadata(conn, chat_id)
-        fact_count = _count_facts(conn, chat_id)
+        participants = _fetch_participant_rows(conn, chat_id, subject=subject)
+        meta = get_brief_metadata(conn, chat_id, subject=subject)
+        fact_count = _count_facts(conn, chat_id, subject=subject)
     finally:
         conn.close()
     return {
         "chat_id": chat_id,
+        "subject_filter": subject,
         "subject": participants["subject"],
         "interlocutor": participants["interlocutor"],
         "dyad": participants["dyad"],
         "metadata": meta,
         "current_fact_count": fact_count,
-    }
-
-
-def collect_synthesis_inputs(db_path: str, chat_id: str) -> Dict[str, Any]:
-    """Gather lightweight SQLite inputs (notes, sphere conclusions, fact summaries, cast) without quotes."""
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        participants = _fetch_participant_rows(conn, chat_id)
-        cur = conn.cursor()
-
-        sphere_conclusions: List[Dict[str, str]] = []
-        if _table_exists(conn, "life_spheres_checklist"):
-            cur.execute(
-                """
-                SELECT sphere_id, category, sub_item, evidence_summary
-                FROM life_spheres_checklist
-                WHERE chat_id = ? AND status = 'completed' AND TRIM(COALESCE(evidence_summary, '')) != ''
-                ORDER BY sphere_id ASC, item_id ASC;
-                """,
-                (chat_id,),
-            )
-            sphere_conclusions = [dict(r) for r in cur.fetchall()]
-
-        fact_summaries: List[Dict[str, str]] = []
-        if _table_exists(conn, "discovered_facts"):
-            cur.execute(
-                """
-                SELECT COALESCE(category, 'general') AS category,
-                       COALESCE(sphere_id, '') AS sphere_id,
-                       fact_summary
-                FROM discovered_facts
-                WHERE chat_id = ? AND TRIM(COALESCE(fact_summary, '')) != ''
-                ORDER BY fact_id ASC;
-                """,
-                (chat_id,),
-            )
-            fact_summaries = [dict(r) for r in cur.fetchall()]
-
-        third_parties: List[Dict[str, str]] = []
-        cur.execute(
-            """
-            SELECT name_or_alias, COALESCE(verified_role, 'unknown') AS verified_role
-            FROM chat_entities
-            WHERE chat_id = ?
-              AND LOWER(COALESCE(confidence, '')) != 'rejected'
-              AND LOWER(COALESCE(verified_role, '')) NOT IN ('chat subject', 'primary interlocutor', 'primary interlocutor dyad')
-            ORDER BY name_or_alias COLLATE NOCASE ASC;
-            """,
-            (chat_id,),
-        )
-        third_parties = [dict(r) for r in cur.fetchall()]
-        meta = get_brief_metadata(conn, chat_id)
-    finally:
-        conn.close()
-
-    return {
-        "chat_id": chat_id,
-        "participants": participants,
-        "sphere_conclusions": sphere_conclusions,
-        "fact_summaries": fact_summaries,
-        "third_parties": third_parties,
-        "metadata": meta,
     }
 
 
@@ -309,27 +172,6 @@ def synthesize_subject_brief(
     )
 
 
-def _ensure_subject_entity(db_path: str, chat_id: str) -> str:
-    conn = sqlite3.connect(db_path)
-    try:
-        participants = _fetch_participant_rows(conn, chat_id)
-        if participants["subject"]:
-            return str(participants["subject"]["entity_id"])
-        inferred = get_chat_participants(conn, chat_id)
-        subject_name = inferred.get("subject") or chat_id
-    finally:
-        conn.close()
-
-    res = register_entity(
-        db_path=db_path,
-        chat_id=chat_id,
-        name_or_alias=subject_name,
-        verified_role="Chat Subject",
-        confidence="verified",
-    )
-    return str(res["entity_id"])
-
-
 def refresh_subject_brief(
     db_path: str,
     chat_id: str,
@@ -340,18 +182,20 @@ def refresh_subject_brief(
     max_tokens: int = 750,
     model: Optional[str] = None,
     api_key: Optional[str] = None,
+    subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Refresh and persist the Subject Master Brief into chat_entities.notes when threshold passes."""
+    scoped_cid = build_scoped_chat_key(chat_id, subject)
     conn = sqlite3.connect(db_path)
     try:
-        meta = get_brief_metadata(conn, chat_id)
-        current_facts = _count_facts(conn, chat_id)
+        meta = get_brief_metadata(conn, chat_id, subject=subject)
+        current_facts = _count_facts(conn, chat_id, subject=subject)
         has_spheres = False
         if _table_exists(conn, "life_spheres_checklist"):
             cur = conn.cursor()
             cur.execute(
                 "SELECT 1 FROM life_spheres_checklist WHERE chat_id = ? AND status = 'completed' LIMIT 1;",
-                (chat_id,),
+                (scoped_cid,),
             )
             has_spheres = cur.fetchone() is not None
     finally:
@@ -363,6 +207,7 @@ def refresh_subject_brief(
         return {
             "status": "skipped",
             "chat_id": chat_id,
+            "subject": subject,
             "stage": stage,
             "delta_facts": delta_facts,
             "min_new_facts": min_new_facts,
@@ -370,8 +215,8 @@ def refresh_subject_brief(
         }
 
     resolved_mode = mode if mode in ("profiling", "factual") else ("profiling" if has_spheres else "factual")
-    subject_eid = _ensure_subject_entity(db_path, chat_id)
-    inputs = collect_synthesis_inputs(db_path, chat_id)
+    subject_eid = _ensure_subject_entity(db_path, chat_id, subject=subject)
+    inputs = collect_synthesis_inputs(db_path, chat_id, subject=subject)
     brief_text = synthesize_subject_brief(
         inputs=inputs,
         mode=resolved_mode,
@@ -399,13 +244,14 @@ def refresh_subject_brief(
             (brief_text, now, chat_id, subject_eid),
         )
         conn.commit()
-        save_brief_metadata(conn, chat_id, new_meta)
+        save_brief_metadata(conn, chat_id, new_meta, subject=subject)
     finally:
         conn.close()
 
     return {
         "status": "refreshed",
         "chat_id": chat_id,
+        "subject": subject,
         "entity_id": subject_eid,
         "mode": resolved_mode,
         "stage": stage,
@@ -421,8 +267,9 @@ def print_subject_brief(data: Dict[str, Any]) -> None:
     """Print compact Subject Master Brief + Primary Interlocutor/Dyad card."""
     meta = data.get("metadata") or {}
     ver = f"v{meta['version']} ({meta.get('stage', 'manual')}, {meta.get('mode', 'base')})" if meta.get("version") else "v1 (grounding)"
+    subj_lbl = f" | Subject: {data['subject_filter']}" if data.get("subject_filter") else ""
     print("=" * 80)
-    print(f"🧭 SUBJECT MASTER BRIEF | Chat: {data['chat_id']} | {ver} | Facts in DB: {data.get('current_fact_count', 0)}")
+    print(f"🧭 SUBJECT MASTER BRIEF | Chat: {data['chat_id']}{subj_lbl} | {ver} | Facts in DB: {data.get('current_fact_count', 0)}")
     print("=" * 80)
     subj = data.get("subject")
     if subj:
@@ -447,6 +294,7 @@ def print_subject_brief(data: Dict[str, Any]) -> None:
 
 def handle_subject_brief_action(args: Any, resolved_chat_id: Optional[str]) -> bool:
     """Handle --subject-brief and --refresh-subject-brief CLI flags."""
+    subj = getattr(args, "subject", None)
     if getattr(args, "refresh_subject_brief", False):
         if not resolved_chat_id:
             raise ValueError("Please specify chat using -C <chat_id> for --refresh-subject-brief.")
@@ -457,6 +305,7 @@ def handle_subject_brief_action(args: Any, resolved_chat_id: Optional[str]) -> b
             mode=getattr(args, "brief_mode", "auto") or "auto",
             min_new_facts=int(getattr(args, "min_new_facts", 0) or 0),
             force=bool(getattr(args, "force_full", False)),
+            subject=subj,
         )
         if getattr(args, "json", False):
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -472,7 +321,7 @@ def handle_subject_brief_action(args: Any, resolved_chat_id: Optional[str]) -> b
     if getattr(args, "subject_brief", False):
         if not resolved_chat_id:
             raise ValueError("Please specify chat using -C <chat_id> for --subject-brief.")
-        data = get_subject_brief_data(args.db, resolved_chat_id)
+        data = get_subject_brief_data(args.db, resolved_chat_id, subject=subj)
         if getattr(args, "json", False):
             print(json.dumps(data, indent=2, ensure_ascii=False))
         else:

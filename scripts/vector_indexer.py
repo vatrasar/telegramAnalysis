@@ -53,18 +53,25 @@ def main():
     parser.add_argument("--model", type=str, help="Override model name")
     args = parser.parse_args()
 
+    try:
+        from common.scope import require_single_chat_or_all
+        resolved_chat = require_single_chat_or_all(args.db, args.chat, allow_all=True)
+    except ValueError as exc:
+        print(f"[!] Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
     if args.index:
         index_threads(
             args.db,
             model_override=args.model,
-            chat_filter=args.chat,
+            chat_filter=resolved_chat,
             force=args.force,
             concurrency_override=args.concurrency
         )
     elif args.index_facts:
         index_facts(
             args.db,
-            chat_filter=args.chat,
+            chat_filter=resolved_chat,
             force=args.force,
             model_override=args.model
         )
@@ -73,7 +80,7 @@ def main():
             args.db,
             args.search_facts,
             top_k=args.top_k,
-            chat_filter=args.chat,
+            chat_filter=resolved_chat,
             subject_filter=args.subject,
         )
         print(f"\n--- Top {len(f_results)} Semantic Matches for Facts: '{args.search_facts}' ---")
@@ -84,7 +91,7 @@ def main():
             print(f"Quote: {res.get('verbatim_quote')}")
             print("-" * 50)
     elif args.search:
-        results = search_semantic(args.db, args.search, top_k=args.top_k, chat_filter=args.chat)
+        results = search_semantic(args.db, args.search, top_k=args.top_k, chat_filter=resolved_chat)
         print(f"\n--- Top {len(results)} Semantic Matches for: '{args.search}' ---")
         for i, res in enumerate(results, 1):
             c_label = res.get("chat_name", res.get("chat_id"))

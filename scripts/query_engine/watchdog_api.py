@@ -28,17 +28,28 @@ def run_watchdog_check(
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
-    cur.execute("SELECT thread_id, chat_id, dialogue_text, participants FROM threads WHERE thread_id = ?;", (thread_id,))
+    if chat_id:
+        cur.execute("SELECT thread_id, chat_id, dialogue_text, participants FROM threads WHERE thread_id = ? AND chat_id = ?;", (thread_id, chat_id))
+    else:
+        cur.execute("SELECT thread_id, chat_id, dialogue_text, participants FROM threads WHERE thread_id = ?;", (thread_id,))
     t_row = cur.fetchone()
     if not t_row:
         try:
             mid = int(thread_id)
-            cur.execute("""
-            SELECT t.thread_id, t.chat_id, t.dialogue_text, t.participants
-            FROM threads t
-            JOIN messages m ON t.thread_id = m.thread_id
-            WHERE m.id = ?;
-            """, (mid,))
+            if chat_id:
+                cur.execute("""
+                SELECT t.thread_id, t.chat_id, t.dialogue_text, t.participants
+                FROM threads t
+                JOIN messages m ON t.thread_id = m.thread_id AND t.chat_id = m.chat_id
+                WHERE m.id = ? AND m.chat_id = ?;
+                """, (mid, chat_id))
+            else:
+                cur.execute("""
+                SELECT t.thread_id, t.chat_id, t.dialogue_text, t.participants
+                FROM threads t
+                JOIN messages m ON t.thread_id = m.thread_id AND t.chat_id = m.chat_id
+                WHERE m.id = ?;
+                """, (mid,))
             t_row = cur.fetchone()
         except ValueError:
             pass
@@ -147,17 +158,28 @@ def run_anomaly_check(
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
-    cur.execute("SELECT thread_id, chat_id, dialogue_text FROM threads WHERE thread_id = ?;", (thread_id,))
+    if chat_id:
+        cur.execute("SELECT thread_id, chat_id, dialogue_text FROM threads WHERE thread_id = ? AND chat_id = ?;", (thread_id, chat_id))
+    else:
+        cur.execute("SELECT thread_id, chat_id, dialogue_text FROM threads WHERE thread_id = ?;", (thread_id,))
     t_row = cur.fetchone()
     if not t_row:
         try:
             mid = int(thread_id)
-            cur.execute("""
-            SELECT t.thread_id, t.chat_id, t.dialogue_text
-            FROM messages m
-            JOIN threads t ON m.thread_id = t.thread_id
-            WHERE m.id = ?;
-            """, (mid,))
+            if chat_id:
+                cur.execute("""
+                SELECT t.thread_id, t.chat_id, t.dialogue_text
+                FROM messages m
+                JOIN threads t ON m.thread_id = t.thread_id AND m.chat_id = t.chat_id
+                WHERE m.id = ? AND m.chat_id = ?;
+                """, (mid, chat_id))
+            else:
+                cur.execute("""
+                SELECT t.thread_id, t.chat_id, t.dialogue_text
+                FROM messages m
+                JOIN threads t ON m.thread_id = t.thread_id AND m.chat_id = t.chat_id
+                WHERE m.id = ?;
+                """, (mid,))
             t_row = cur.fetchone()
         except ValueError:
             pass

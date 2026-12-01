@@ -178,6 +178,18 @@ def main():
         help="Path to SQLite database to verify checklist and thread audit gates before assembly"
     )
     parser.add_argument(
+        "-C", "--chat-id",
+        type=str,
+        default=None,
+        help="Target chat_id for gate verification (required when DB contains multiple chats)"
+    )
+    parser.add_argument(
+        "--subject",
+        type=str,
+        default=None,
+        help="Target subject alias for subject-scoped gate verification"
+    )
+    parser.add_argument(
         "--check-gates",
         action="store_true",
         help="Enforce hard-stop verification of entity watchdog, life spheres, and thread audit checklists before assembly"
@@ -199,13 +211,20 @@ def main():
         db_path = args.db or "chat.db"
         if os.path.exists(db_path):
             import sqlite3
-            conn = sqlite3.connect(db_path)
-            cur = conn.cursor()
-            cur.execute("SELECT chat_id FROM chats LIMIT 1;")
-            c_row = cur.fetchone()
-            cid = c_row[0] if c_row else None
+            try:
+                from common.scope import require_single_chat_or_all, build_scoped_chat_key
+            except ImportError:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                from common.scope import require_single_chat_or_all, build_scoped_chat_key
+
+            try:
+                cid = require_single_chat_or_all(db_path, args.chat_id, allow_all=False)
+            except ValueError as exc:
+                print(f"[!] Error: {exc}", file=sys.stderr)
+                sys.exit(1)
 
             if cid:
+                conn = sqlite3.connect(db_path)
                 try:
                     from checklist import check_gate as check_spheres_gate
                     from thread_checklist import check_gate as check_threads_gate
@@ -218,12 +237,14 @@ def main():
                     from query_chat import check_watchdog_gate
                     from cast_engine import check_cast_gate
 
-                print(f"[*] Verifying Mandatory Hard-Stop Blocking Gates for chat '{cid}' in '{db_path}'...")
+                scoped_cid = build_scoped_chat_key(cid, args.subject)
+                subj_lbl = f" (subject: {args.subject})" if args.subject else ""
+                print(f"[*] Verifying Mandatory Hard-Stop Blocking Gates for chat '{cid}'{subj_lbl} in '{db_path}'...")
                 watchdog_code = check_watchdog_gate(conn, cid)
-                spheres_res = check_spheres_gate(conn, cid)
+                spheres_res = check_spheres_gate(conn, scoped_cid)
                 spheres_code = spheres_res[0] if isinstance(spheres_res, tuple) else spheres_res
-                threads_code = check_threads_gate(conn, cid)
-                cast_code = check_cast_gate(conn, cid)
+                threads_code = check_threads_gate(conn, scoped_cid)
+                cast_code = check_cast_gate(conn, cid, subject=args.subject)
                 conn.close()
 
                 if watchdog_code != 0 or spheres_code != 0 or threads_code != 0 or cast_code != 0:

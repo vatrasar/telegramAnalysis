@@ -4,6 +4,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple
 
+from common.scope import build_scoped_chat_key, split_scoped_chat_key
+
 VALID_STATUSES = {"pending", "completed", "skipped", "not_applicable"}
 RESOLVED_STATUSES = {"completed", "skipped", "not_applicable"}
 
@@ -117,6 +119,7 @@ def init_thread_checklist(
     """Initialize thread audit checklist for a given chat."""
     ensure_thread_checklist_table(conn)
     cur = conn.cursor()
+    raw_chat_id, _ = split_scoped_chat_key(chat_id)
 
     if reset:
         cur.execute("DELETE FROM thread_audit_checklist WHERE chat_id = ?;", (chat_id,))
@@ -148,12 +151,12 @@ def init_thread_checklist(
                {atyp_sel}, {surp_sel}, {peak_sel}, {adv_sel}, {stance_sel},
                t.start_date, t.message_count, coalesce(sum(m.word_count), 0) as total_words
         FROM thread_triage tr
-        JOIN threads t ON tr.thread_id = t.thread_id
-        LEFT JOIN messages m ON t.thread_id = m.thread_id
+        JOIN threads t ON tr.thread_id = t.thread_id AND tr.chat_id = t.chat_id
+        LEFT JOIN messages m ON t.thread_id = m.thread_id AND t.chat_id = m.chat_id
         WHERE tr.chat_id = ?
         GROUP BY tr.thread_id;
         """
-        cur.execute(sql_triage, (chat_id,))
+        cur.execute(sql_triage, (raw_chat_id,))
         for r in cur.fetchall():
             tid = r[0]
             score = float(r[1] or 0.0)
@@ -200,14 +203,14 @@ def init_thread_checklist(
         sql_intensive = """
         SELECT t.thread_id, t.start_date, t.message_count, sum(m.word_count) as total_words
         FROM threads t
-        JOIN messages m ON t.thread_id = m.thread_id
+        JOIN messages m ON t.thread_id = m.thread_id AND t.chat_id = m.chat_id
         WHERE t.chat_id = ?
         GROUP BY t.thread_id
         HAVING t.message_count >= ? AND total_words >= ?
         ORDER BY total_words DESC
         LIMIT ?;
         """
-        cur.execute(sql_intensive, (chat_id, min_messages_intensive, min_words_intensive, effective_limit_intensive))
+        cur.execute(sql_intensive, (raw_chat_id, min_messages_intensive, min_words_intensive, effective_limit_intensive))
         for r in cur.fetchall():
             tid = r[0]
             start_date = r[1][:16].replace("T", " ") if r[1] else ""
@@ -239,7 +242,7 @@ def init_thread_checklist(
     has_inspected = cur.fetchone()[0] > 0
     inspected_map = {}
     if has_inspected:
-        cur.execute("SELECT thread_id, inspected_by, stage, findings_summary, thematic_tags FROM inspected_threads WHERE chat_id = ?;", (chat_id,))
+        cur.execute("SELECT thread_id, inspected_by, stage, findings_summary, thematic_tags FROM inspected_threads WHERE chat_id = ?;", (raw_chat_id,))
         for r in cur.fetchall():
             inspected_map[r[0]] = {
                 "inspected_by": r[1],
@@ -440,18 +443,28 @@ def update_thread_item(
     return cur.rowcount > 0
 
 
-def resolve_chat_id(conn: sqlite3.Connection, chat_input: Optional[str]) -> Optional[str]:
-    """Helper to resolve chat_id from id or name."""
+def resolve_chat_id(
+    conn: sqlite3.Connection,
+    chat_input: Optional[str],
+    subject: Optional[str] = None,
+) -> Optional[str]:
+    """Helper to resolve chat_id from id or name, optionally scoped to <chat_id>::<subject>."""
     cur = conn.cursor()
     cur.execute("SELECT chat_id, chat_name FROM chats;")
     rows = cur.fetchall()
     if not rows:
         return None
+    base_id: Optional[str] = None
     if not chat_input:
         if len(rows) == 1:
-            return rows[0][0]
+            base_id = rows[0][0]
+        else:
+            return None
+    else:
+        for cid, cname in rows:
+            if cid == chat_input or (cname and cname.lower() == chat_input.lower()):
+                base_id = cid
+                break
+    if not base_id:
         return None
-    for cid, cname in rows:
-        if cid == chat_input or (cname and cname.lower() == chat_input.lower()):
-            return cid
-    return None
+    return build_scoped_chat_key(base_id, subject)

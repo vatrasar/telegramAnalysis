@@ -4,6 +4,8 @@ import sys
 import sqlite3
 from typing import List, Dict, Any, Optional, Tuple
 
+from common.scope import is_all_chats_token
+
 
 def get_chats_catalog(db_path: str) -> List[Dict[str, Any]]:
     """Retrieve catalog of all indexed chats in the database."""
@@ -83,6 +85,33 @@ def resolve_chat(db_path: str, chat_arg: Optional[str]) -> Tuple[Optional[str], 
     print(f"[!] Chat '{chat_arg}' not found in database.")
     print("    Available chats:")
     catalog = get_chats_catalog(db_path)
+    for c in catalog:
+        print(f"    - {c['chat_id']}: '{c['chat_name']}' ({c['total_messages']} msgs)")
+    sys.exit(1)
+
+
+def resolve_chat_scope(db_path: str, chat_arg: Optional[str]) -> Tuple[Optional[str], Optional[str], bool]:
+    """Resolve chat scope into (chat_id, chat_name, is_explicit_all).
+
+    Enforces strict chat isolation when >= 2 chats exist in the database:
+    omitting -C exits with an error listing available chats, unless the caller
+    explicitly passes '-C all' for read-only cross-chat queries.
+    """
+    if is_all_chats_token(chat_arg):
+        return None, "ALL CHATS", True
+
+    if chat_arg:
+        cid, cname = resolve_chat(db_path, chat_arg)
+        return cid, cname, False
+
+    catalog = get_chats_catalog(db_path)
+    if len(catalog) == 1:
+        return catalog[0]["chat_id"], catalog[0]["chat_name"], False
+    if len(catalog) == 0:
+        return None, None, False
+
+    print("[!] Error: Multiple chats found in database. Specify target chat via -C <chat_id> (or -C all for read-only cross-chat queries).")
+    print("    Available chats:")
     for c in catalog:
         print(f"    - {c['chat_id']}: '{c['chat_name']}' ({c['total_messages']} msgs)")
     sys.exit(1)

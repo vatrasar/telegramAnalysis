@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common.config import load_config
 from common.db import get_default_db_path, connect_db
+from common.scope import require_single_chat_or_all
 from triage_engine import (
     init_triage_table,
     call_openrouter_decisions,
@@ -69,10 +70,16 @@ def main():
         print(f"[ERROR] Database file not found at: {args.db}")
         return 1
 
+    try:
+        resolved_chat = require_single_chat_or_all(args.db, args.chat_id, allow_all=True)
+    except ValueError as exc:
+        print(f"[!] Error: {exc}", file=sys.stderr)
+        return 1
+
     if args.status:
         conn = connect_db(args.db)
         init_triage_table(conn)
-        print_reduction_report(conn, chat_id=args.chat_id)
+        print_reduction_report(conn, chat_id=resolved_chat)
         conn.close()
         return 0
 
@@ -82,7 +89,7 @@ def main():
             limit=args.limit,
             force=args.force,
             concurrency_override=args.concurrency,
-            chat_id=args.chat_id,
+            chat_id=resolved_chat,
             do_summary=not args.extract_only,
             do_extraction=not args.summarize_only
         )
@@ -94,7 +101,7 @@ def main():
         concurrency_override=args.concurrency,
         threshold_override=args.threshold,
         model_override=args.model,
-        chat_id=args.chat_id
+        chat_id=resolved_chat
     )
 
 

@@ -35,13 +35,13 @@ python3 project/scripts/triage_threads.py -C "<chat_id>" --enrich
 ```bash
 # Mandatory Triple Hard-Stop Gate Verification (must all exit 0 before Step B.6):
 python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
-python3 project/scripts/thread_checklist.py --check -C <chat_id>
-python3 project/scripts/checklist.py --check -C <chat_id>
+python3 project/scripts/thread_checklist.py --check -C <chat_id> [--subject "<name>"]
+python3 project/scripts/checklist.py --check -C <chat_id> [--subject "<name>"]
 
-# Fact Blackboard & Cast of Characters Inspection:
+# Fact Blackboard & Cast of Characters Inspection (require -C <chat_id> in multi-chat DBs; -C all for read-only cross-chat):
 python3 project/scripts/query_chat.py -C "<chat_id>" --entities
 python3 project/scripts/query_chat.py -C "<chat_id>" --descriptors
 
 # Review Proposed Dynamic Custom Sections:
-python3 project/scripts/thread_checklist.py -C <chat_id> --list-custom-sections
+python3 project/scripts/thread_checklist.py -C <chat_id> [--subject "<name>"] --list-custom-sections
 ```

@@ -15,7 +15,7 @@ from .cli_actions import (
 )
 from .dyad_actions import handle_dyad_and_profile_actions
 from .facts_actions import handle_facts_and_inspection_actions
-from .catalog import get_chats_catalog, resolve_chat, print_chats_catalog
+from .catalog import get_chats_catalog, resolve_chat_scope, print_chats_catalog
 from .stats_overview import (
     get_stats,
     print_stats,
@@ -104,16 +104,9 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
             print_chats_catalog(catalog)
         return
 
-    # Resolve chat filter
+    # Resolve chat filter (enforces -C when >= 2 chats exist unless -C all is explicit)
     filter_chat_arg = args.chat or batch_config.get("chat")
-    resolved_chat_id, resolved_chat_name = resolve_chat(args.db, filter_chat_arg)
-
-    # Auto-resolve chat if exactly one chat exists in DB
-    if not resolved_chat_id:
-        catalog = get_chats_catalog(args.db)
-        if len(catalog) == 1:
-            resolved_chat_id = catalog[0]["chat_id"]
-            resolved_chat_name = catalog[0]["chat_name"]
+    resolved_chat_id, resolved_chat_name, _is_all_chats = resolve_chat_scope(args.db, filter_chat_arg)
 
     # Delegate early-exit operations
     if handle_entity_actions(args, batch_config, resolved_chat_id, resolved_chat_name):

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 from common.config import load_config, get_api_key
+from common.scope import split_scoped_chat_key
 from checklist_engine.custom_sections import ensure_custom_sections_table, get_custom_sections
 
 
@@ -162,6 +163,7 @@ def scan_custom_sections_system1(
     """
     ensure_custom_sections_table(conn)
     cur = conn.cursor()
+    raw_chat_id, _ = split_scoped_chat_key(chat_id)
 
     # 1. Fetch proposed custom sections
     sections = get_custom_sections(conn, chat_id)
@@ -199,14 +201,14 @@ def scan_custom_sections_system1(
         WHERE t.chat_id = ? AND t.thread_id IN ({placeholders})
         ORDER BY t.thread_id ASC;
         """
-        cur.execute(query, [chat_id] + threads_filter)
+        cur.execute(query, [raw_chat_id] + threads_filter)
     elif all_threads:
         cur.execute("""
         SELECT t.thread_id, coalesce(t.dialogue_text, '')
         FROM threads t
         WHERE t.chat_id = ?
         ORDER BY t.thread_id ASC;
-        """, (chat_id,))
+        """, (raw_chat_id,))
     else:
         # Check thread_triage anomalies or high salience
         cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")
@@ -217,7 +219,7 @@ def scan_custom_sections_system1(
             SELECT DISTINCT t.thread_id, coalesce(t.dialogue_text, '')
             FROM threads t
             LEFT JOIN thread_triage tt ON t.thread_id = tt.thread_id AND t.chat_id = tt.chat_id
-            LEFT JOIN thread_audit_checklist tac ON t.thread_id = tac.thread_id AND t.chat_id = tac.chat_id
+            LEFT JOIN thread_audit_checklist tac ON t.thread_id = tac.thread_id AND tac.chat_id = ?
             WHERE t.chat_id = ?
               AND (
                   tt.is_atypical = 1
@@ -231,14 +233,14 @@ def scan_custom_sections_system1(
               )
             ORDER BY t.thread_id ASC;
             """
-            cur.execute(query, (chat_id,))
+            cur.execute(query, (chat_id, raw_chat_id))
         else:
             cur.execute("""
             SELECT t.thread_id, coalesce(t.dialogue_text, '')
             FROM threads t
             WHERE t.chat_id = ?
             ORDER BY t.thread_id ASC;
-            """, (chat_id,))
+            """, (raw_chat_id,))
 
     rows = cur.fetchall()
     if limit and limit > 0:
@@ -287,7 +289,7 @@ def scan_custom_sections_system1(
                     sec_id = sec_info["section_id"]
                     matches_by_section[sec_id]["matched_threads"].append(t_id)
 
-                    msg_id, dt_str = _find_anchor_message(cur, chat_id, t_id, quote)
+                    msg_id, dt_str = _find_anchor_message(cur, raw_chat_id, t_id, quote)
                     anchor_tag = f"[#{msg_id} | {dt_str}]" if msg_id else f"[{t_id}]"
                     quote_entry = f"{anchor_tag} \"{quote}\"" if quote else f"{anchor_tag} (Salience: {salience:.1f})"
                     matches_by_section[sec_id]["extracted_quotes"].append({

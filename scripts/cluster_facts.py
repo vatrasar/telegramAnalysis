@@ -82,9 +82,9 @@ def fetch_facts_and_vectors(
     if target_agent:
         sql += " AND lower(f.target_agent) = lower(?) "
         params.append(target_agent)
-    if subject:
-        sql += " AND (lower(f.subject) = lower(?) OR f.subject = '' OR f.subject IS NULL) "
-        params.append(subject)
+    if subject and str(subject).strip():
+        sql += " AND lower(coalesce(f.subject, '')) = lower(?) "
+        params.append(str(subject).strip())
     if subtopic_filter:
         sql += " AND (lower(f.fact_summary) LIKE ? OR lower(f.verbatim_quote) LIKE ?) "
         params.extend([f"%{subtopic_filter.lower()}%", f"%{subtopic_filter.lower()}%"])

@@ -332,8 +332,10 @@ def handle_watchdog_actions(args: Any, resolved_chat_id: Optional[str]) -> bool:
         return True
 
     if args.check_watchdog_gate:
-        cid = resolved_chat_id or "global"
-        gate_code = check_watchdog_gate(args.db, cid)
+        if not resolved_chat_id:
+            print("[!] Error: Please specify a single target chat via -C <chat_id> for --check-watchdog-gate ('all' is not permitted).")
+            sys.exit(1)
+        gate_code = check_watchdog_gate(args.db, resolved_chat_id)
         sys.exit(gate_code)
 
     if args.skip_thread:
