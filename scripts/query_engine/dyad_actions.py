@@ -43,7 +43,7 @@ def handle_dyad_and_profile_actions(
 
     try:
         if participant_target:
-            print(f"[*] Extracting System-1 7-Vector Participant Grounding ({participant_target}) for chat '{resolved_chat_id}'...")
+            print(f"[*] Extracting System-1 6-Vector Participant Grounding ({participant_target}) for chat '{resolved_chat_id}'...")
             res = build_participant_grounding_cards(conn, resolved_chat_id, target=participant_target)
             if getattr(args, "json", False):
                 import json
