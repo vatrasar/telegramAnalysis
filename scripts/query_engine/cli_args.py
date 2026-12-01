@@ -151,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fact-id", type=int, help="Explicit target fact ID to attach quote(s) to")
     parser.add_argument("--no-corroborate", action="store_true", help="Disable automated System-1 deduplication/corroboration check")
     parser.add_argument("--export-chapter-evidence", type=str, metavar="CHAPTER_NAME", help="Export structured evidence package for Chapter Drafters")
+    parser.add_argument("--export-facts", action="store_true", help="Export ONLY the specific facts listed in --fact-ids with verbatim quotes and citation status")
+    parser.add_argument("--fact-ids", type=str, metavar="IDS", help="Comma- or space-separated fact IDs to export (e.g. '1,4,12') for --export-facts or --export-chapter-evidence")
     parser.add_argument("--category", type=str, help="Category for fact or filter for facts/evidence")
     parser.add_argument("--sphere", type=str, help="Life sphere letter (A, B, C, D, E, F) for fact or inspection")
     parser.add_argument("--target-agent", type=str, help="Target subagent role for fact")

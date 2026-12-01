@@ -417,13 +417,22 @@ for cs in custom_sections:
 async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]:
     fname, desc, run_audit = spec
     out_path = f"{SECTIONS_DIR}/{fname}"
+    plan_res = run_cli(
+        ["python3", "project/scripts/plan_chapter_draft.py", "-C", CHAT_ID, "--chapter", fname, "--json"],
+        check=False,
+    )
+    plan_json = plan_res.stdout.strip() if plan_res.returncode == 0 and plan_res.stdout.strip() else "{}"
     drafter = agent(role=f"Chapter Drafter - {fname}", type_name="chapter-drafter")
     res = await drafter(
         f"Draft `{out_path}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
         f"SCOPE: {desc}\n"
-        "Operate strictly in Stage 6 Closed Synthesis (SQLite facts ONLY: `--entity-briefs`, `--conclusions`, "
-        "`--export-chapter-evidence`, `cluster_facts.py`). High-register Polish prose, `[#ID | YYYY-MM-DD]` anchors, "
-        "4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt.",
+        f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
+        "STRICT RULES:\n"
+        "- If `parent_must_not_fetch_facts` is true: do NOT fetch facts/conclusions/entity-briefs in this agent; "
+        "immediately spawn `recommended_subagents` parallel `subsection-drafter` workers passing each ONLY its bundle "
+        "(`output_files`, `fact_ids`, `spheres`, `fetch_facts_cmd`, `fetch_conclusions_cmd`), then run `stitch_cmd`.\n"
+        "- If `mode == SINGLE_PASS`: fetch ONLY `fetch_facts_cmd` (`--export-facts --fact-ids ...`) + `--entity-briefs` and draft directly.\n"
+        "- High-register Polish prose, `[#ID | YYYY-MM-DD]` anchors, 4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt.",
         RECEIPT_SCHEMA,
     )
     if Path(out_path).exists():
@@ -466,8 +475,8 @@ portrait_task = agent(
     type_name="portrait-prompter",
 )
 
-log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) + portrait prompt in parallel...")
-draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
+log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) (max 3 concurrent) + portrait prompt...")
+draft_results = await run_batched(CHAPTER_SPECS, draft_and_audit_chapter, batch_size=3)
 portrait_res = await portrait_task
 
 log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")

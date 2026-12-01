@@ -24,16 +24,16 @@ Every thematic subsection REQUIRE exact 4-part structure:
 - [FRAMEWORKS: REQUIRE **Big Five (OCEAN)** & **Attachment Theory** !FORBID pop-psychology (MBTI, Enneagram, Zodiac, Socionics)]
 - [QUOTES: REQUIRE 100% verbatim quotes with `[#ID | YYYY-MM-DD]` !FORBID unanchored geographic/biographical/medical adjectives]
 
-## 2. SQLite-First Closed Synthesis
+## 2. SQLite-First Closed Synthesis (STRICT SCOPED FETCH)
 - [ISOLATION: !FORBID `read_file` on `reports/*_entities/*.md` or `reports/*_sections/03_*.md`]
+- [NO-GLOBAL-DUMPS: !FORBID `--export-chapter-evidence` without `--fact-ids`, and !FORBID `checklist.py --conclusions --all`! Fetch ONLY your assigned `fact_ids`, `spheres`, and mentioned `entity_ids`.]
 - [CHAT-QUERIES: !FORBID `query_chat.py` (`--around`, `-t`, `-ts`, `-s`, `--semantic`); exception: `query_chat.py -m <msg_id> --part 1` ONLY if a truncated quote needs full verbatim formatting]
-- [CITATION-REUSE: prefer uncited quotes from SQLite package; if a landmark quote is the only strong evidence for a distinct lens, reuse it !FORBID raw chat hunting]
-- Approved SQLite commands:
+- [CITATION-REUSE: prefer uncited quotes from your assigned `--export-facts` package; if a landmark quote is the only strong evidence for a distinct lens, reuse it !FORBID raw chat hunting]
+- Approved Scoped SQLite commands (run ONLY for your assigned bundle):
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
-  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere <letters>
-  python3 project/scripts/query_chat.py -C <chat_id> --export-chapter-evidence "<chapter_or_category>"
-  python3 project/scripts/cluster_facts.py -C <chat_id> --category "<category>" --threshold 20 --json
+  python3 project/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <assigned_fact_ids>
+  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere <assigned_spheres>
+  python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <only_entities_referenced_in_assigned_facts>
   ```
 
 ## 3. DB-First Delivery Protocol

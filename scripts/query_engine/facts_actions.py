@@ -18,6 +18,7 @@ from .facts_engine import (
     normalize_category_and_sphere,
     export_chapter_evidence_package,
 )
+from .facts_export import export_facts_by_ids, parse_fact_ids_arg, print_scoped_facts_package
 
 
 def handle_facts_and_inspection_actions(
@@ -271,34 +272,46 @@ def handle_facts_and_inspection_actions(
             print_discovered_facts(facts, filter_label=f"Chat {resolved_chat_id}")
         return True
 
+    # 7b. Export strictly scoped facts by IDs: --export-facts --fact-ids "1,4,12"
+    if getattr(args, "export_facts", False):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify chat using -C <chat_id> for --export-facts.")
+            sys.exit(1)
+        fids = parse_fact_ids_arg(getattr(args, "fact_ids", None))
+        if not fids:
+            print("[!] Error: Please provide --fact-ids '1,2,3' for --export-facts.")
+            sys.exit(1)
+        conn = sqlite3.connect(args.db)
+        res = export_facts_by_ids(conn=conn, chat_id=resolved_chat_id, fact_ids=fids)
+        conn.close()
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print_scoped_facts_package(res, label=f"SCOPED FACTS PACKAGE ({len(fids)} requested)")
+        return True
+
     # 8. Export structured chapter evidence package: --export-chapter-evidence <chapter>
     if getattr(args, "export_chapter_evidence", None):
         if not resolved_chat_id:
             print("[!] Error: Please specify chat using -C <chat_id> for --export-chapter-evidence.")
             sys.exit(1)
+        fids = parse_fact_ids_arg(getattr(args, "fact_ids", None))
         conn = sqlite3.connect(args.db)
-        res = export_chapter_evidence_package(
-            conn=conn,
-            chat_id=resolved_chat_id,
-            target_chapter=args.export_chapter_evidence,
-            sphere_id=getattr(args, "sphere", None)
-        )
+        if fids:
+            res = export_facts_by_ids(conn=conn, chat_id=resolved_chat_id, fact_ids=fids)
+            res["target_chapter"] = args.export_chapter_evidence
+        else:
+            res = export_chapter_evidence_package(
+                conn=conn,
+                chat_id=resolved_chat_id,
+                target_chapter=args.export_chapter_evidence,
+                sphere_id=getattr(args, "sphere", None)
+            )
         conn.close()
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
-            print("\n" + "=" * 80)
-            print(f"📦 CHAPTER EVIDENCE PACKAGE: '{args.export_chapter_evidence}' (Total: {res['total_facts']} facts)")
-            print("=" * 80)
-            for f in res["facts"]:
-                quotes_count = len(f.get("quotes", []))
-                sph_tag = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
-                print(f"\n[Fact #{f['fact_id']}]{sph_tag} Category: {f['category']} | Quotes: {quotes_count}")
-                print(f"  Summary: {f['fact_summary']}")
-                for q in f.get("quotes", []):
-                    role_lbl = f"[{q['evidence_role']}]" if q.get("evidence_role") else ""
-                    print(f"  ↳ {role_lbl} [#{q['msg_id']}] {q['verbatim_quote']}")
-            print("=" * 80 + "\n")
+            print_scoped_facts_package(res, label=f"CHAPTER EVIDENCE PACKAGE: '{args.export_chapter_evidence}'")
         return True
 
     # 9. Index facts into vector store: --index-facts

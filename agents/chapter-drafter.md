@@ -12,13 +12,19 @@ tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 [INVARIANTS: rules 01+02 apply in full (SINGLE-AUDIT, STAGE-6-CLOSED, ACTUATION, TIMELINE, MEDICAL, PRUNING, FACT-PINNING, HANDSHAKE)]
 - [DELIVERABLE: REQUIRE un-truncated, publication-grade chapter in high-register, fluent, precise analytical Polish -> `reports/<chat_id>_sections/<chapter_filename>.md`]
 
-## Adaptive Fact-Volume Scaling (Check `F` Before Drafting)
-Check verified fact count `F` (`--export-chapter-evidence` / `cluster_facts.py --json`) for multi-subsection chapters (Chapters 1, 4, 7, 8, custom sections):
-1. `F <= 40` (`SINGLE_PASS`, 0 subagents): draft all subsections directly -> `reports/<chat_id>_sections/<chapter_filename>.md` -> `audit_epistemic.py -f`.
-2. `40 < F <= 100` (`GROUPED_SUBSECTIONS`, 2–3 `subsection-drafter` workers, `Model: "inherit"`): partition into 2–3 bundles (e.g., Ch4 OCEAN: Bundle 1 = Attachment + Neuroticism + Agreeableness; Bundle 2 = Openness + Conscientiousness + Extraversion + Archetypes) -> dispatch parallel `subsection-drafter` workers writing `reports/<chat_id>_sections/<chapter_name>_subsections/<order>_<slug>.md` -> `stitch_chapter.py --audit-epistemic --strict-epistemic`.
-3. `F > 100` (`FULL_FANOUT`, 1 `subsection-drafter` (`Model: "inherit"`) per subsection or `cluster_facts.py --threshold 20` cluster): dispatch parallel `subsection-drafter` workers -> `stitch_chapter.py --audit-epistemic --strict-epistemic`.
-4. **Chapter 2 (`02_cast.md`) Exception:** always single-agent via `cast_table.py --upsert-batch` -> `--verify` -> `--render`.
-5. [SUBSECTION-IPC: `subsection-drafter` writes directly to disk, returns <=4-line receipt via `send_message` !FORBID prose summaries]
+## Adaptive Fact-Volume Scaling (MANDATORY FIRST CALL — Zero-Bloat Planner)
+For ALL non-Cast chapters (Chapters 1, 4, 7, 8, custom sections), **FIRST** run the lightweight planner (returns ONLY counts, `mode`, `recommended_subagents`, and scoped `fact_ids` — zero quote dumps):
+```bash
+python3 project/scripts/plan_chapter_draft.py -C <chat_id> --chapter <chapter_filename> --json
+```
+Follow the returned `mode` strictly:
+1. `SINGLE_PASS` (`recommended_subagents == 0`, `F <= 40`): fetch ONLY planned `fact_ids` via `fetch_facts_cmd` (`--export-facts --fact-ids ...`), `--conclusions --sphere ...`, and `--entity-briefs` -> draft directly to `reports/<chat_id>_sections/<chapter_filename>.md` -> `audit_epistemic.py -f`.
+2. `GROUPED_SUBSECTIONS` (`2–3` workers) or `FULL_FANOUT` (`1` worker per subsection / split heavy sub-part when a subsection exceeds 20 facts):
+   - **[PARENT-ISOLATION: !FORBID calling `--export-chapter-evidence`, `--export-facts`, `--conclusions`, or `--entity-briefs --ids` inside `chapter-drafter` when `recommended_subagents > 0`!]**
+   - Dispatch `recommended_subagents` parallel `subsection-drafter` workers (`Model: "inherit"`), passing EACH worker ONLY its own `bundle` JSON (`output_files`, `spheres`, `fact_ids`, `fetch_facts_cmd`, `fetch_conclusions_cmd`).
+   - Wait for compact `<=4`-line receipts via `send_message`, then run the exact `stitch_cmd` from the planner (`stitch_chapter.py -d ... -o ... --audit-epistemic --strict-epistemic`; `!FORBID` `--help`).
+3. **Chapter 2 (`02_cast.md`) Exception:** always single-agent via `cast_table.py --upsert-batch` -> `--verify` -> `--render`.
+4. [SUBSECTION-IPC: `subsection-drafter` writes directly to disk, returns <=4-line receipt via `send_message` !FORBID prose summaries]
 
 ## 1. Architectural Invariants & Standards
 
@@ -69,18 +75,17 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
 
 ## 3. SQLite-First Evidence Retrieval & Pure Closed Synthesis
 
-### 3.1 Life Spheres & SQLite Retrieval
+### 3.1 Life Spheres & SQLite Retrieval (SINGLE_PASS & Chapter 2 ONLY)
 - **Known Life Spheres (A–F):** **A** Social Matrix (`soc_*`), **B** Professional/Finance (`prof_*`), **C** Worldview/Tech (`world_*`), **D** Family Roots (`fam_*`), **E** Romantic Attachment (`rom_*`), **F** Leisure/Animals (`leis_*`).
 - [READ-SCOPE: REQUIRE `read_file` ONLY on own chapter `reports/<chat_id>_sections/<chapter_filename>.md` !FORBID `read_file` on `reports/*_entities/*.md` or `reports/*_sections/03_*.md`]
-- [ENTITY-FETCH: REQUIRE `--entity-briefs` then `--entity-briefs --ids <id1,id2,...>` before writing about ANY character]
-- **CLI Retrieval:**
+- [DELEGATION-GATE: if `plan_chapter_draft.py` returned `parent_must_not_fetch_facts: true`, SKIP all commands below and delegate directly to `subsection-drafter`!]
+- [ENTITY-FETCH: in `SINGLE_PASS`, REQUIRE `--entity-briefs` then `--entity-briefs --ids <id1,id2,...>` before writing about ANY character]
+- **CLI Retrieval (`SINGLE_PASS` only):**
   ```bash
+  python3 project/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <id1,id2,...>
+  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere <letters>
   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
-  python3 project/scripts/checklist.py -C <chat_id> --conclusions
-  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere D,E
-  python3 project/scripts/query_chat.py -C <chat_id> --export-chapter-evidence "<chapter_or_category>"
-  python3 project/scripts/cluster_facts.py -C <chat_id> --category "<category>" --threshold 20 --json
   ```
 
 ### 3.2 Closed Synthesis Delta
