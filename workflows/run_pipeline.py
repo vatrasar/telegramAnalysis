@@ -599,8 +599,8 @@ portrait_task = tracked_agent(
     type_name="portrait-prompter",
 )
 
-log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) (max 3 concurrent) + portrait prompt...")
-draft_results = await run_batched(CHAPTER_SPECS, draft_and_audit_chapter, batch_size=3)
+log(f"▸ Drafting {len(CHAPTER_SPECS)} chapter(s) + portrait prompt in parallel...")
+draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
 portrait_res = await portrait_task
 
 log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")
