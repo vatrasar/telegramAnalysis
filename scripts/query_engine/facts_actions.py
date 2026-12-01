@@ -165,11 +165,14 @@ def handle_facts_and_inspection_actions(
             if res.get("status") == "corroborated":
                 print(f"\n[✓] Corroborated existing Fact #{res['fact_id']} for chat {resolved_chat_id}.")
                 print(f"    Summary: {res.get('fact_summary')}")
-                print(f"    Attached {res.get('quotes_added', 0)} new quotes to existing fact. Total input: {res.get('total_quotes_input', 0)}\n")
+                print(f"    Attached {res.get('quotes_added', 0)} new quotes to existing fact. Total input: {res.get('total_quotes_input', 0)}")
             else:
                 print(f"\n[✓] Recorded new Fact #{res['fact_id']} for chat {resolved_chat_id} ({res.get('quotes_count', 1)} quotes).")
                 print(f"    Category: {res['category']} | Sphere: {res['sphere_id'] or 'None'} | Target: {res['target_agent']}")
-                print(f"    Summary: {res['fact_summary']}\n")
+                print(f"    Summary: {res['fact_summary']}")
+            for w in res.get("warnings", []):
+                print(f"    [!] ATTRIBUTION WARNING: {w}")
+            print("")
         return True
 
     # 5. Record batch facts: --record-facts-batch <file_or_string>
@@ -235,6 +238,8 @@ def handle_facts_and_inspection_actions(
                         f"    - Recorded new Fact #{f['fact_id']} "
                         f"({f.get('quotes_count', 1)} quotes): {f.get('fact_summary', '')}"
                     )
+                for w in f.get("warnings", []):
+                    print(f"      [!] ATTRIBUTION WARNING: {w}")
             if res.get("skipped_count", 0) > 0:
                 print(f"[!] Warning: Skipped {res['skipped_count']} invalid item(s):", file=sys.stderr)
                 for s in res.get("skipped", []):

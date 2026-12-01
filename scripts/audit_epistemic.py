@@ -73,7 +73,8 @@ def print_audit_report(report: EpistemicAuditReport) -> None:
               f"Irrealis={res.scores.get('irrealis', 0.0):.2f}, "
               f"Psych={res.scores.get('psychiatric', 0.0):.2f}, "
               f"Fit={res.scores.get('thesis_evidence_fit', 1.0):.2f}, "
-              f"Leakage={res.scores.get('trait_leakage', 0.0):.2f}")
+              f"Leakage={res.scores.get('trait_leakage', 0.0):.2f}, "
+              f"Speaker={res.scores.get('speaker_attribution', 0.0):.2f}")
 
         if res.breaches:
             print("   🚨 Breaches:")
@@ -100,6 +101,10 @@ def main() -> None:
                         help="Confidence probability threshold for flagging breaches (default: 0.5)")
     parser.add_argument("--model", type=str, default=None,
                         help="Override OpenRouter Decider model name")
+    parser.add_argument("--db", type=str, default=None,
+                        help="Path to chat.db for quote sender attribution verification")
+    parser.add_argument("-C", "--chat-id", type=str, default=None,
+                        help="Target chat_id for quote sender verification")
     parser.add_argument("--strict", action="store_true",
                         help="Exit with code 1 if any epistemic breaches are detected")
     parser.add_argument("--json", action="store_true",
@@ -117,7 +122,9 @@ def main() -> None:
         report = audit_sections_batch(
             sections=sections,
             model=args.model,
-            threshold=args.threshold
+            threshold=args.threshold,
+            db_path=args.db,
+            chat_id=args.chat_id,
         )
     except Exception as e:
         if args.json:

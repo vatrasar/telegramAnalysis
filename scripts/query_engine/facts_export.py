@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from common.citation_tracker import format_citation_guidance, get_cited_quotes_map
 from common.scope import get_chat_labels, is_all_chats_token
 from .facts_engine import ensure_facts_tables
+from .quote_grounding import backfill_quotes_metadata, format_quote_anchor
 
 
 def parse_fact_ids_arg(raw: Optional[str]) -> List[int]:
@@ -114,6 +115,7 @@ def export_facts_by_ids(
                     "evidence_role": "primary_evidence",
                 }
             )
+        backfill_quotes_metadata(conn, r[1], linked_quotes)
         anchor_id = r[3]
         locs = citations_map.get(anchor_id, [])
         facts.append(
@@ -167,6 +169,6 @@ def print_scoped_facts_package(res: Dict[str, Any], label: str = "SCOPED FACTS")
         print(f"  Summary: {f['fact_summary']}")
         for q in f.get("quotes", []):
             role_lbl = f"[{q['evidence_role']}]" if q.get("evidence_role") else ""
-            anchor_lbl = f"[{chat_lbl} #{q['msg_id']}]" if multi_chat and chat_lbl else f"[#{q['msg_id']}]"
+            anchor_lbl = format_quote_anchor(q, chat_lbl=chat_lbl, multi_chat=multi_chat)
             print(f"  ↳ {role_lbl} {anchor_lbl} {q['verbatim_quote']}")
     print("=" * 80 + "\n")

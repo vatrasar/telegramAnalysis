@@ -200,7 +200,9 @@ def stitch_subsections(
         report = audit_sections_batch(
             sections=parsed_sections,
             model=decider_model,
-            threshold=epistemic_threshold
+            threshold=epistemic_threshold,
+            db_path=db_candidate if os.path.exists(db_candidate) else None,
+            chat_id=chat_id,
         )
         epistemic_report = report
         epistemic_breaches = report.total_breaches

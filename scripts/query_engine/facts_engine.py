@@ -15,6 +15,7 @@ from .inspected_threads import (
     get_thread_audit_and_facts,
     print_inspected_threads,
 )
+from .quote_grounding import backfill_quotes_metadata, check_subject_sender_mismatch, enrich_quotes_from_db, format_quote_anchor
 
 VALID_SPHERES: Set[str] = {"A", "B", "C", "D", "E", "F"}
 
@@ -212,7 +213,10 @@ def record_discovered_fact(
     canon_cat, canon_sph = normalize_category_and_sphere(category, sphere_id)
     agent = target_agent or DEFAULT_TARGET_AGENTS.get(canon_cat, "life-sphere-investigator")
     subj_val = (subject or "").strip()
-    norm_quotes = normalize_quote_entries(quotes, fallback_quote=verbatim_quote, default_anchor=anchor_msg_id, default_role=default_role)
+    norm_quotes = enrich_quotes_from_db(
+        conn, chat_id, normalize_quote_entries(quotes, fallback_quote=verbatim_quote, default_anchor=anchor_msg_id, default_role=default_role)
+    )
+    attribution_warnings = check_subject_sender_mismatch(subj_val, norm_quotes)
 
     # 1. Explicit target fact_id requested
     target_fact_id = fact_id
@@ -257,7 +261,8 @@ def record_discovered_fact(
                 "fact_id": target_fact_id,
                 "fact_summary": row[1],
                 "quotes_added": added_quotes,
-                "total_quotes_input": len(norm_quotes)
+                "total_quotes_input": len(norm_quotes),
+                "warnings": attribution_warnings,
             }
 
     # CASE B: Create new fact + attach quotes
@@ -309,6 +314,7 @@ def record_discovered_fact(
         "fact_summary": fact_summary.strip(),
         "quotes_count": len(norm_quotes),
         "created_at": now_iso,
+        "warnings": attribution_warnings,
     }
 
 
@@ -429,6 +435,7 @@ def get_discovered_facts(
                     "sender": qr[4],
                     "timestamp": qr[5],
                 })
+            backfill_quotes_metadata(conn, r[1], linked_quotes)
 
         results.append({
             "fact_id": fid,
@@ -488,5 +495,5 @@ def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[s
         print(f"  Summary: {f['fact_summary']}")
         for q in f.get("quotes", []):
             role_tag = f"[{q['evidence_role']}] " if q.get("evidence_role") else ""
-            print(f"    ↳ {role_tag}[#{q['msg_id']}] {q['verbatim_quote'][:120]}")
+            print(f"    ↳ {role_tag}{format_quote_anchor(q)} {q['verbatim_quote'][:120]}")
     print("\n" + "=" * 80 + "\n")

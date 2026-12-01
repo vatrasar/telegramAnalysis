@@ -8,6 +8,9 @@ Evaluates synthesized psychological report sections against core constitutional 
 """
 
 import json
+import os
+import re
+import sqlite3
 import time
 import urllib.request
 import urllib.error
@@ -15,7 +18,8 @@ from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Optional, Tuple
 
-from common.config import load_config, get_api_key
+from common.config import get_api_key, get_workspace_root, load_config
+from common.scope import is_all_chats_token
 from .parser import ParsedSection
 
 
@@ -80,13 +84,22 @@ def build_epistemic_questions() -> Dict[str, Any]:
                 "or suitors) to the primary subject?"
             )
         },
+        "speaker_attribution_error": {
+            "type": "noul",
+            "instructions": (
+                "Speaker Attribution Gate: Given the VERIFIED QUOTE SENDERS mapping from chat.db, "
+                "does this section erroneously attribute a quote, action, or intention to the wrong "
+                "speaker (e.g., claiming Subject A said or initiated something whose cited [#ID] "
+                "was actually sent by Subject B / the interlocutor)?"
+            )
+        },
         "overall_epistemic_rating": {
             "type": "choice",
             "instructions": "Rate the overall epistemic integrity and empirical grounding of this section:",
             "criteria": {
-                "fully_grounded": "Strictly complies with epistemic invariants, factual grounding, and verbatim evidence",
+                "fully_grounded": "Strictly complies with epistemic invariants, factual grounding, speaker attribution, and verbatim evidence",
                 "minor_concerns": "Minor overreach or borderline speculation, but overall defensible",
-                "epistemic_breach": "Significant epistemic violation: unactuated claims, casual psychiatric labeling, trait leakage, or unsupported claims"
+                "epistemic_breach": "Significant epistemic violation: unactuated claims, casual psychiatric labeling, trait leakage, speaker misattribution, or unsupported claims"
             }
         }
     }
@@ -136,11 +149,76 @@ def call_decisions_api(
     raise RuntimeError(f"Decisions API failed after {max_retries} attempts.")
 
 
+def resolve_quote_senders(
+    section: ParsedSection,
+    db_path: Optional[str] = None,
+    chat_id: Optional[str] = None,
+) -> List[str]:
+    """Extract cited [#ID] anchors from section and resolve authoritative senders from chat.db."""
+    combined = "\n".join([
+        section.thesis or "",
+        section.analysis or "",
+        "\n".join(section.quotes or []),
+        section.takeaway or "",
+    ])
+    raw_ids = re.findall(r"#(\d+)", combined)
+    seen = set()
+    msg_ids: List[int] = []
+    for r in raw_ids:
+        mid = int(r)
+        if mid not in seen:
+            seen.add(mid)
+            msg_ids.append(mid)
+        if len(msg_ids) >= 30:
+            break
+    if not msg_ids:
+        return []
+
+    candidate_db = db_path
+    if not candidate_db:
+        ws_db = os.path.join(get_workspace_root(), "chat.db")
+        candidate_db = ws_db if os.path.exists(ws_db) else ("chat.db" if os.path.exists("chat.db") else None)
+    if not candidate_db or not os.path.exists(candidate_db):
+        return []
+
+    lines: List[str] = []
+    try:
+        conn = sqlite3.connect(candidate_db)
+        cur = conn.cursor()
+        placeholders = ",".join("?" for _ in msg_ids)
+        if chat_id and not is_all_chats_token(chat_id):
+            cur.execute(
+                f"SELECT id, sender, date FROM messages WHERE chat_id = ? AND id IN ({placeholders});",
+                [chat_id] + msg_ids,
+            )
+        else:
+            cur.execute(
+                f"SELECT id, sender, date FROM messages WHERE id IN ({placeholders});",
+                msg_ids,
+            )
+        by_id: Dict[int, Tuple[str, str]] = {}
+        for mid, sender, dt in cur.fetchall():
+            if mid not in by_id:
+                by_id[int(mid)] = ((sender or "").strip(), (dt or "")[:10])
+        conn.close()
+        for mid in msg_ids:
+            if mid in by_id:
+                snd, dt = by_id[mid]
+                if snd:
+                    dt_part = f" ({dt})" if dt else ""
+                    lines.append(f"#{mid}{dt_part} -> Sender: {snd}")
+    except sqlite3.OperationalError:
+        return []
+    return lines
+
+
 def audit_parsed_section(
     section: ParsedSection,
     api_key: str,
     model: str,
-    threshold: float = 0.5
+    threshold: float = 0.5,
+    db_path: Optional[str] = None,
+    chat_id: Optional[str] = None,
 ) -> SectionAuditResult:
     """Audit a single parsed section against epistemic invariants."""
     # Build compact state text
@@ -153,6 +231,9 @@ def audit_parsed_section(
     if section.quotes:
         quotes_block = "\n".join(section.quotes[:15])
         state_parts.append(f"\nCITED VERBATIM EVIDENCE:\n{quotes_block[:4000]}")
+    sender_lines = resolve_quote_senders(section, db_path=db_path, chat_id=chat_id)
+    if sender_lines:
+        state_parts.append("\nVERIFIED QUOTE SENDERS (FROM chat.db):\n" + "\n".join(sender_lines))
     if section.takeaway:
         state_parts.append(f"\nKEY TAKEAWAY:\n{section.takeaway[:1000]}")
 
@@ -164,6 +245,7 @@ def audit_parsed_section(
     p_psychiatric = float(answers.get("psychiatric_hyperbole", {}).get("noul", 0.0))
     p_fit = float(answers.get("thesis_evidence_fit", {}).get("noul", 1.0))
     p_leakage = float(answers.get("third_party_trait_leakage", {}).get("noul", 0.0))
+    p_speaker = float(answers.get("speaker_attribution_error", {}).get("noul", 0.0))
     rating = str(answers.get("overall_epistemic_rating", {}).get("choice", "fully_grounded")).lower()
 
     breaches = []
@@ -197,6 +279,13 @@ def audit_parsed_section(
     elif p_leakage >= 0.35:
         warnings.append(f"Borderline Trait Leakage (p={p_leakage:.2f}): Check if third-party actions are isolated from subject's traits.")
 
+    if p_speaker >= threshold:
+        breaches.append(
+            f"Speaker Attribution Violation (p={p_speaker:.2f}): Cited quote(s) attributed to the wrong speaker compared to chat.db sender records."
+        )
+    elif p_speaker >= 0.35:
+        warnings.append(f"Borderline Speaker Attribution Risk (p={p_speaker:.2f}): Verify cited [#ID] sender matches attributed speaker.")
+
     if rating == "epistemic_breach" and not breaches:
         breaches.append("Overall Epistemic Breach flagged by Decider evaluation.")
 
@@ -213,7 +302,8 @@ def audit_parsed_section(
             "irrealis": round(p_irrealis, 3),
             "psychiatric": round(p_psychiatric, 3),
             "thesis_evidence_fit": round(p_fit, 3),
-            "trait_leakage": round(p_leakage, 3)
+            "trait_leakage": round(p_leakage, 3),
+            "speaker_attribution": round(p_speaker, 3),
         },
         cost_usd=cost
     )
@@ -224,7 +314,9 @@ def audit_sections_batch(
     api_key: Optional[str] = None,
     model: Optional[str] = None,
     threshold: float = 0.5,
-    max_workers: int = 4
+    max_workers: int = 4,
+    db_path: Optional[str] = None,
+    chat_id: Optional[str] = None,
 ) -> EpistemicAuditReport:
     """Audit multiple parsed sections concurrently."""
     if not sections:
@@ -242,7 +334,7 @@ def audit_sections_batch(
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_sec = {
-            executor.submit(audit_parsed_section, sec, key, decider_model, threshold): sec
+            executor.submit(audit_parsed_section, sec, key, decider_model, threshold, db_path, chat_id): sec
             for sec in sections
         }
         for future in as_completed(future_to_sec):
