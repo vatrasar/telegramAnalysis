@@ -307,9 +307,9 @@ def print_conflation_audit(report: Dict[str, Any]) -> None:
             print("   👉 SUBAGENT INVESTIGATION MANDATE:")
             print(f"      1. Dispatch an entity-investigator subagent to audit this entire {cnt}-member cohort.")
             print("      2. If any members are duplicate aliases of the same person, merge them:")
-            print(f"         python3 project/scripts/query_chat.py -C {chat_id} --merge-entity <src> --into-entity <tgt> --reason '<evidence>'")
+            print(f"         python3 .agents/scripts/query_chat.py -C {chat_id} --merge-entity <src> --into-entity <tgt> --reason '<evidence>'")
             print("      3. If all members in this cohort are verified distinct individuals, resolve the entire cluster at once:")
-            print(f"         python3 project/scripts/query_chat.py -C {chat_id} --resolve-cluster \"{cid}\" --reason '<investigation notes & distinct anchors>'")
+            print(f"         python3 .agents/scripts/query_chat.py -C {chat_id} --resolve-cluster \"{cid}\" --reason '<investigation notes & distinct anchors>'")
             print("-" * 80)
 
     # 2. Print any individual isolated pairs (outside of defined role clusters)
@@ -324,7 +324,7 @@ def print_conflation_audit(report: Dict[str, Any]) -> None:
             e2 = p["entity_2"]
             print(f"  [{idx}] '{e1['name']}' vs '{e2['name']}'")
             print(f"      Factor: {'; '.join(p['reasons'])}")
-            print(f"      Action: python3 project/scripts/query_chat.py -C {chat_id} --record-distinct-pair \"{e1['name']}\" \"{e2['name']}\" --reason '<evidence>'")
+            print(f"      Action: python3 .agents/scripts/query_chat.py -C {chat_id} --record-distinct-pair \"{e1['name']}\" \"{e2['name']}\" --reason '<evidence>'")
 
     if guarded_count > 0:
         print(f"\n🛡️  {guarded_count} other collision pairs are already GUARDED in SQLite.")

@@ -4,7 +4,7 @@ trigger: always_on
 
 # Analytical CLI Engine & Search/Q&A Query Reference
 
-Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scripts/query_chat.py --db chat.db -C "<chat_id>"` (multi-chat DBs REQUIRE `-C <chat_id>`, or explicit `-C all` for read-only cross-chat lookups).
+Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 .agents/scripts/query_chat.py --db chat.db -C "<chat_id>"` (multi-chat DBs REQUIRE `-C <chat_id>`, or explicit `-C all` for read-only cross-chat lookups).
 
 ## 1. Context Protection & Truncation Guard
 - [RAW-JSON: !FORBID loading raw Telegram JSON exports (>1,000 msgs) into context; if `chat.db` missing, activate `chat-data-ingestion` skill]
@@ -15,60 +15,60 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scr
 ### 2.1 Qualitative Search & Context Verification
 ```bash
 # Pre-verified facts & semantic thread search (use short natural phrases; repeat --semantic for multiple angles):
-python3 project/scripts/query_chat.py -C "<chat_id>" --semantic-facts "<question>"
-python3 project/scripts/query_chat.py -C "<chat_id>" --semantic "<phrase 1>" --semantic "<phrase 2>" -n 10
-python3 project/scripts/query_chat.py -C "<chat_id>" --facts-for-thread <thread_id>
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --semantic-facts "<question>"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --semantic "<phrase 1>" --semantic "<phrase 2>" -n 10
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --facts-for-thread <thread_id>
 
 # Lexical FTS5 search (supports OR/AND/NOT and prefix wildcards word*, sender filter):
-python3 project/scripts/query_chat.py -C "<chat_id>" -s "keyword1* OR keyword2*" -S "<SenderName>" -n 15
-python3 project/scripts/query_chat.py -C "<chat_id>" -st "topic1 OR topic2*"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -s "keyword1* OR keyword2*" -S "<SenderName>" -n 15
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -st "topic1 OR topic2*"
 
 # Multi-thread snippet reconnaissance (Scaledown extraction + windowed turns):
-python3 project/scripts/query_chat.py -C "<chat_id>" -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
 
 # Context verification (N-5 ... N+5 & directional thread navigation):
-python3 project/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id>          # Partition (respects cache)
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --forward  # Forward to resolution
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --backward # Backward to origin
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --full     # All partitions
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --force    # Only per rule 01
-python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> -so        # Summary + candidates only
-python3 project/scripts/query_chat.py -C "<chat_id>" -c <msg_id>              # Vertical reply tree
-python3 project/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --part 1     # Paginated long msg
-python3 project/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --all        # Full long msg
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id>          # Partition (respects cache)
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --forward  # Forward to resolution
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --backward # Backward to origin
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --full     # All partitions
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --force    # Only per rule 01
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> -so        # Summary + candidates only
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -c <msg_id>              # Vertical reply tree
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --part 1     # Paginated long msg
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --all        # Full long msg
 ```
 
 ### 2.2 Quantitative Relational & Timeline Metrics
 ```bash
-python3 project/scripts/query_chat.py -C "<chat_id>" --stats
-python3 project/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 7
-python3 project/scripts/query_chat.py -C "<chat_id>" --timeline
-python3 project/scripts/query_chat.py -C "<chat_id>" --burning-days
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --stats
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 7
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --timeline
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --burning-days
 ```
 
 ### 2.3 Diagnostic Salience Radars (System-1 Triage)
 ```bash
-python3 project/scripts/query_chat.py -C "<chat_id>" --anomalies-only
-python3 project/scripts/query_chat.py -C "<chat_id>" --emotional-peaks
-python3 project/scripts/query_chat.py -C "<chat_id>" --advice-seeking
-python3 project/scripts/query_chat.py -C "<chat_id>" --triaged-threads --limit 25
-python3 project/scripts/query_chat.py -C "<chat_id>" --triage-status
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --anomalies-only
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --emotional-peaks
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --advice-seeking
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --triaged-threads --limit 25
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --triage-status
 ```
 
 ### 2.4 Entity Grounding, Staging & Sharding
 ```bash
-python3 project/scripts/query_chat.py -C "<chat_id>" --entity-briefs
-python3 project/scripts/query_chat.py -C "<chat_id>" --entities
-python3 project/scripts/query_chat.py -C "<chat_id>" --descriptors
-python3 project/scripts/query_chat.py -C "<chat_id>" --audit-descriptor "<role_or_descriptor>"
-python3 project/scripts/query_chat.py -C "<chat_id>" --triage-candidates-system1
-python3 project/scripts/query_chat.py -C "<chat_id>" --suggest-clusters --json
-python3 project/scripts/query_chat.py -C "<chat_id>" --pending-entities
-python3 project/scripts/query_chat.py -C "<chat_id>" --resolve-entities-batch '<json_array>'
-python3 project/scripts/query_chat.py -C "<chat_id>" --conflation-audit
-python3 project/scripts/query_chat.py -C "<chat_id>" --auto-triage-conflation
-python3 project/scripts/query_chat.py -C "<chat_id>" --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
-python3 project/scripts/query_chat.py -C "<chat_id>" --check-watchdog-gate
-python3 project/scripts/query_chat.py -C "<chat_id>" --shard-entity "<Name>" --batch-size 15
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entity-briefs
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entities
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --descriptors
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --audit-descriptor "<role_or_descriptor>"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --triage-candidates-system1
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --suggest-clusters --json
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --pending-entities
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --resolve-entities-batch '<json_array>'
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --conflation-audit
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --auto-triage-conflation
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --check-watchdog-gate
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --shard-entity "<Name>" --batch-size 15
 ```

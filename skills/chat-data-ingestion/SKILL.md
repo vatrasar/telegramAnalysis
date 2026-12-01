@@ -7,7 +7,7 @@ description: >-
 
 # Chat Data Ingestion, Indexing & SQLite Architecture
 
-[INVARIANTS: rules 01+02 apply in full — stateless `project/`, sanctioned CLI only !FORBID ad-hoc SQL, pre-flight `setup_config.py` once by Main Coordinator]
+[INVARIANTS: rules 01+02 apply in full — stateless `.agents/`, sanctioned CLI only !FORBID ad-hoc SQL, pre-flight `setup_config.py` once by Main Coordinator]
 
 ## 1. Overview
 - [RAW-JSON: !FORBID loading raw Telegram JSON exports directly into LLM context; REQUIRE ingestion into `chat.db` (RAT-FBP threading + FTS5 BM25 + dense vector embeddings + System-1 salience triage)]
@@ -18,7 +18,7 @@ description: >-
 ## 3. Pre-Flight Configuration Gate (`setup_config.py`)
 - [PRE-FLIGHT: per rule 02 — run once before ingestion/indexing; exit `0` proceed | `2` halt (set OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
 ```bash
-python3 project/scripts/setup_config.py
+python3 .agents/scripts/setup_config.py
 ```
 
 ## 4. Database Ingestion Pipeline
@@ -27,32 +27,32 @@ python3 project/scripts/setup_config.py
 ### Step 4.1: Parse & Build Analytical Database (`db_builder.py`)
 ```bash
 # Clean rebuild — MANDATORY when starting a new analysis on different data (deletes existing chat.db):
-python3 project/scripts/db_builder.py rozmowy/new_chat.json -o chat.db --clean
+python3 .agents/scripts/db_builder.py rozmowy/new_chat.json -o chat.db --clean
 
 # Standard incremental build (ONLY for updating the same ongoing chat; detects changes via SHA-256 manifests):
-python3 project/scripts/db_builder.py rozmowy/*.json -o chat.db
+python3 .agents/scripts/db_builder.py rozmowy/*.json -o chat.db
 
 # Isolated database per subject:
-python3 project/scripts/db_builder.py rozmowy/subject.json -o chat_subject.db
+python3 .agents/scripts/db_builder.py rozmowy/subject.json -o chat_subject.db
 ```
 
 ### Step 4.2: Semantic Vector Indexing (`vector_indexer.py`)
 ```bash
 # Generate embeddings using configured OpenRouter model or local PyTorch:
-python3 project/scripts/vector_indexer.py --db chat.db --index
+python3 .agents/scripts/vector_indexer.py --db chat.db --index
 
 # Test vector retrieval directly:
-python3 project/scripts/vector_indexer.py --db chat.db --search "fear of intimacy and avoidance"
+python3 .agents/scripts/vector_indexer.py --db chat.db --search "fear of intimacy and avoidance"
 ```
 
 ### Step 4.3: System-1 Dialogue Thread Triage & Enrichment (`triage_threads.py`)
 Populates `thread_triage` (Radars 1–3) + optional `--enrich` (`summary_model`, `extraction_model` from `config/embeddings_config.json` -> `summary_short`, `candidate_entities`):
 ```bash
 # Standard System-1 triage across all threads:
-python3 project/scripts/triage_threads.py --db chat.db
+python3 .agents/scripts/triage_threads.py --db chat.db
 
 # Enrich salient threads with summaries and entity candidates using configured models:
-python3 project/scripts/triage_threads.py --db chat.db --enrich
+python3 .agents/scripts/triage_threads.py --db chat.db --enrich
 ```
 - **Radar 1 (Behavioral Anomalies):** `is_atypical`, `interlocutor_surprised`.
 - **Radar 2 (Acute Emotional Peaks):** `profound_sadness`, `euphoric_joy`, `intense_rage`.

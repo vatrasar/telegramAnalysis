@@ -24,7 +24,7 @@ def print_thread_status(stats: Dict[str, Any]):
     if stats["is_waived"]:
         print("⚠️  STATUS: WAIVED / DISABLED (Safety Exemption Active)")
         print(f"   Reason: {stats['waiver_reason']}")
-        print(f"   Audit gate is non-blocking. Re-enable with: python3 project/scripts/thread_checklist.py -C {chat_id} --enable")
+        print(f"   Audit gate is non-blocking. Re-enable with: python3 .agents/scripts/thread_checklist.py -C {chat_id} --enable")
         print("=" * 80)
         return
 
@@ -69,7 +69,7 @@ def print_thread_status(stats: Dict[str, Any]):
             words = item["total_words"]
             print(f"  {idx}. [{date}] {tid:<26} (Score: {score:.1f} | {msgs} msgs, {words} words | {cat})")
             print(f"     Radars: {src}")
-            print(f"     Inspect: python3 project/scripts/query_chat.py -t {tid}")
+            print(f"     Inspect: python3 .agents/scripts/query_chat.py -t {tid}")
 
     print("=" * 80 + "\n")
 
@@ -123,7 +123,7 @@ def print_next_thread(conn: sqlite3.Connection, chat_id: str):
         print(f"  • 🎯 Spotter Quote: {spotter_quote}")
         m_match = re.search(r"\[#(\d+)\]", spotter_quote)
         if m_match:
-            print(f"  👉 SNIPER COMMAND:  python3 project/scripts/query_chat.py -C {chat_id} --around {m_match.group(1)} -n 4")
+            print(f"  👉 SNIPER COMMAND:  python3 .agents/scripts/query_chat.py -C {chat_id} --around {m_match.group(1)} -n 4")
     elif spotter_notes and "Spotter" in spotter_notes:
         print(f"  • 🎯 Spotter Note:  {spotter_notes}")
     print("-" * 80)
@@ -132,9 +132,9 @@ def print_next_thread(conn: sqlite3.Connection, chat_id: str):
     print(preview)
     print("-" * 80)
     print("🛠️ INVESTIGATION WORKFLOW & ACTIONS:")
-    print(f"  1. Full Transcript:   python3 project/scripts/query_chat.py -t {tid}")
-    print("  2. Context Window:    python3 project/scripts/query_chat.py --around <first_msg_id> -n 5")
-    print(f"  3. Record Findings:   python3 project/scripts/thread_checklist.py -C {chat_id} --update {tid} \\")
+    print(f"  1. Full Transcript:   python3 .agents/scripts/query_chat.py -t {tid}")
+    print("  2. Context Window:    python3 .agents/scripts/query_chat.py --around <first_msg_id> -n 5")
+    print(f"  3. Record Findings:   python3 .agents/scripts/thread_checklist.py -C {chat_id} --update {tid} \\")
     print("                        --set-status completed \\")
     print("                        --findings \"<Detailed psychological takeaways, defenses, attachment markers>\" \\")
     print(f"                        --quotes \"[#ID | {start_d[:10]}] \\\"verbatim quote\\\"\" \\")
@@ -233,7 +233,7 @@ def print_audited_evidence(
             next_part = current_part + 1
             print(f"⚠️ CONTEXT SAFETY GUARD: {remaining} additional evidence items remain on subsequent parts.")
             print("   To inspect the next slice, run:")
-            print(f"     python3 project/scripts/thread_checklist.py -C {chat_id} --export-evidence{tag_flag}{cat_flag} --part {next_part}")
+            print(f"     python3 .agents/scripts/thread_checklist.py -C {chat_id} --export-evidence{tag_flag}{cat_flag} --part {next_part}")
             print(f"   Or pass '--all' to display all {total_items} items at once without pagination.")
         else:
             print(f"[✓] End of audited evidence for this query ({total_items} items across {total_parts} parts).")
@@ -263,7 +263,7 @@ def print_evidence_catalog(conn: sqlite3.Connection, chat_id: str):
         return
 
     print("Use these categories/tags to pull evidence modularly when drafting each chapter:")
-    print("Example: python3 project/scripts/thread_checklist.py -C <cid> --export-evidence --tag <tag>")
+    print("Example: python3 .agents/scripts/thread_checklist.py -C <cid> --export-evidence --tag <tag>")
     print("-" * 80)
     for cat, count, all_tags in rows:
         tags_set = set()

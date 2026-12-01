@@ -17,7 +17,7 @@ def print_reduction_report(conn: sqlite3.Connection, chat_id: Optional[str] = No
         print("[!] No threads have been triaged yet (thread_triage table does not exist).")
         cid_flag = f" -C {chat_id}" if chat_id else ""
         print("    To run System-1 triage, execute:")
-        print(f"    python3 project/scripts/triage_threads.py{cid_flag}")
+        print(f"    python3 .agents/scripts/triage_threads.py{cid_flag}")
         print("=" * 80 + "\n")
         return
 
@@ -45,7 +45,7 @@ def print_reduction_report(conn: sqlite3.Connection, chat_id: Optional[str] = No
         print("[!] No threads have been triaged yet for this chat.")
         cid_flag = f" -C {chat_id}" if chat_id else ""
         print("    To run System-1 triage, execute:")
-        print(f"    python3 project/scripts/triage_threads.py{cid_flag}")
+        print(f"    python3 .agents/scripts/triage_threads.py{cid_flag}")
         print("=" * 80 + "\n")
         return
 
@@ -192,7 +192,7 @@ def print_reduction_report(conn: sqlite3.Connection, chat_id: Optional[str] = No
             print(f"[{pdate}] Thread {pid} | Msgs: {pmsgs} | Score: {pscore:.1f} | {icon} {ptype.upper()}")
             print(f"  Reason:  {preason}")
             teaser = ptext.strip().replace(chr(10), " ")[:70]
-            print(f"  Audit:   python3 project/scripts/query_chat.py -t {pid} (or --around <msg_id> -n 5)")
+            print(f"  Audit:   python3 .agents/scripts/query_chat.py -t {pid} (or --around <msg_id> -n 5)")
             print(f"  Teaser:  \"{teaser}...\" [UNVERIFIED RADAR HIT - DO NOT CITE WITHOUT AUDIT]\n")
 
     # Showcase Radar 3: Confessions & Advice Seeking
@@ -220,7 +220,7 @@ def print_reduction_report(conn: sqlite3.Connection, chat_id: Optional[str] = No
             print(f"[{adate}] Thread {aid} | Msgs: {amsgs} | Score: {ascore:.1f} | Cat: {acat}")
             print(f"  Reason:  {areason}")
             teaser = atext.strip().replace(chr(10), " ")[:70]
-            print(f"  Audit:   python3 project/scripts/query_chat.py -t {aid} (or --around <msg_id> -n 5)")
+            print(f"  Audit:   python3 .agents/scripts/query_chat.py -t {aid} (or --around <msg_id> -n 5)")
             print(f"  Teaser:  \"{teaser}...\" [UNVERIFIED RADAR HIT - DO NOT CITE WITHOUT AUDIT]\n")
 
     # Showcase Radar 1: Anomalies & Shock
@@ -257,7 +257,7 @@ def print_reduction_report(conn: sqlite3.Connection, chat_id: Optional[str] = No
                 print(f"  Notes:   {anotes}")
             print(f"  Reason:  {areason}")
             teaser = atext.strip().replace(chr(10), " ")[:70]
-            print(f"  Audit:   python3 project/scripts/query_chat.py -t {aid} (or --around <msg_id> -n 5)")
+            print(f"  Audit:   python3 .agents/scripts/query_chat.py -t {aid} (or --around <msg_id> -n 5)")
             print(f"  Teaser:  \"{teaser}...\" [UNVERIFIED RADAR HIT - DO NOT CITE WITHOUT AUDIT]\n")
 
     # Showcase of filtered noise

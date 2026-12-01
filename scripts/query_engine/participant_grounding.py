@@ -453,6 +453,6 @@ def print_participant_grounding_report(result: Dict[str, Any]) -> None:
     chat_id = result.get("chat_id", "<chat_id>")
     if all_tids:
         print(f"\n📌 SYSTEM-1 FLAGGED THREADS ({len(all_tids)} unique):")
-        print(f"   python3 project/scripts/query_chat.py -C {chat_id} -ts {','.join(all_tids)}")
+        print(f"   python3 .agents/scripts/query_chat.py -C {chat_id} -ts {','.join(all_tids)}")
     else:
         print("\n📌 SYSTEM-1 FLAGGED THREADS: None (0 threads crossed threshold).")

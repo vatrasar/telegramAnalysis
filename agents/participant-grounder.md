@@ -16,7 +16,7 @@ tools: [read_file, run_command, send_message]
 
 1. **Unified Quantitative + System-1 6-Vector Thread Scan:**
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --stats --participant-grounding
+   python3 .agents/scripts/query_chat.py -C <chat_id> --stats --participant-grounding
    ```
    - Resolves exact sender names (`Chat Subject`, `Primary Interlocutor`) and scans all chat threads in parallel via System-1 Decisions API across 6 vectors (`age`, `job`, `education`, `location`, `relationship`, `family`) parameterized by each participant's name.
    - Outputs the exact `thread_id`(s) flagged by System-1 (`📌 SYSTEM-1 FLAGGED THREADS`).
@@ -24,7 +24,7 @@ tools: [read_file, run_command, send_message]
 2. **Read ONLY System-1 Flagged Threads (`!FORBID --semantic`):**
    - If System-1 flagged threads, inspect ONLY those `thread_id`(s) via:
      ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1,tid2,...>
+     python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1,tid2,...>
      ```
    - `[SCOPE: !FORBID --semantic, global -s, or archive-wide hunting]` — focus strictly on what System-1 returned.
    - If a vector returned `"No threads matched (System-1 scan)"`, accept that field as unknown (`Unverified in System-1 scan`).
@@ -32,8 +32,8 @@ tools: [read_file, run_command, send_message]
 3. **Persist Concise Bio Cards into `chat_entities` (for `--entity-briefs`):**
    Use exact sender names from `--stats`:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family with [#ID]>"
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
    ```
 
 4. **Persist Key Atomic Facts (Max 8 Total):**

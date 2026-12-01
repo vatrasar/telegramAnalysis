@@ -248,10 +248,10 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
     else:
         print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}")
         if t.get("parent_thread_id"):
-            print(f"⬆️  Parent Thread:     {t['parent_thread_id']}  (Audit previous: python3 project/scripts/query_chat.py -t {t['parent_thread_id']} | All backward: --backward)")
+            print(f"⬆️  Parent Thread:     {t['parent_thread_id']}  (Audit previous: python3 .agents/scripts/query_chat.py -t {t['parent_thread_id']} | All backward: --backward)")
         if t.get("child_thread_ids"):
             children_str = ", ".join(t["child_thread_ids"])
-            print(f"⬇️  Child Thread(s):   {children_str}  (Audit next part: python3 project/scripts/query_chat.py -t {t['child_thread_ids'][0]} | All forward: --forward)")
+            print(f"⬇️  Child Thread(s):   {children_str}  (Audit next part: python3 .agents/scripts/query_chat.py -t {t['child_thread_ids'][0]} | All forward: --forward)")
     print(f"Timeframe:         {t['start_date'][:16].replace('T', ' ')} to {t['end_date'][:16].replace('T', ' ')}")
     print(f"Messages:          {t['message_count']}")
     print(f"Participants:      {t['participants']} (Initiator: {t['initiator']})")
@@ -267,7 +267,7 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
     print("=" * 70)
 
     if summary_only:
-        print(f"💡 [Summary-only mode: use `python3 project/scripts/query_chat.py -t {t['thread_id']}` to view full transcript]")
+        print(f"💡 [Summary-only mode: use `python3 .agents/scripts/query_chat.py -t {t['thread_id']}` to view full transcript]")
         print("=" * 70)
         return
 
@@ -314,12 +314,12 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print("\n💡 THREAD CONTINUATION OPTIONS:")
         if t.get("child_thread_ids"):
             next_child = t['child_thread_ids'][0]
-            print(f"   • Load NEXT FULL PART (50 msgs):  python3 project/scripts/query_chat.py -t {next_child}")
-            print(f"   • Load ALL FORWARD PARTS to end:   python3 project/scripts/query_chat.py -t {t['thread_id']} --forward")
+            print(f"   • Load NEXT FULL PART (50 msgs):  python3 .agents/scripts/query_chat.py -t {next_child}")
+            print(f"   • Load ALL FORWARD PARTS to end:   python3 .agents/scripts/query_chat.py -t {t['thread_id']} --forward")
         if t.get("parent_thread_id"):
             prev_p = t['parent_thread_id']
-            print(f"   • Load PREVIOUS FULL PART:         python3 project/scripts/query_chat.py -t {prev_p}")
-            print(f"   • Load ALL BACKWARD PARTS to start: python3 project/scripts/query_chat.py -t {t['thread_id']} --backward")
+            print(f"   • Load PREVIOUS FULL PART:         python3 .agents/scripts/query_chat.py -t {prev_p}")
+            print(f"   • Load ALL BACKWARD PARTS to start: python3 .agents/scripts/query_chat.py -t {t['thread_id']} --backward")
         print("=" * 70)
 
 
@@ -491,8 +491,8 @@ def print_single_message(msg: Dict[str, Any], part: int = 1, part_size: int = 15
     print("-" * 70)
 
     if part < total_parts:
-        print(f"💡 Aby wyświetlić kolejną część: python3 project/scripts/query_chat.py -m {msg['id']} --part {part + 1}")
-        print(f"   Aby wyświetlić całość bez podziału: python3 project/scripts/query_chat.py -m {msg['id']} --all")
+        print(f"💡 Aby wyświetlić kolejną część: python3 .agents/scripts/query_chat.py -m {msg['id']} --part {part + 1}")
+        print(f"   Aby wyświetlić całość bez podziału: python3 .agents/scripts/query_chat.py -m {msg['id']} --all")
     else:
         print(f"✅ Koniec wiadomości (Część {part}/{total_parts}). Aby wyświetlić całość bez podziału: --all")
     print("=" * 70)

@@ -18,50 +18,50 @@ tools: [read_file, run_command]
 ### Step 1: Entity Awareness, Pre-Verified Facts & Single-Shot Snippet Reconnaissance
 1. Load compact Subject Master Brief + third-party entity index for situational awareness (use `--entity-briefs --ids <id>` only if full third-party bio details are needed):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
-   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
+   python3 .agents/scripts/query_chat.py -C <chat_id> --subject-brief
+   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
    ```
 2. Check pre-verified facts for assigned threads if already cached:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
+   python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
    ```
 3. Run single-shot `-ts` across assigned threads with relevant terms (Scaledown extraction snippets + `±4` windowed context):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<Key_Terms>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<Key_Terms>"
    ```
 - Respect `[CACHED AUDIT]` (`📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE`) and `[IN-FLIGHT LOCK]`.
 
 ### Step 2: Contextual Verification & Escalation
 - **Thread Partition (ONLY if snippet genuinely ambiguous or per rule 01 `--force` criteria):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id>
+  python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id>
   ```
 - **Directional Continuation (past ~50-message boundary):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id> --forward
-  python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id> --backward
+  python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id> --forward
+  python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id> --backward
   ```
 - **Cross-Boundary Local Context (`N-5..N+5`):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --around <msg_id> -n 5
+  python3 .agents/scripts/query_chat.py -C <chat_id> --around <msg_id> -n 5
   ```
 - **Message Truncation Guard (>1,500 chars):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -m <msg_id> --part 1
+  python3 .agents/scripts/query_chat.py -C <chat_id> -m <msg_id> --part 1
   ```
 - **Vertical Reply Tree:**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -c <msg_id>
+  python3 .agents/scripts/query_chat.py -C <chat_id> -c <msg_id>
   ```
 
 ### Step 3: Persist Verified Facts & Stage Unmapped Entities
 1. Record verified factual milestones (auto-registers inspected threads):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<Precise factual statement>","category":"<finances|decisions|housing|career|health|relationships|biography>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "search-investigator"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<Precise factual statement>","category":"<finances|decisions|housing|career|health|relationships|biography>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "search-investigator"
    ```
 2. If an unmapped relationally salient third party appears in the shard, stage immediately:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>" --source-thread <thread_id>
+   python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>" --source-thread <thread_id>
    ```
 
 ### Step 4: Return Structured Factual Packet

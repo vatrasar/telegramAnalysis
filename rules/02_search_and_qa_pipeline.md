@@ -7,11 +7,11 @@ trigger: always_on
 Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Retrieval & Chat Q&A** (zero unsolicited profiling).
 
 ## 1. Stateless Boundary & Toolchain
-- [STATELESS: `project/` = distributable agent package ONLY !FORBID writing `*.db`, user secrets, or runtime artifacts inside `project/`; runtime config = `config/embeddings_config.json`, DB = `chat.db` (or `data/chat.db`) in workspace root]
-- [TOOLCHAIN: REQUIRE all chat/DB queries via `project/scripts/query_chat.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, raw SQL, or temporary scrapers]
+- [STATELESS: `.agents/` = distributable agent package ONLY !FORBID writing `*.db`, user secrets, or runtime artifacts inside `.agents/`; runtime config = `config/embeddings_config.json`, DB = `chat.db` (or `data/chat.db`) in workspace root]
+- [TOOLCHAIN: REQUIRE all chat/DB queries via `.agents/scripts/query_chat.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, raw SQL, or temporary scrapers]
 
 ## 2. Pre-Flight & Multi-Chat Isolation / Fast-Path
-- [PRE-FLIGHT: Main Coordinator runs `python3 project/scripts/setup_config.py` once before ingestion/queries: exit `0` proceed | `2` halt (prompt user for OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
+- [PRE-FLIGHT: Main Coordinator runs `python3 .agents/scripts/setup_config.py` once before ingestion/queries: exit `0` proceed | `2` halt (prompt user for OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
 - [MULTI-CHAT-ISOLATION: multiple chats safely coexist in `chat.db`; multi-chat DBs REQUIRE `-C <chat_id>` on all queries/writes (`-C all` allowed ONLY for intentional read-only cross-chat Q&A); `--subject "<name>"` isolates `--subject-brief`/`--refresh-subject-brief` and `--record-fact`/`--record-facts-batch`; third-party roles REQUIRE explicit owner (e.g. `"Ismi's ex-partner"`, never ambiguous `"ex-partner"`)]
 - [FAST-PATH: if `chat.db` already has `threads > 0` for target `<chat_id>`, skip raw JSON ingestion and threading]
 
@@ -19,28 +19,28 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 - [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
 - [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 6-vector bio cards into `chat_entities` for `--entity-briefs`]
 - [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
-  1. Enrich & triage: `python3 project/scripts/triage_threads.py -C <chat_id> --enrich`
-  2. Screen candidates: `python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1` -> `--suggest-clusters --json`
+  1. Enrich & triage: `python3 .agents/scripts/triage_threads.py -C <chat_id> --enrich`
+  2. Screen candidates: `python3 .agents/scripts/query_chat.py -C <chat_id> --triage-candidates-system1` -> `--suggest-clusters --json`
   3. Dispatch parallel `entity-investigator` (`Model: "inherit"`, max `15–20` threads/worker): `-ts` Scaledown snippets -> `--stage-entity`/`--stage-entities-batch` + `--record-thread-audit` + `--record-facts-batch`
   4. Wave-1 barrier -> `--resolve-entities-batch` (max `10`/batch) -> `--conflation-audit` + `--auto-triage-conflation`
-  5. Verify gate: `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries)
+  5. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries)
 
 ## 4. Incremental Chat Updates (Delta Entity Scan)
 When a chat log is updated with newly exported messages:
 1. Update SQLite, vector index, and triage enrichment:
    ```bash
-   python3 project/scripts/db_builder.py
-   python3 project/scripts/vector_indexer.py --db chat.db -C <chat_id> --index
-   python3 project/scripts/triage_threads.py --db chat.db -C <chat_id> --enrich
+   python3 .agents/scripts/db_builder.py
+   python3 .agents/scripts/vector_indexer.py --db chat.db -C <chat_id> --index
+   python3 .agents/scripts/triage_threads.py --db chat.db -C <chat_id> --enrich
    ```
 2. Scan ONLY newly arrived threads (`thread_entity_audit` skips previously audited threads):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --watchdog-scan
-   python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
+   python3 .agents/scripts/query_chat.py -C <chat_id> --watchdog-scan
+   python3 .agents/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
    ```
    Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`, then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --subject "<name>" --refresh-subject-brief --brief-mode factual --min-new-facts 10
+   python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<name>" --refresh-subject-brief --brief-mode factual --min-new-facts 10
    ```
 
 ## 5. Semantic Search Priority, Chunk Snippets & Autonomous Sharding
@@ -48,36 +48,36 @@ When a chat log is updated with newly exported messages:
 ### 5.1 Pre-Verified Fact & Entity Lookup (Run First)
 Before deep chat searches, check pre-verified SQLite facts, Subject Master Brief, and compact entity briefs (fetch full third-party entity details via `--entity-briefs --ids <id1,id2,...>` only when needed):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
-python3 project/scripts/query_chat.py -C <chat_id> --subject "<name>" --subject-brief
-python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
+python3 .agents/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<name>" --subject-brief
+python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
 
 ### 5.2 Semantic Thread Search (Primary Discovery)
 `--semantic` returns thread matches with chunk-level matched snippets (`#start_msg_id-#end_msg_id`) automatically.
 - [SEMANTIC-QUERY-HYGIENE: use short, natural descriptive phrases; !FORBID stuffing 5+ unrelated keywords into one `--semantic` string — repeat `--semantic "<phrase1>" --semantic "<phrase2>"` in one command instead]
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive phrase 1>" --semantic "<descriptive phrase 2>" -n 10
+python3 .agents/scripts/query_chat.py -C <chat_id> --semantic "<descriptive phrase 1>" --semantic "<descriptive phrase 2>" -n 10
 ```
 
 ### 5.3 Lexical FTS5 Search (Exact Nouns, Numbers, URLs, Dates)
 Supports `OR`/`AND`/`NOT` and prefix wildcards (`word*` for plurals/inflections):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -s "hospital* OR clinic*" -S "<sender>" -n 15
+python3 .agents/scripts/query_chat.py -C <chat_id> -s "hospital* OR clinic*" -S "<sender>" -n 15
 ```
 
 ### 5.4 Single-Shot Multi-Thread Snippet Reconnaissance (`-ts`)
 Supports space-separated or comma-separated thread IDs and Scaledown extraction snippets:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
+python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
 ```
 
 ### 5.5 Autonomous Sharding for Broad / Longitudinal Queries (`N > 10` Threads)
 - [SHARDING: query spanning `> 10` candidate threads !FORBID dumping all threads into main context]
 - Generate full-archive System-1 shards:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --shard-entity "<Name>" --batch-size 15
+  python3 .agents/scripts/query_chat.py -C <chat_id> --shard-entity "<Name>" --batch-size 15
   ```
 - Dispatch parallel `search-investigator` workers (`Model: "inherit"`, up to `15–20` threads/worker; pass key `--entity-briefs` context or let workers load `--entity-briefs` for situational awareness), consolidate returned JSON packets, and deliver a single chronologically anchored answer.
 

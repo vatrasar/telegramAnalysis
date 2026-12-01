@@ -164,7 +164,7 @@ def main():
             watchdog_code = check_watchdog_gate(conn, chat_id, allow_late_staging=True)
             if watchdog_code != 0:
                 print("\n[!] PREREQUISITE ERROR: You cannot initialize or audit the thread forensic checklist before resolving all third-party entities!", file=sys.stderr)
-                print(f"    Run the sequential watchdog scan first: python3 project/scripts/query_chat.py -C {chat_id} --watchdog-scan", file=sys.stderr)
+                print(f"    Run the sequential watchdog scan first: python3 .agents/scripts/query_chat.py -C {chat_id} --watchdog-scan", file=sys.stderr)
                 conn.close()
                 sys.exit(1)
 

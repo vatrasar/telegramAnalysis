@@ -92,7 +92,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
 
     if not os.path.exists(args.db):
         print(f"[!] Database file '{args.db}' not found.")
-        print("    Build it first using: python3 project/scripts/db_builder.py rozmowy/*.json -o chat.db")
+        print("    Build it first using: python3 .agents/scripts/db_builder.py rozmowy/*.json -o chat.db")
         sys.exit(1)
 
     # Catalog command

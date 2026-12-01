@@ -450,7 +450,7 @@ def run_candidate_triage_system1(
         print(f"   Discarded:      {len(discarded_candidates)} (registered into chat_descriptors)")
         print("=" * 80)
         print("👉 NEXT RECOMMENDED STEP:")
-        print(f"   python3 project/scripts/query_chat.py -C {chat_id} --suggest-clusters")
+        print(f"   python3 .agents/scripts/query_chat.py -C {chat_id} --suggest-clusters")
         print("=" * 80 + "\n")
 
     return summary

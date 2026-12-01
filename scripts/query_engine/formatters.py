@@ -51,7 +51,7 @@ def format_message_text(
     warning_notice = (
         f"\n\n... [⚠️ WIADOMOŚĆ UCIĘTA: Wyświetlono {len(truncated_content)} z {len(text)} znaków (Część 1/{total_parts}).\n"
         f"    Aby przeczytać pełną treść lub kolejne części, użyj:\n"
-        f"    python3 project/scripts/query_chat.py -m {id_arg} --part 2 (lub --all)]"
+        f"    python3 .agents/scripts/query_chat.py -m {id_arg} --part 2 (lub --all)]"
     )
     return truncated_content + warning_notice
 
