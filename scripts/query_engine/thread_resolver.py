@@ -31,8 +31,11 @@ def resolve_canonical_thread_id(
     cur = db_or_cur if isinstance(db_or_cur, sqlite3.Cursor) else db_or_cur.cursor()
     clean_id = str(identifier).strip()
 
-    # 1. Exact match
-    cur.execute("SELECT thread_id FROM threads WHERE thread_id = ? LIMIT 1;", (clean_id,))
+    # 1. Exact match (scoped to chat_id if provided)
+    if chat_id:
+        cur.execute("SELECT thread_id FROM threads WHERE thread_id = ? AND chat_id = ? LIMIT 1;", (clean_id, chat_id))
+    else:
+        cur.execute("SELECT thread_id FROM threads WHERE thread_id = ? LIMIT 1;", (clean_id,))
     row = cur.fetchone()
     if row:
         return row[0]

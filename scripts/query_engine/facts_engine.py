@@ -386,7 +386,7 @@ def get_discovered_facts(
         params.append(chat_id)
 
     if subject and str(subject).strip():
-        sql += " AND (lower(coalesce(subject, '')) = lower(?) OR subject = '' OR subject IS NULL)"
+        sql += " AND lower(coalesce(subject, '')) = lower(?)"
         params.append(str(subject).strip())
 
     if sphere_id:

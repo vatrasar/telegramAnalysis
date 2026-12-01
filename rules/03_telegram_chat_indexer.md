@@ -4,7 +4,7 @@ trigger: always_on
 
 # Analytical CLI Engine & Search/Q&A Query Reference
 
-Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scripts/query_chat.py --db chat.db -C "<chat_id>"`.
+Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scripts/query_chat.py --db chat.db -C "<chat_id>"` (multi-chat DBs REQUIRE `-C <chat_id>`, or explicit `-C all` for read-only cross-chat lookups).
 
 ## 1. Context Protection & Truncation Guard
 - [RAW-JSON: !FORBID loading raw Telegram JSON exports (>1,000 msgs) into context; if `chat.db` missing, activate `chat-data-ingestion` skill]

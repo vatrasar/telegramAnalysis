@@ -10,9 +10,9 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 - [STATELESS: `project/` = distributable agent package ONLY !FORBID writing `*.db`, user secrets, or runtime artifacts inside `project/`; runtime config = `config/embeddings_config.json`, DB = `chat.db` (or `data/chat.db`) in workspace root]
 - [TOOLCHAIN: REQUIRE all chat/DB queries via `project/scripts/query_chat.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, raw SQL, or temporary scrapers]
 
-## 2. Pre-Flight & Clean-Slate / Fast-Path
+## 2. Pre-Flight & Multi-Chat Isolation / Fast-Path
 - [PRE-FLIGHT: Main Coordinator runs `python3 project/scripts/setup_config.py` once before ingestion/queries: exit `0` proceed | `2` halt (prompt user for OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
-- [CLEAN-SLATE: starting on a different chat dataset REQUIRE `db_builder.py ... --clean` (or isolated DB file) !FORBID mixing new chat into leftover `chat.db`]
+- [MULTI-CHAT-ISOLATION: multiple chats safely coexist in `chat.db`; multi-chat DBs REQUIRE `-C <chat_id>` on all queries/writes (`-C all` allowed ONLY for intentional read-only cross-chat Q&A); `--subject "<name>"` isolates `--subject-brief`/`--refresh-subject-brief` and `--record-fact`/`--record-facts-batch`; third-party roles REQUIRE explicit owner (e.g. `"Ismi's ex-partner"`, never ambiguous `"ex-partner"`)]
 - [FAST-PATH: if `chat.db` already has `threads > 0` for target `<chat_id>`, skip raw JSON ingestion and threading]
 
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
@@ -30,8 +30,8 @@ When a chat log is updated with newly exported messages:
 1. Update SQLite, vector index, and triage enrichment:
    ```bash
    python3 project/scripts/db_builder.py
-   python3 project/scripts/vector_indexer.py --db chat.db --index
-   python3 project/scripts/triage_threads.py --db chat.db --enrich
+   python3 project/scripts/vector_indexer.py --db chat.db -C <chat_id> --index
+   python3 project/scripts/triage_threads.py --db chat.db -C <chat_id> --enrich
    ```
 2. Scan ONLY newly arrived threads (`thread_entity_audit` skips previously audited threads):
    ```bash
@@ -40,7 +40,7 @@ When a chat log is updated with newly exported messages:
    ```
    Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`, then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --refresh-subject-brief --brief-mode factual --min-new-facts 10
+   python3 project/scripts/query_chat.py -C <chat_id> --subject "<name>" --refresh-subject-brief --brief-mode factual --min-new-facts 10
    ```
 
 ## 5. Semantic Search Priority, Chunk Snippets & Autonomous Sharding
@@ -49,7 +49,7 @@ When a chat log is updated with newly exported messages:
 Before deep chat searches, check pre-verified SQLite facts, Subject Master Brief, and compact entity briefs (fetch full third-party entity details via `--entity-briefs --ids <id1,id2,...>` only when needed):
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
-python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
+python3 project/scripts/query_chat.py -C <chat_id> --subject "<name>" --subject-brief
 python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
 python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
