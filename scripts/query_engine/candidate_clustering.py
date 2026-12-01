@@ -1,7 +1,13 @@
-"""Deterministic graph and heuristic pre-clustering for candidate entities with conflation risk auditing."""
+"""Semantic vector complete-linkage + seed-and-pull clustering for candidate entities with conflation auditing."""
 
-from collections import defaultdict
+import sys
 from typing import Dict, Any, List, Set, Tuple, Optional
+
+from .candidate_vectors import (
+    complete_linkage_synonym_groups,
+    compute_candidate_similarity_matrix,
+    pack_seed_and_pull,
+)
 
 CATEGORY_KEYWORDS = {
     "romantic_ex": [
@@ -58,84 +64,46 @@ def compute_pairwise_similarity(c1: Dict[str, Any], c2: Dict[str, Any]) -> Tuple
     return round(score, 3), shared_count, shared_threads
 
 
-def _pack_components(
-    components: List[List[int]],
-    candidates: List[Dict[str, Any]],
-    target_cluster_size: int,
-) -> List[List[int]]:
-    """Bin-pack small components first within the same category, then across categories."""
-    if len(components) <= 1 or target_cluster_size <= 1:
-        return components
-
-    def _comp_cat(comp: List[int]) -> str:
-        names = [candidates[i]["mention"] for i in comp]
-        roles = [r for i in comp for r in candidates[i].get("roles", [])]
-        return infer_candidate_category(" ".join(names), roles)
-
-    def _ffd_pack(items: List[List[int]], cap: int) -> List[List[int]]:
-        bins: List[List[int]] = []
-        for comp in sorted(items, key=len, reverse=True):
-            placed = False
-            for b in bins:
-                if len(b) + len(comp) <= cap:
-                    b.extend(comp)
-                    placed = True
-                    break
-            if not placed:
-                bins.append(list(comp))
-        return bins
-
-    # Pass 1: pack components sharing the same inferred category up to target_cluster_size
-    by_cat: Dict[str, List[List[int]]] = defaultdict(list)
-    for comp in components:
-        by_cat[_comp_cat(comp)].append(comp)
-
-    cat_packed: List[List[int]] = []
-    for cat in sorted(by_cat.keys()):
-        cat_packed.extend(_ffd_pack(by_cat[cat], target_cluster_size))
-
-    # Pass 2: merge remaining tiny clusters (<= max(2, target_cluster_size // 2)) across categories
-    tiny_threshold = max(2, target_cluster_size // 2)
-    full_bins = [b for b in cat_packed if len(b) > tiny_threshold]
-    tiny_bins = [b for b in cat_packed if len(b) <= tiny_threshold]
-    merged_tiny = _ffd_pack(tiny_bins, target_cluster_size)
-
-    result = full_bins + merged_tiny
-    result.sort(key=lambda comp: max(candidates[i]["count"] for i in comp), reverse=True)
-    return result
-
-
 def generate_candidate_clusters(
     candidates: List[Dict[str, Any]],
     chat_id: str,
-    target_cluster_size: int = 6,
+    target_cluster_size: int = 15,
+    max_threads_per_cluster: int = 15,
+    synonym_threshold: float = 0.85,
+    use_embeddings: bool = True,
+    precomputed_vectors: Optional[List[List[float]]] = None,
 ) -> Dict[str, Any]:
-    """Generate cohesive candidate clusters (bin-packed to target_cluster_size) and flag conflation risks."""
+    """Generate cohesive candidate clusters via vector complete-linkage + seed-and-pull packing.
+
+    Synonym groups (complete-linkage cosine >= synonym_threshold) count as 1 slot toward
+    target_cluster_size, while also respecting max_threads_per_cluster unique threads.
+    Falls back explicitly to heuristic co-occurrence seed-and-pull if embeddings are unavailable.
+    """
     if not candidates:
         return {
             "chat_id": chat_id,
             "total_candidates": 0,
             "total_clusters": 0,
+            "target_cluster_size": target_cluster_size,
+            "max_threads_per_cluster": max_threads_per_cluster,
+            "synonym_threshold": synonym_threshold,
+            "clustering_mode": "empty",
+            "synonym_groups_count": 0,
+            "fallback_notice": None,
             "clusters": [],
-            "high_conflation_risks": []
+            "high_conflation_risks": [],
         }
 
     n = len(candidates)
-    adjacency: Dict[int, List[Tuple[int, float, int, List[str]]]] = defaultdict(list)
     high_conflation_risks: List[Dict[str, Any]] = []
 
-    # Compute pairwise graph edges
+    # Compute pairwise conflation risk alerts (thread overlap + role/lexical match)
     for i in range(n):
         for j in range(i + 1, n):
             c1 = candidates[i]
             c2 = candidates[j]
             score, shared_count, shared_threads = compute_pairwise_similarity(c1, c2)
-            
-            if score >= 0.15 or shared_count >= 1:
-                adjacency[i].append((j, score, shared_count, shared_threads))
-                adjacency[j].append((i, score, shared_count, shared_threads))
 
-            # Conflation alert: high co-occurrence or strong role match
             if score >= 0.40 or shared_count >= 3:
                 m1 = c1["mention"]
                 m2 = c2["mention"]
@@ -147,47 +115,59 @@ def generate_candidate_clusters(
                     "shared_threads_count": shared_count,
                     "shared_threads_sample": shared_threads[:3],
                     "conflation_type": "alias_candidate_or_role_collision",
-                    "auditor_note": f"Verify whether '{m1}' and '{m2}' are a single individual with aliases (K=1) or distinct concurrent individuals (K=2)."
+                    "auditor_note": f"Verify whether '{m1}' and '{m2}' are a single individual with aliases (K=1) or distinct concurrent individuals (K=2).",
                 })
 
-    # Sort conflation risks by severity
     high_conflation_risks.sort(key=lambda x: (x["similarity_score"], x["shared_threads_count"]), reverse=True)
 
-    visited: Set[int] = set()
-    raw_components: List[List[int]] = []
+    # Step 1: Vector similarity & complete-linkage synonym grouping (with mandatory fallback disclosure)
+    sim_matrix: Optional[List[List[float]]] = None
+    fallback_notice: Optional[str] = None
+    clustering_mode = "vector_complete_linkage_seed_and_pull"
 
-    # Find connected components with greedy seed expansion
-    sorted_indices = sorted(range(n), key=lambda idx: candidates[idx]["count"], reverse=True)
+    if not use_embeddings:
+        fallback_notice = "Vector embeddings explicitly disabled (--no-cluster-embeddings); using heuristic co-occurrence seed-and-pull."
+        clustering_mode = "heuristic_disabled"
+    elif n > 1:
+        sim_matrix, fallback_reason = compute_candidate_similarity_matrix(
+            candidates,
+            precomputed_vectors=precomputed_vectors,
+        )
+        if fallback_reason is not None:
+            fallback_notice = (
+                f"Vector clustering unavailable ({fallback_reason}); "
+                "falling back to heuristic co-occurrence seed-and-pull."
+            )
+            clustering_mode = "heuristic_fallback"
+            print(f"[!] {fallback_notice}", file=sys.stderr)
 
-    for root in sorted_indices:
-        if root in visited:
-            continue
-        component = [root]
-        visited.add(root)
+    if sim_matrix is not None and n > 1:
+        synonym_groups = complete_linkage_synonym_groups(sim_matrix, threshold=synonym_threshold)
+    else:
+        synonym_groups = [[i] for i in range(n)]
 
-        # Expand neighbours sorted by edge weight
-        neighbours = sorted(adjacency[root], key=lambda x: x[1], reverse=True)
-        for neigh, score, _, _ in neighbours:
-            if neigh not in visited and len(component) < target_cluster_size:
-                component.append(neigh)
-                visited.add(neigh)
-
-        raw_components.append(component)
-
-    # Bin-pack small components & singletons (same category first, then remaining tiny bins)
-    raw_components = _pack_components(raw_components, candidates, target_cluster_size)
+    # Step 2: Seed-and-pull packing bounded by max_slots (synonym groups) and max_threads
+    packed_bins = pack_seed_and_pull(
+        groups=synonym_groups,
+        candidates=candidates,
+        sim=sim_matrix,
+        max_slots=target_cluster_size,
+        max_threads=max_threads_per_cluster,
+        category_fn=infer_candidate_category,
+    )
 
     # Build final structured cluster objects
     clusters: List[Dict[str, Any]] = []
     cluster_id = 1
 
-    for comp in raw_components:
+    for bin_groups in packed_bins:
+        comp = [idx for grp in bin_groups for idx in grp]
         comp_candidates = [candidates[idx] for idx in comp]
         names = [c["mention"] for c in comp_candidates]
+        syn_group_labels = [[candidates[idx]["mention"] for idx in grp] for grp in bin_groups]
         all_roles = [r for c in comp_candidates for r in c.get("roles", [])]
         cat = infer_candidate_category(" ".join(names), all_roles)
 
-        # Aggregate unique shared threads across cluster
         cluster_threads: Set[str] = set()
         for c in comp_candidates:
             for t in c.get("threads", []):
@@ -221,6 +201,8 @@ def generate_candidate_clusters(
             "cluster_id": cluster_id,
             "cluster_label": f"Cluster {cluster_id}: {', '.join(names[:3])}{suffix}",
             "suggested_category": cat,
+            "slot_count": len(bin_groups),
+            "synonym_groups": syn_group_labels,
             "candidate_names": names,
             "candidate_count": len(comp_candidates),
             "candidates": comp_candidates,
@@ -230,7 +212,7 @@ def generate_candidate_clusters(
             "sample_threads": sorted(list(cluster_threads))[:4],
             "max_pairwise_overlap": max_overlap,
             "conflation_alert": conflation_alert,
-            "recommended_action": f"Dispatch `entity-investigator` targeting: {'; '.join(cands_with_threads_str_list)}"
+            "recommended_action": f"Dispatch `entity-investigator` targeting: {'; '.join(cands_with_threads_str_list)}",
         })
         cluster_id += 1
 
@@ -239,8 +221,13 @@ def generate_candidate_clusters(
         "total_candidates": n,
         "total_clusters": len(clusters),
         "target_cluster_size": target_cluster_size,
+        "max_threads_per_cluster": max_threads_per_cluster,
+        "synonym_threshold": synonym_threshold,
+        "clustering_mode": clustering_mode,
+        "synonym_groups_count": len(synonym_groups),
+        "fallback_notice": fallback_notice,
         "clusters": clusters,
-        "high_conflation_risks": high_conflation_risks
+        "high_conflation_risks": high_conflation_risks,
     }
 
 
@@ -251,9 +238,16 @@ def print_suggested_clusters(data: Dict[str, Any], chat_name: Optional[str] = No
     conflations = data.get("high_conflation_risks", [])
 
     print("\n" + "=" * 80)
-    print(f"🧩 SUGGESTED CANDIDATE CLUSTERS (HYBRID CO-OCCURRENCE ENGINE){c_label}")
-    print(f"   Total Candidates: {data.get('total_candidates', 0)} | Generated Clusters: {len(clusters)}")
+    mode = data.get("clustering_mode", "vector_complete_linkage_seed_and_pull")
+    print(f"🧩 SUGGESTED CANDIDATE CLUSTERS ({mode}){c_label}")
+    print(
+        f"   Total Candidates: {data.get('total_candidates', 0)} | "
+        f"Synonym Groups: {data.get('synonym_groups_count', 0)} | "
+        f"Generated Clusters: {len(clusters)}"
+    )
     print(f"   High Conflation / Alias Collision Alerts: {len(conflations)}")
+    if data.get("fallback_notice"):
+        print(f"   [!] Fallback Notice: {data['fallback_notice']}")
     print("=" * 80)
 
     if not clusters:

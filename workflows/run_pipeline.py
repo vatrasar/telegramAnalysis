@@ -353,7 +353,7 @@ if MODE != "atena":
     phase("👥 Stage 2 · Entity Discovery, Reconciliation & Profiling")
     log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
     run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
-    cl_res = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "6", "--json"], check=False)
+    cl_res = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "15", "--json"], check=False)
     clusters: List[Dict[str, Any]] = []
     high_risks: List[Any] = []
     if cl_res.returncode == 0 and cl_res.stdout.strip():

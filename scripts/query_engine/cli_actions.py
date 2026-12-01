@@ -187,25 +187,22 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         if not resolved_chat_id:
             print("[!] Error: Please specify target chat via -C <chat_id> for --suggest-clusters.")
             sys.exit(1)
-        filter_noise = not getattr(args, "raw_candidates", False)
-        min_count = getattr(args, "min_count", 1)
-        target_size = getattr(args, "cluster_size", 6)
-        extra_noise = []
-        if getattr(args, "exclude_words", None):
-            extra_noise = [w.strip() for w in args.exclude_words.split(",") if w.strip()]
-
+        extra_noise = [w.strip() for w in (getattr(args, "exclude_words", None) or "").split(",") if w.strip()]
         cdata = get_candidate_entities_data(
             args.db,
             resolved_chat_id,
-            min_count=min_count,
-            filter_noise=filter_noise,
+            min_count=getattr(args, "min_count", 1),
+            filter_noise=not getattr(args, "raw_candidates", False),
             limit=None,
             extra_noise_words=extra_noise,
         )
         clusters_data = generate_candidate_clusters(
             candidates=cdata.get("candidates", []),
             chat_id=resolved_chat_id,
-            target_cluster_size=target_size,
+            target_cluster_size=getattr(args, "cluster_size", 15),
+            max_threads_per_cluster=getattr(args, "max_cluster_threads", 15),
+            synonym_threshold=getattr(args, "synonym_threshold", 0.85),
+            use_embeddings=not getattr(args, "no_cluster_embeddings", False),
         )
         if args.json:
             print(json.dumps(clusters_data, indent=2, ensure_ascii=False))
