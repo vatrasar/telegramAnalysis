@@ -131,8 +131,7 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
     if handle_sharding_actions(args, batch_config, resolved_chat_id):
         return
 
-    if handle_dyad_and_profile_actions(args, batch_config, resolved_chat_id):
-        return
+    dyad_handled = handle_dyad_and_profile_actions(args, batch_config, resolved_chat_id)
 
     # Merge CLI flags with batch config
     run_stats = args.stats or batch_config.get("stats", False)
@@ -192,7 +191,8 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
     ])
 
     if not has_actions:
-        parser.print_help()
+        if not dyad_handled:
+            parser.print_help()
         sys.exit(0)
 
     aggregated: Dict[str, Any] = {}

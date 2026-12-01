@@ -323,45 +323,40 @@ def record_facts_batch(
 ) -> Dict[str, Any]:
     """Batch record multiple discovered facts with 1:N quote support."""
     ensure_facts_tables(conn)
-    recorded = []
-    for item in facts:
-        summary = item.get("summary") or item.get("fact_summary") or item.get("fact") or ""
-        q_list = item.get("quotes") or item.get("evidence")
-        single_quote = item.get("quote") or item.get("verbatim_quote")
-        cat = item.get("category") or item.get("suggested_category")
-        sph = item.get("sphere") or item.get("sphere_id")
-        tid = item.get("thread_id") or default_thread_id
-        anchor = item.get("anchor_msg_id")
-        agent = item.get("target_agent")
-        discov = item.get("discovered_by") or discovered_by
-        subj = item.get("subject") or default_subject or ""
-        f_id = item.get("fact_id")
-
-        if not summary or (not q_list and not single_quote):
+    recorded, skipped = [], []
+    for idx, item in enumerate(facts):
+        if not isinstance(item, dict):
+            skipped.append({"index": idx, "reason": "item is not a JSON object", "keys": []})
             continue
+        summary = item.get("summary") or item.get("fact_summary") or item.get("fact") or ""
+        q_list = item.get("quotes") or item.get("evidence") or item.get("quotes_json")
+        single_quote = item.get("quote") or item.get("verbatim_quote")
+        if not summary or (not q_list and not single_quote):
+            reason = "missing summary" if not summary else "missing quote/quotes"
+            skipped.append({"index": idx, "reason": reason, "keys": sorted(item.keys())})
+            continue
+        recorded.append(record_discovered_fact(
+            conn=conn, chat_id=chat_id, fact_summary=summary, verbatim_quote=single_quote,
+            quotes=q_list, category=item.get("category") or item.get("suggested_category"),
+            sphere_id=item.get("sphere") or item.get("sphere_id"),
+            thread_id=item.get("thread_id") or default_thread_id,
+            anchor_msg_id=item.get("anchor_msg_id"), target_agent=item.get("target_agent"),
+            discovered_by=item.get("discovered_by") or discovered_by,
+            subject=item.get("subject") or default_subject or "",
+            fact_id=item.get("fact_id"), corroborate_with_system1=corroborate_with_system1,
+        ))
 
-        res = record_discovered_fact(
-            conn=conn,
-            chat_id=chat_id,
-            fact_summary=summary,
-            verbatim_quote=single_quote,
-            quotes=q_list,
-            category=cat,
-            sphere_id=sph,
-            thread_id=tid,
-            anchor_msg_id=anchor,
-            target_agent=agent,
-            discovered_by=discov,
-            subject=subj,
-            fact_id=f_id,
-            corroborate_with_system1=corroborate_with_system1
-        )
-        recorded.append(res)
-
+    corroborated = [f for f in recorded if f.get("status") == "corroborated"]
+    created = [f for f in recorded if f.get("status") != "corroborated"]
     return {
-        "status": "success",
+        "status": "error" if (facts and not recorded) else "success",
         "chat_id": chat_id,
         "recorded_count": len(recorded),
+        "created_count": len(created),
+        "corroborated_count": len(corroborated),
+        "corroborated_fact_ids": [f["fact_id"] for f in corroborated if f.get("fact_id") is not None],
+        "skipped_count": len(skipped),
+        "skipped": skipped,
         "facts": recorded,
     }
 

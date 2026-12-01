@@ -109,11 +109,25 @@ def stage_entities_batch(
     now_iso = datetime.now(timezone.utc).isoformat()
 
     staged_items = []
-    for item in entities:
+    skipped_items = []
+    for idx, item in enumerate(entities):
         if not isinstance(item, dict):
+            skipped_items.append({"index": idx, "reason": "item is not a JSON object"})
             continue
-        p_name = item.get("name") or item.get("proposed_name") or item.get("resolved_name") or item.get("mention")
-        if not p_name:
+        p_name = (
+            item.get("name")
+            or item.get("canonical_name")
+            or item.get("proposed_name")
+            or item.get("resolved_name")
+            or item.get("entity_name")
+            or item.get("mention")
+        )
+        if not p_name or not str(p_name).strip():
+            skipped_items.append({
+                "index": idx,
+                "reason": "missing required name key (expected one of: name, canonical_name, proposed_name, resolved_name, entity_name, mention)",
+                "keys": sorted(list(item.keys())),
+            })
             continue
         p_role = item.get("role") or item.get("verified_role") or item.get("proposed_role")
         p_desc = item.get("desc") or item.get("context") or item.get("notes")
@@ -133,15 +147,30 @@ def stage_entities_batch(
         """, (chat_id, str(p_name).strip(), str(p_role).strip() if p_role else None,
               anchors_str, str(p_desc).strip() if p_desc else None,
               str(t_id).strip() if t_id else None, proposed_by, now_iso))
-        staged_items.append({"staging_id": cur.lastrowid, "name": p_name, "role": p_role})
+        staged_items.append({"staging_id": cur.lastrowid, "name": str(p_name).strip(), "role": p_role})
 
     conn.commit()
     conn.close()
+
+    if len(entities) > 0 and len(staged_items) == 0:
+        return {
+            "error": (
+                f"Staged 0 of {len(entities)} candidate entities due to schema validation errors. "
+                "Expected JSON objects with key 'name' (or 'canonical_name'/'proposed_name'/'resolved_name'/'mention'), "
+                "and optional 'role', 'desc', 'anchors', 'thread_id'."
+            ),
+            "chat_id": chat_id,
+            "staged_count": 0,
+            "skipped_count": len(skipped_items),
+            "skipped": skipped_items,
+        }
 
     return {
         "status": "staged_batch",
         "chat_id": chat_id,
         "staged_count": len(staged_items),
+        "skipped_count": len(skipped_items),
+        "skipped": skipped_items,
         "items": staged_items
     }
 

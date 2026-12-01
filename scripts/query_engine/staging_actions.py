@@ -51,8 +51,18 @@ def handle_staging_cli_actions(
         )
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif "error" in res:
+            print(f"[!] Error: {res['error']}", file=sys.stderr)
+            for s in res.get("skipped", []):
+                print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
         else:
             print(f"[✓] Staged {res.get('staged_count', 0)} candidate entities for supervisor review.")
+            if res.get("skipped_count", 0) > 0:
+                print(f"[!] Warning: Skipped {res['skipped_count']} invalid item(s):", file=sys.stderr)
+                for s in res.get("skipped", []):
+                    print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
+        if "error" in res:
+            sys.exit(1)
         return True
 
     if getattr(args, "pending_entities", False):

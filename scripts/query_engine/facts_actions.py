@@ -201,12 +201,45 @@ def handle_facts_and_inspection_actions(
             discovered_by=getattr(args, "discovered_by", None),
             default_thread_id=getattr(args, "fact_thread", None),
             default_subject=getattr(args, "subject", None),
+            corroborate_with_system1=not getattr(args, "no_corroborate", False),
         )
         conn.close()
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
+            if facts_list and res["recorded_count"] == 0:
+                sys.exit(1)
+        elif facts_list and res["recorded_count"] == 0:
+            print(
+                f"[!] Error: Recorded 0 of {len(facts_list)} facts into evidence repository for chat {resolved_chat_id}. "
+                "Each item requires 'summary' (or 'fact_summary') and 'quote' (or 'quotes').",
+                file=sys.stderr,
+            )
+            for s in res.get("skipped", []):
+                print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
+            sys.exit(1)
         else:
-            print(f"\n[✓] Recorded {res['recorded_count']} facts into evidence repository for chat {resolved_chat_id}.\n")
+            created_cnt = res.get("created_count", res["recorded_count"])
+            corrob_cnt = res.get("corroborated_count", 0)
+            print(
+                f"\n[✓] Processed {res['recorded_count']} fact(s) for chat {resolved_chat_id} "
+                f"({created_cnt} new, {corrob_cnt} corroborated)."
+            )
+            for f in res.get("facts", []):
+                if f.get("status") == "corroborated":
+                    print(
+                        f"    - Corroborated existing Fact #{f['fact_id']} "
+                        f"(+{f.get('quotes_added', 0)} quotes): {f.get('fact_summary', '')}"
+                    )
+                else:
+                    print(
+                        f"    - Recorded new Fact #{f['fact_id']} "
+                        f"({f.get('quotes_count', 1)} quotes): {f.get('fact_summary', '')}"
+                    )
+            if res.get("skipped_count", 0) > 0:
+                print(f"[!] Warning: Skipped {res['skipped_count']} invalid item(s):", file=sys.stderr)
+                for s in res.get("skipped", []):
+                    print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
+            print()
         return True
 
     # 6. Retrieve facts for specific sphere: --facts-for-sphere <sphere_or_category>

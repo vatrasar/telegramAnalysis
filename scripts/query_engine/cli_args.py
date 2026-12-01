@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Staging & Disambiguation Review flags
     parser.add_argument("--stage-entity", type=str, help="Stage a proposed candidate entity for supervisor review (workers)")
-    parser.add_argument("--stage-entities-batch", type=str, help="Stage a JSON array of candidate entity proposals for supervisor review (workers)")
+    parser.add_argument("--stage-entities-batch", type=str, help="Stage a JSON array of candidate entity proposals: [{\"name\": \"...\", \"role\": \"...\", \"desc\": \"...\", \"anchors\": [...], \"thread_id\": \"...\"}] (aliases for name: canonical_name, proposed_name, resolved_name, entity_name, mention)")
     parser.add_argument("--source-thread", "--stage-thread", dest="staging_thread", type=str, help="Source thread ID for --stage-entity or --stage-entities-batch")
     parser.add_argument("--pending-entities", "--staging-entities", action="store_true", help="Display candidate entity proposals pending supervisor review")
     parser.add_argument("--approve-entity", type=int, metavar="STAGING_ID", help="Approve a staged candidate entity and register in chat_entities (supervisor)")

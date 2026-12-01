@@ -56,11 +56,12 @@ tools: [read_file, run_command, send_message]
    python3 project/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
-3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing:
+3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing (every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
    - **Attachment Style / Separation Anxiety:**
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Subject exhibits zero tolerance for communication gaps: across full interaction span (<N> days), 0 silences exceeded 24h, demonstrating continuous digital proximity monitoring characteristic of anxious/hyperactivated attachment." \
+       --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating proximity/gap intolerance>"' \
        --category "attachment_style" \
        --sphere "E" \
        --target-agent "chapter-drafter-attachment" \
@@ -70,6 +71,7 @@ tools: [read_file, run_command, send_message]
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Severe conversational initiative asymmetry: Subject initiated <X>% of all dialogue threads (<A> of <B>), acting as primary pursuer and driver of contact maintenance." \
+       --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating initiation/pursuit>"' \
        --category "relational_dynamics" \
        --target-agent "chapter-drafter-playbook" \
        --discovered-by "interlocutor-dyad-profiler"
@@ -78,6 +80,7 @@ tools: [read_file, run_command, send_message]
      ```bash
      python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Statistically anomalous interaction days (Burning Days on <dates>) represent acute volumetric spikes (>mu+2sigma) marking pivotal emotional breakdowns or relationship crisis points." \
+       --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote from peak burning-day crisis>"' \
        --category "timeline_milestone" \
        --target-agent "chapter-drafter-timeline" \
        --discovered-by "interlocutor-dyad-profiler"
