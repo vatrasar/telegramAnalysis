@@ -20,9 +20,35 @@ MAX_CONCURRENCY = 6
 DB_PATH = Path(args.get("db_path", "chat.db"))
 CHAT_ID: str = args.get("chat_id", "")
 SUBJECT: str = args.get("subject", "")
+DEV_FEEDBACK: bool = bool(args.get("dev_feedback", False))
+RUN_ID: str = str(args.get("run_id") or time.strftime("run_%Y%m%d_%H%M%S"))
 
 STR, INT, BOOL = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 STR_ARR = {"type": "array", "items": STR}
+
+FEEDBACK_ITEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": ["friction", "optimization"]},
+        "category": {
+            "type": "string",
+            "enum": [
+                "cli_error", "output_bloat", "missing_flag", "prompt_contradiction",
+                "redundant_work", "batching", "context_reduction", "sharding", "workflow_shortcut",
+            ],
+        },
+        "observed_trigger": STR,
+        "suggestion": STR,
+    },
+    "required": ["kind", "category", "observed_trigger", "suggestion"],
+}
+
+DEV_FEEDBACK_PROMPT_SUFFIX = (
+    "\n\n[DEV-FEEDBACK (OPTIONAL, MAX 2 ITEMS): Only if during THIS run you hit real tool/prompt friction "
+    "(kind='friction') OR spotted a concrete optimization grounded in a specific command/step you actually executed "
+    "(kind='optimization'), include it in `feedback` with exact `observed_trigger` + 1-sentence `suggestion`. "
+    "Zero praise, zero generic advice — return `[]` if nothing concrete.]"
+)
 
 RECEIPT_SCHEMA = {
     "type": "object",
@@ -103,6 +129,93 @@ async def run_batched(items: List[Any], fn, batch_size: int = MAX_CONCURRENCY) -
 def fmt_time(t0: float) -> str:
     sec = int(time.monotonic() - t0)
     return f"{sec // 60}m {sec % 60:02d}s" if sec >= 60 else f"{sec}s"
+
+
+def with_feedback_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach optional `feedback` array to JSON schema ONLY when DEV_FEEDBACK is enabled."""
+    if not DEV_FEEDBACK:
+        return schema
+    props = dict(schema.get("properties", {}))
+    props["feedback"] = {"type": "array", "items": FEEDBACK_ITEM_SCHEMA}
+    return {**schema, "properties": props}
+
+
+def with_feedback_prompt(prompt: str) -> str:
+    """Append concise dev-feedback directive ONLY when DEV_FEEDBACK is enabled."""
+    return prompt + DEV_FEEDBACK_PROMPT_SUFFIX if DEV_FEEDBACK else prompt
+
+
+def record_agent_feedback(stage: str, agent_role: str, result: Any) -> int:
+    """Persist structured friction/optimization items into SQLite `agent_feedback` (no-op when DEV_FEEDBACK=False)."""
+    if not DEV_FEEDBACK or not isinstance(result, dict):
+        return 0
+    items = result.get("feedback") or []
+    if not isinstance(items, list) or not items:
+        return 0
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agent_feedback (
+                feedback_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                agent_role TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                category TEXT NOT NULL,
+                observed_trigger TEXT NOT NULL,
+                suggestion TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        inserted = 0
+        for item in items[:2]:
+            if not isinstance(item, dict):
+                continue
+            trig = str(item.get("observed_trigger", "")).strip()
+            sugg = str(item.get("suggestion", "")).strip()
+            if not trig or not sugg:
+                continue
+            conn.execute(
+                """
+                INSERT INTO agent_feedback
+                    (run_id, chat_id, stage, agent_role, kind, category, observed_trigger, suggestion, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    RUN_ID,
+                    CHAT_ID,
+                    stage,
+                    agent_role,
+                    str(item.get("kind", "friction")),
+                    str(item.get("category", "redundant_work")),
+                    trig,
+                    sugg,
+                    now_iso,
+                ),
+            )
+            inserted += 1
+        conn.commit()
+        return inserted
+    finally:
+        conn.close()
+
+
+async def tracked_agent(
+    stage: str,
+    prompt: str,
+    schema: Dict[str, Any],
+    *,
+    role: str,
+    type_name: str,
+) -> Dict[str, Any]:
+    """Run a single-turn subagent and persist any dev_feedback items into SQLite."""
+    res = await agent(with_feedback_prompt(prompt), with_feedback_schema(schema), role=role, type_name=type_name)
+    record_agent_feedback(stage, role, res)
+    return res
 
 
 def db_count(table: str, where: str = "", params: Tuple[Any, ...] = ()) -> int:
@@ -191,7 +304,7 @@ if clusters:
             "record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch`). "
             "Return compact JSON receipt."
         )
-        return agent(prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
+        return tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
 
     await run_batched(clusters, make_inv_agent)
     log(f"▸ Wave 1 done · pending in staging: {db_count('staging_entities', 'chat_id = ? AND status = ?', (CHAT_ID, 'pending'))}")
@@ -207,7 +320,7 @@ async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
         "3. Run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery).\n"
         "4. Apply PHASE-B-SALIENCE-GATE & PHASE-B-BATCHING and return structured JSON."
     )
-    rec = await agent(prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
+    rec = await tracked_agent(mode, prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
     if rec.get("disambiguation_needed"):
         log(f"⚠️ Conflation disambiguation needed for {len(rec['disambiguation_needed'])} pair(s) — launching scoped investigators...")
         def make_disambig(pair: Dict[str, Any]):
@@ -216,9 +329,10 @@ async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
                 f"are the SAME person or DISTINCT.\nAssigned threads: {pair['thread_ids']}\nReason: {pair.get('reason', '')}\n"
                 "Record findings in SQLite and return verdict in compact JSON receipt."
             )
-            return agent(p, RECEIPT_SCHEMA, role=f"Disambiguate {pair['entity_a']} vs {pair['entity_b']}", type_name="entity-investigator")
+            return tracked_agent(mode, p, RECEIPT_SCHEMA, role=f"Disambiguate {pair['entity_a']} vs {pair['entity_b']}", type_name="entity-investigator")
         await run_batched(rec["disambiguation_needed"], make_disambig)
-        rec = await agent(
+        rec = await tracked_agent(
+            mode,
             f"Finalize conflation audit & Phase B queue for chat `{CHAT_ID}` after disambiguation scans.",
             RECONCILER_SCHEMA,
             role=f"Entity Reconciler Finalize ({mode})",
@@ -231,7 +345,8 @@ rec_stage2 = await run_entity_reconciliation("stage2")
 bnames = [b["batch_name"] for b in rec_stage2.get("batches", [])]
 log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merged']} merged · {rec_stage2['rejected']} rejected · Phase B batches: {len(bnames)}")
 
-dyad_task = agent(
+dyad_task = tracked_agent(
+    "stage2",
     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
     f"Run `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, "
     "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and dyad synthesis to `chat_entities` "
@@ -250,7 +365,7 @@ def make_profiler_agent(batch: Dict[str, Any]):
         "Persist Module A & B facts to `discovered_facts` and concise synthesis via `--update-entity-notes` "
         "(SQLite-only; do NOT write `.md` files), and return JSON receipt."
     )
-    return agent(prompt, RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
+    return tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
 
 
 wave2_tasks = [dyad_task] + [make_profiler_agent(b) for b in rec_stage2.get("batches", [])]
@@ -292,7 +407,7 @@ def make_sphere_agent(sp: Tuple[str, str, str]):
         f"4. If any criteria are `completed`, draft `{SECTIONS_DIR}/03_{letter.lower()}_{slug}.md` in Polish (omit `no_data` items; skip file only if 100% `no_data`).\n"
         "Return compact JSON receipt."
     )
-    return agent(prompt, RECEIPT_SCHEMA, role=f"Life Sphere {letter} ({slug})", type_name="life-sphere-investigator")
+    return tracked_agent("stage3", prompt, RECEIPT_SCHEMA, role=f"Life Sphere {letter} ({slug})", type_name="life-sphere-investigator")
 
 
 await parallel(SPHERES, make_sphere_agent)
@@ -345,12 +460,13 @@ if novel_threads:
             "stage any unmapped third parties (`--stage-entity`), and update `thread_checklist.py`.\n"
             "Return compact JSON receipt."
         )
-        return agent(prompt, RECEIPT_SCHEMA, role=f"Forensic Thread Audit ({len(batch_tids)} threads)", type_name="forensic-thread-investigator")
+        return tracked_agent("stage4", prompt, RECEIPT_SCHEMA, role=f"Forensic Thread Audit ({len(batch_tids)} threads)", type_name="forensic-thread-investigator")
 
     await run_batched(novel_batches, make_forensic_agent)
     log("▸ Running Evidence Curator (routing + custom section check)...")
 
-    await agent(
+    await tracked_agent(
+        "stage4",
         f"Curate and route Stage 4 evidence for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
         "Run `--auto-triage-evidence` / `--route-evidence`, propose dynamic custom sections (`--propose-custom-section`) "
         "only for truly novel cross-cutting themes, and run `--scan-custom-sections-system1` if proposed. Return JSON receipt.",
@@ -422,19 +538,23 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
         check=False,
     )
     plan_json = plan_res.stdout.strip() if plan_res.returncode == 0 and plan_res.stdout.strip() else "{}"
-    drafter = agent(role=f"Chapter Drafter - {fname}", type_name="chapter-drafter")
+    drafter_role = f"Chapter Drafter - {fname}"
+    drafter = agent(role=drafter_role, type_name="chapter-drafter")
     res = await drafter(
-        f"Draft `{out_path}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-        f"SCOPE: {desc}\n"
-        f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
-        "STRICT RULES:\n"
-        "- If `parent_must_not_fetch_facts` is true: do NOT fetch facts/conclusions/entity-briefs in this agent; "
-        "immediately spawn `recommended_subagents` parallel `subsection-drafter` workers passing each ONLY its bundle "
-        "(`output_files`, `fact_ids`, `spheres`, `fetch_facts_cmd`, `fetch_conclusions_cmd`), then run `stitch_cmd`.\n"
-        "- If `mode == SINGLE_PASS`: fetch ONLY `fetch_facts_cmd` (`--export-facts --fact-ids ...`) + `--entity-briefs` and draft directly.\n"
-        "- High-register Polish prose, `[#ID | YYYY-MM-DD]` anchors, 4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt.",
-        RECEIPT_SCHEMA,
+        with_feedback_prompt(
+            f"Draft `{out_path}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            f"SCOPE: {desc}\n"
+            f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
+            "STRICT RULES:\n"
+            "- If `parent_must_not_fetch_facts` is true: do NOT fetch facts/conclusions/entity-briefs in this agent; "
+            "immediately spawn `recommended_subagents` parallel `subsection-drafter` workers passing each ONLY its bundle "
+            "(`output_files`, `fact_ids`, `spheres`, `fetch_facts_cmd`, `fetch_conclusions_cmd`), then run `stitch_cmd`.\n"
+            "- If `mode == SINGLE_PASS`: fetch ONLY `fetch_facts_cmd` (`--export-facts --fact-ids ...`) + `--entity-briefs` and draft directly.\n"
+            "- High-register Polish prose, `[#ID | YYYY-MM-DD]` anchors, 4-part thesis-first structure, zero pop-psychology, zero placeholders. Return JSON receipt."
+        ),
+        with_feedback_schema(RECEIPT_SCHEMA),
     )
+    record_agent_feedback("stage6", drafter_role, res)
     if Path(out_path).exists():
         eqa = run_cli(
             ["python3", "project/scripts/editorial_qa.py", "-f", out_path, "--strict", "--json"],
@@ -455,11 +575,14 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
                 reasons.append(f"EDITORIAL QA:\n{eqa.stdout[-1500:]}")
             log(f"⚠️ Audit/QA flagged `{fname}` — sending targeted fix turn to drafter...")
             res = await drafter(
-                f"Automated checks flagged issues in `{out_path}`:\n"
-                + "\n\n".join(reasons)
-                + f"\nFix every flagged issue in `{out_path}` while keeping verified SQLite anchors. Return JSON receipt.",
-                RECEIPT_SCHEMA,
+                with_feedback_prompt(
+                    f"Automated checks flagged issues in `{out_path}`:\n"
+                    + "\n\n".join(reasons)
+                    + f"\nFix every flagged issue in `{out_path}` while keeping verified SQLite anchors. Return JSON receipt."
+                ),
+                with_feedback_schema(RECEIPT_SCHEMA),
             )
+            record_agent_feedback("stage6_retry", drafter_role, res)
             log(f"🔧 `{fname}` revised after Audit/QA")
         elif run_audit:
             log(f"✅ `{fname}` passed epistemic & editorial QA cleanly")
@@ -467,7 +590,8 @@ async def draft_and_audit_chapter(spec: Tuple[str, str, bool]) -> Dict[str, Any]
     return {"file": out_path, **res}
 
 
-portrait_task = agent(
+portrait_task = tracked_agent(
+    "stage6",
     f"Generate `{SECTIONS_DIR}/08_portrait_prompt.md` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) "
     "using `portrait_context.py` adaptive retrieval and an English painterly image-generation prompt. Return JSON receipt.",
     RECEIPT_SCHEMA,
@@ -480,7 +604,8 @@ draft_results = await run_batched(CHAPTER_SPECS, draft_and_audit_chapter, batch_
 portrait_res = await portrait_task
 
 log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")
-editor_res = await agent(
+editor_res = await tracked_agent(
+    "stage6",
     f"Synthesize `{SECTIONS_DIR}/07_matrix.md` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) from SQLite "
     "(`--entity-briefs`, `checklist.py --conclusions`) and only opening lines (1–90) of `01_dossier.md` / "
     "`04_attachment_ocean.md` if needed. Do NOT read full chapters (editorial_qa.py handles mechanical QA). "
@@ -514,16 +639,19 @@ word_cnt = len(Path(final_report).read_text(encoding="utf-8").split()) if Path(f
 ent_cnt = db_count("chat_entities", "chat_id = ?", (CHAT_ID,))
 fact_cnt = db_count("discovered_facts", "chat_id = ?", (CHAT_ID,))
 quote_cnt = db_count("fact_quotes")
-log(f"🏁 DONE · `{final_report}` ({word_cnt:,} words) · {ent_cnt} entities · {fact_cnt} facts · {quote_cnt} quotes · total time: {fmt_time(PIPELINE_START)}")
+fb_cnt = db_count("agent_feedback", "run_id = ?", (RUN_ID,)) if DEV_FEEDBACK else 0
+fb_note = f" · {fb_cnt} dev-feedback item(s) in agent_feedback" if DEV_FEEDBACK else ""
+log(f"🏁 DONE · `{final_report}` ({word_cnt:,} words) · {ent_cnt} entities · {fact_cnt} facts · {quote_cnt} quotes{fb_note} · total time: {fmt_time(PIPELINE_START)}")
 
 summary = {
     "chat_id": CHAT_ID,
     "subject": SUBJECT,
-    "final_report": final_report,
     "drafted_chapters": [r["file"] for r in draft_results] + [editor_res["matrix_file"], f"{SECTIONS_DIR}/08_portrait_prompt.md"],
+    "final_report": final_report,
     "qa_passed": qa_passed,
     "attachment_style": editor_res["attachment_style"],
     "ocean_summary": editor_res["ocean_summary"],
     "core_thesis": editor_res["core_thesis"],
+    **({"dev_feedback": True, "run_id": RUN_ID, "feedback_recorded": fb_cnt} if DEV_FEEDBACK else {}),
 }
 print(json.dumps(summary, indent=2, ensure_ascii=False))
