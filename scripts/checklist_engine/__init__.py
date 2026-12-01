@@ -36,6 +36,25 @@ from checklist_engine.threads_evidence import (
     export_delta_manifest,
     resolve_redundant_threads,
     export_audited_evidence,
+    route_thread_evidence,
+    get_evidence_for_target,
+)
+from checklist_engine.evidence_triage import (
+    auto_triage_evidence,
+    batch_route_evidence,
+)
+from checklist_engine.delta_triage import (
+    auto_triage_delta,
+    benchmark_delta_triage,
+)
+from checklist_engine.custom_sections import (
+    ensure_custom_sections_table,
+    propose_custom_section,
+    get_custom_sections,
+    print_custom_sections,
+)
+from checklist_engine.custom_scanner import (
+    scan_custom_sections_system1,
 )
 from checklist_engine.threads_gate import check_gate as check_threads_gate
 from checklist_engine.threads_view import (
@@ -44,6 +63,7 @@ from checklist_engine.threads_view import (
     print_delta_manifest,
     print_audited_evidence,
     print_evidence_catalog,
+    print_evidence_for_target,
 )
 
 __all__ = [
@@ -76,10 +96,22 @@ __all__ = [
     "export_delta_manifest",
     "resolve_redundant_threads",
     "export_audited_evidence",
+    "route_thread_evidence",
+    "get_evidence_for_target",
+    "auto_triage_evidence",
+    "batch_route_evidence",
+    "auto_triage_delta",
+    "benchmark_delta_triage",
+    "ensure_custom_sections_table",
+    "propose_custom_section",
+    "get_custom_sections",
+    "print_custom_sections",
+    "scan_custom_sections_system1",
     "check_threads_gate",
     "print_thread_status",
     "print_next_thread",
     "print_delta_manifest",
     "print_audited_evidence",
     "print_evidence_catalog",
+    "print_evidence_for_target",
 ]

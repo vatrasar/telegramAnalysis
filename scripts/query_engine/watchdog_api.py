@@ -76,7 +76,9 @@ def run_watchdog_check(
 
     cfg = load_config()
     api_key = (cfg.get("api_key") or cfg.get("openrouter_api_key", "")).strip()
-    model = cfg.get("triage_model", "openrouter/auto")
+    model = (cfg.get("triage_model") or "").strip()
+    if not model:
+        raise ValueError("Missing triage_model in config/embeddings_config.json")
 
     has_unregistered, prob = verify_unregistered_entities_decider(
         dialogue_text=dialogue_text,
@@ -169,7 +171,9 @@ def run_anomaly_check(
 
     cfg = load_config()
     api_key = (cfg.get("api_key") or cfg.get("openrouter_api_key", "")).strip()
-    model = cfg.get("triage_model", "openrouter/auto")
+    model = (cfg.get("triage_model") or "").strip()
+    if not model:
+        raise ValueError("Missing triage_model in config/embeddings_config.json")
 
     has_secondary, prob = verify_secondary_anomaly_decider(
         dialogue_text=dialogue_text,
@@ -293,11 +297,12 @@ def print_watchdog_status(db_path: str, chat_id: str) -> None:
     print("=" * 80 + "\n")
 
 
-def check_watchdog_gate(conn_or_db: Any, chat_id: str) -> int:
+def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool = False) -> int:
     """Validate Entity Discovery, Staging Review, and Conflation Audit gate.
 
     Verifies:
-    1. Zero unreviewed pending candidate entities in staging_entities (must be 0).
+    1. Zero unreviewed pending candidate entities in staging_entities (must be 0, unless
+       allow_late_staging=True during Stage 4 init after Stage 2 has already completed).
     2. Zero unresolved HIGH_RISK collisions in conflation_audit (must be 0).
     3. Handles 0-entity chats gracefully (exemption when no candidates/third parties exist).
     Returns 0 on pass, 1 on fail.
@@ -337,15 +342,35 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str) -> int:
         cur.execute("SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status = 'pending';", (cid,))
         pending_count = cur.fetchone()[0]
         if pending_count > 0:
-            cur.execute("SELECT staging_id, proposed_name, proposed_role FROM staging_entities WHERE chat_id = ? AND status = 'pending' LIMIT 10;", (cid,))
-            unreviewed = cur.fetchall()
-            print(f"[!] GATE BLOCKED: {pending_count} unreviewed candidate entity proposals remain in staging table!")
-            for sid, sname, srole in unreviewed:
-                print(f"    - [#{sid}] {sname} ({srole or 'no role'})")
-            if pending_count > 10:
-                print(f"    ... and {pending_count - 10} more.")
-            print(f"    ACTION: Run 'python3 project/scripts/query_chat.py -C {cid} --pending-entities' and review via --approve-entity, --merge-entity, or --reject-entity.")
-            overall_failed = True
+            cur.execute("SELECT COUNT(*) FROM chat_entities WHERE chat_id = ?;", (cid,))
+            existing_reg = cur.fetchone()[0]
+            cur.execute(
+                "SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status IN ('approved', 'merged', 'rejected');",
+                (cid,),
+            )
+            prior_reviewed = cur.fetchone()[0]
+            if allow_late_staging and (existing_reg > 0 or prior_reviewed > 0):
+                print(
+                    f"[i] NOTE: {pending_count} late-discovered candidate entity proposal(s) queued in staging_entities "
+                    f"for Stage 5 entity-supervisor reconciliation."
+                )
+            else:
+                cur.execute(
+                    "SELECT staging_id, proposed_name, proposed_role FROM staging_entities WHERE chat_id = ? AND status = 'pending' LIMIT 10;",
+                    (cid,),
+                )
+                unreviewed = cur.fetchall()
+                print(f"[!] GATE BLOCKED: {pending_count} unreviewed candidate entity proposals remain in staging table!")
+                for sid, sname, srole in unreviewed:
+                    print(f"    - [#{sid}] {sname} ({srole or 'no role'})")
+                if pending_count > 10:
+                    print(f"    ... and {pending_count - 10} more.")
+                print(
+                    f"    ACTION: Wake up entity-supervisor (Late-Discovery Reconciliation Mode if Stage 5) to review "
+                    f"'python3 project/scripts/query_chat.py -C {cid} --pending-entities' via --approve-entity, "
+                    f"--merge-entity, or --reject-entity, run --conflation-audit, and decide if deep profiling is required."
+                )
+                overall_failed = True
 
         # 2. Check conflation audit
         caudit = run_conflation_audit(db_path, cid)

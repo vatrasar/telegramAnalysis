@@ -34,7 +34,10 @@ def run_triage(
         print("  -> Please edit config/embeddings_config.json and set your OpenRouter API key.")
         return 2
 
-    model = model_override or str(config.get("triage_model", "perplexity/pplx-decider-v1.2")).strip()
+    model = model_override or str(config.get("triage_model", "")).strip()
+    if not model:
+        print("[ERROR] Missing triage_model in config/embeddings_config.json!")
+        return 2
     concurrency = concurrency_override or int(config.get("concurrency", 4))
     salience_threshold = threshold_override if threshold_override is not None else float(config.get("salience_threshold", 2.0))
 
@@ -115,9 +118,11 @@ def run_triage(
                 (thread_id, chat_id, salience_score, escalate, primary_category, confidence, reason,
                  is_atypical, interlocutor_surprised, emotional_peak, is_advice_seeking, mentions_third_party,
                  is_relational_conflict, is_medical_or_grief_crisis, is_bizarre_or_boundary_violation,
-                 is_acute_vulnerability_or_breakdown,
+                 is_acute_vulnerability_or_breakdown, articulates_stance_or_preference,
+                 covered_spheres, covered_sections, covered_subsections, sphere_scores, subsection_scores,
+                 evidence_quote, evidence_span_start, evidence_span_end,
                  anomaly_notes, raw_response, triaged_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     result["thread_id"],
                     result["chat_id"],
@@ -135,6 +140,15 @@ def run_triage(
                     result.get("is_medical_or_grief_crisis", 0),
                     result.get("is_bizarre_or_boundary_violation", 0),
                     result.get("is_acute_vulnerability_or_breakdown", 0),
+                    result.get("articulates_stance_or_preference", 0),
+                    result.get("covered_spheres", ""),
+                    result.get("covered_sections", "[]"),
+                    result.get("covered_subsections", ""),
+                    result.get("sphere_scores", "{}"),
+                    result.get("subsection_scores", "{}"),
+                    result.get("evidence_quote", ""),
+                    result.get("evidence_span_start", None),
+                    result.get("evidence_span_end", None),
                     result.get("anomaly_notes", ""),
                     result.get("raw_response", ""),
                     now_iso
@@ -154,15 +168,23 @@ def run_triage(
                     icons.append("💡")
                 if result.get("mentions_third_party"):
                     icons.append("👤")
+                if result.get("articulates_stance_or_preference"):
+                    icons.append("⚖️")
+                if result.get("covered_spheres"):
+                    icons.append("🌐")
                 if not icons:
                     icons.append("🟢" if result["escalate"] == 1 else "⚪")
 
                 status_icon = "".join(icons)
                 badge = ""
+                if result.get("covered_spheres"):
+                    badge += f"[{result['covered_spheres']}] "
                 if result.get("is_atypical"):
                     badge += "[ATYPICAL] "
                 if result.get("interlocutor_surprised"):
                     badge += "[SURPRISE] "
+                if result.get("articulates_stance_or_preference"):
+                    badge += "[STANCE] "
                 if result.get("emotional_peak") != "none":
                     badge += f"[{result['emotional_peak'].upper()}] "
                 if result.get("is_advice_seeking"):

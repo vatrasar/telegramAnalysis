@@ -66,6 +66,14 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "sub_item": "Envy vs. Compersion & Confidentiality",
         "description": "How do they react to peers' achievements? Genuine pride vs. passive-aggressive minimization, envy, or anxious comparison. Do they guard secrets faithfully or instrumentalize gossip?"
     },
+    {
+        "item_id": "soc_personal_creed_and_boundaries",
+        "sphere_id": "A",
+        "sphere_name": "Social Matrix & Friendship Dynamics",
+        "category": "Personal Life Creed & Boundaries",
+        "sub_item": "Personal Creed & Interpersonal Boundaries",
+        "description": "Non-negotiable personal life rules and boundaries: stances on lending money to friends, radical honesty vs. diplomatic tact, loyalty expectations, punctuality, and personal ethics in social interactions."
+    },
 
     # -------------------------------------------------------------
     # Sphere B: Professional Sphere, Work Ethic, Ambitions & Financial Psychology
@@ -131,8 +139,8 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "sphere_id": "B",
         "sphere_name": "Professional Sphere, Work Ethic, Ambitions & Financial Psychology",
         "category": "Financial Psychology & Spending Habits",
-        "sub_item": "Attitude Toward Money",
-        "description": "Is money viewed as existential safety, scorecard of self-worth, an instrument of autonomy, or an object of chronic anxiety?"
+        "sub_item": "Attitude Toward Money & Financial Sovereignty",
+        "description": "Is money viewed as existential safety, scorecard of self-worth, an instrument of autonomy, or an object of chronic anxiety? Stance on long-term financial sovereignty, private capital accumulation, and self-reliance vs. state welfare."
     },
     {
         "item_id": "prof_frugality_vs_lavishness",
@@ -155,8 +163,8 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "sphere_id": "B",
         "sphere_name": "Professional Sphere, Work Ethic, Ambitions & Financial Psychology",
         "category": "Financial Psychology & Spending Habits",
-        "sub_item": "Everyday Budgeting & Financial Dynamics",
-        "description": "How do they handle everyday budgeting, luxury purchases, debts, investments, or treating others?"
+        "sub_item": "Everyday Budgeting, Debt & Capital Strategy",
+        "description": "How do they handle everyday budgeting, luxury purchases, debts, investments, inflation hedges, private retirement accumulation, and financial independence vs. reliance on external aid?"
     },
 
     # -------------------------------------------------------------
@@ -250,6 +258,14 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "sub_item": "Cognitive Style in Debate",
         "description": "Do they lean on empirical evidence and formal logic, or emotional appeal and moral superiority? Do they respect ideological opponents or dehumanize them?"
     },
+    {
+        "item_id": "world_socio_economic_and_civic_order",
+        "sphere_id": "C",
+        "sphere_name": "Worldview, Politics & Technology Stance",
+        "category": "Socio-Economic & Institutional Order",
+        "sub_item": "Socio-Economic Philosophy, Taxation & Pension Systems",
+        "description": "Comprehensive socio-economic philosophy and stance on state institutions: (1) Taxation & fiscal burden (attitudes toward high vs. low taxes, flat vs. progressive taxation, tax avoidance vs. civic duty, taxes as theft vs. necessary contribution); (2) Pension systems & retirement security (civic/universal pensions vs. private capital accumulation vs. state ZUS systems, retirement age, reliance on state vs. self-reliance); (3) Economic order & state role (free market capitalism vs. social safety net/welfare state 'socjal', state paternalism, wealth redistribution vs. individual meritocracy); (4) Institutional trust (cynicism vs. respect toward public administration, legal systems, and civic obligations)."
+    },
 
     # -------------------------------------------------------------
     # Sphere D: Family Roots, Parental Imprints & Domestic Environment
@@ -321,6 +337,14 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "category": "Intimacy Dynamics",
         "sub_item": "Conflict Resolution in Romance",
         "description": "Reconnection and repair attempts vs. emotional stonewalling, scorekeeping, or dramatic exits."
+    },
+    {
+        "item_id": "rom_dating_and_gender_norms",
+        "sphere_id": "E",
+        "sphere_name": "Romantic Attachment & Relational Patterns",
+        "category": "Dating Etiquette & Gender Dynamics",
+        "sub_item": "Dating Etiquette & Gender Norms",
+        "description": "Declared beliefs and behavioral norms in romantic dating: stances on who pays on dates (splitting bills vs. chivalry), gender role expectations, dating etiquette, initiation, and relationship power dynamics."
     },
 
     # -------------------------------------------------------------
@@ -397,6 +421,14 @@ CHECKLIST_DEFINITIONS: List[Dict[str, str]] = [
         "category": "Relationship with Animals & Pets",
         "sub_item": "Emotional Bond & Empathy",
         "description": "How do they interact with and talk about animals? Animal empathy serves as a potent window into their instinctual warmth, capacity for unconditional care, or sensory/cleanliness boundaries."
+    },
+    {
+        "item_id": "leis_lifestyle_quirks_and_tastes",
+        "sphere_id": "F",
+        "sphere_name": "Leisure, Sports, Travel, Vacations & Relationship with Animals",
+        "category": "Lifestyle Quirks, Tastes & Daily Idiosyncrasies",
+        "sub_item": "Lifestyle Quirks, Consumption Habits & Pet Peeves",
+        "description": "Distinct consumer preferences, culinary and dietary tastes (e.g. favorite foods, everyday dishes, specific cuisines, dietary habits), clothing and comfort standards (e.g. aversion to formal wear/jeans vs. loungewear), daily rituals, and prominent pet peeves (minor irritations that trigger disproportional annoyance)."
     }
 ]
 
@@ -426,18 +458,23 @@ MANDATORY_SEMANTIC_ITEMS: Set[str] = {
     "world_tech_reaction_innovations",
     "world_tech_practical_usage",
     "world_cognitive_debate_style",
+    "world_socio_economic_and_civic_order",
     # Sphere E: Romantic Attachment & Relational Patterns
     "rom_relational_history",
     "rom_intimacy_ceilings",
     "rom_conflict_resolution",
+    "rom_dating_and_gender_norms",
     # Sphere A: Social Matrix & Friendship Dynamics
     "soc_altruism_helping",
     "soc_paradigm_boundaries",
     "soc_loyalty_doorslamming",
     "soc_envy_compersion_confidentiality",
+    "soc_personal_creed_and_boundaries",
     # Sphere D: Family Roots & Parental Imprints
     "fam_parental_imprints",
     "fam_sibling_parentification",
     "fam_generational_traps",
-    "fam_domestic_mirror"
+    "fam_domestic_mirror",
+    # Sphere F: Leisure, Sports, Travel & Lifestyle
+    "leis_lifestyle_quirks_and_tastes"
 }

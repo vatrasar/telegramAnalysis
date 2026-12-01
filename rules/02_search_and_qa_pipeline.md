@@ -4,138 +4,80 @@ trigger: always_on
 
 # Information Search, Entity Grounding & Chat Q&A Pipeline
 
-These rules define the operational pipeline for searching information, answering user questions about chat history, performing entity grounding to prevent hallucinations, and conducting incremental updates.
+Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Retrieval & Chat Q&A** (zero unsolicited profiling).
 
----
+## 1. Stateless Boundary & Toolchain
+- [STATELESS: `project/` = distributable agent package ONLY !FORBID writing `*.db`, user secrets, or runtime artifacts inside `project/`; runtime config = `config/embeddings_config.json`, DB = `chat.db` (or `data/chat.db`) in workspace root]
+- [TOOLCHAIN: REQUIRE all chat/DB queries via `project/scripts/query_chat.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, raw SQL, or temporary scrapers]
 
-## 1. Architectural Boundary & Stateless Agent Principle
+## 2. Pre-Flight & Clean-Slate / Fast-Path
+- [PRE-FLIGHT: Main Coordinator runs `python3 project/scripts/setup_config.py` once before ingestion/queries: exit `0` proceed | `2` halt (prompt user for OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
+- [CLEAN-SLATE: starting on a different chat dataset REQUIRE `db_builder.py ... --clean` (or isolated DB file) !FORBID mixing new chat into leftover `chat.db`]
+- [FAST-PATH: if `chat.db` already has `threads > 0` for target `<chat_id>`, skip raw JSON ingestion and threading]
 
-- The `project/` directory represents the **Agent Package** (skills, rules, scripts).
-- **NEVER create runtime databases (`*.db`), user secrets, or runtime artifacts inside `project/`.**
-- All runtime user configuration lives in `config/` in the workspace root (e.g. `config/embeddings_config.json`).
-- All analytical databases and runtime data live in the workspace root (e.g. `chat.db` or `data/chat.db`).
-- All processing scripts in `project/scripts/` read and write runtime state in the parent workspace root.
-
-### 1.1 Prohibition on Ad-Hoc Python/SQLite Querying Scripts
-- **Absolute Prohibition:** The agent is strictly forbidden from writing or executing ad-hoc Python one-liners (`python3 -c "import sqlite3..."`), temporary scrapers, or raw SQL scripts to query, search, or slice chat messages.
-- **Sanctioned Toolchain:** All exploration, searching, sender filtering, thread reading, and context audits MUST be conducted exclusively via the sanctioned CLI toolchain (`project/scripts/query_chat.py`).
-
----
-
-## 2. Pre-Flight Configuration Gate
-
-Before performing any ingestion, indexing, or chat analysis, verify configuration:
-```bash
-python3 project/scripts/setup_config.py
-```
-- **Exit Code 0 (`SUCCESS`):** Verified. Proceed with queries.
-- **Exit Code 2 (`ACTION_REQUIRED`):** Halt immediately and prompt the user to configure `config/embeddings_config.json` with their OpenRouter API key.
-- **Exit Codes 3–6 (`ERROR`):** Report exact diagnostic (auth, credits, model, network) and halt.
-
----
-
-## 3. Initial Chat Invocation & Person Scanning Protocol
-
-When an agent interacts with a chat for the first time, it **MUST** perform an entity scan of the people appearing in that chat. 
-
-### 3.1 Why Person Scanning is Mandatory
-In chat logs, participants frequently discuss third parties (ex-partners, coworkers, bosses, family, friends, acquaintances). Without an initial person scan:
-- The model routinely suffers from **identity confusion and hallucinations** (e.g. attributing a third party's job, illness, breakup, or eccentric behavior to one of the main chat participants).
-- An established entity registry provides the essential ground truth of who is who in the dialogue.
-
-### 3.2 First-Run Scan Procedure (Two-Tier Entity Watchdog)
-To prevent main agent context exhaustion and linear scanning delays, the initial entity scan is delegated to a specialized supervisory team:
-1. **Launch Two-Tier Entity Supervisor:**
-   Invoke `entity-supervisor` (`Model: "flash"`):
-   - The Supervisor extracts candidate figures (`query_chat.py -C <chat_id> --candidates`) and clusters them into batches of 2–3 related candidates.
-   - Dispatches parallel worker subagents (`entity-investigator`) using **rapid snippet reconnaissance (`-ts <tids> --mentions "<Name>"`)**.
-   - Records thread audit caching in SQLite:
-     ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread_id> \
-       --coverage <full|partial> --entities-detected "<Identified>" --findings "..."
-     ```
-   - Enforces cardinality ($K=1$ vs $K \ge 2$), resolves aliases, and registers verified entities (`--register-entity`).
-2. **Watchdog Gate Clearance:**
-   Ensure the entity registry gate passes before answering questions:
-   ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
-   ```
-
----
+## 3. Initial Chat Invocation & Phase-A Entity Grounding
+- [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
+- [DELEGATE: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
+  1. Enrich & triage: `python3 project/scripts/triage_threads.py -C <chat_id> --enrich`
+  2. Screen candidates: `python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1` -> `--suggest-clusters --json`
+  3. Dispatch parallel `entity-investigator` (`Model: "inherit"`, max `15–20` threads/worker): `-ts` Scaledown snippets -> `--stage-entity`/`--stage-entities-batch` + `--record-thread-audit` + `--record-facts-batch`
+  4. Wave-1 barrier -> `--resolve-entities-batch` (max `10`/batch) -> `--conflation-audit` + `--auto-triage-conflation`
+  5. Verify gate: `python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries)
 
 ## 4. Incremental Chat Updates (Delta Entity Scan)
-
 When a chat log is updated with newly exported messages:
-1. Update SQLite and vector index:
+1. Update SQLite, vector index, and triage enrichment:
    ```bash
    python3 project/scripts/db_builder.py
-   python3 project/scripts/vector_indexer.py --incremental
+   python3 project/scripts/vector_indexer.py --db chat.db --index
+   python3 project/scripts/triage_threads.py --db chat.db --enrich
    ```
-2. **Scan ONLY Newly Arrived Threads:**
-   Run the entity scan:
+2. Scan ONLY newly arrived threads (`thread_entity_audit` skips previously audited threads):
    ```bash
    python3 project/scripts/query_chat.py -C <chat_id> --watchdog-scan
+   python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
    ```
-   `thread_entity_audit` automatically tracks all previously audited threads (`cleared` / `skipped`). The scan will **ONLY** inspect newly added threads, ensuring fast, incremental synchronization of new people and relational figures without re-scanning historical data.
+   Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`.
 
----
+## 5. Semantic Search Priority, Chunk Snippets & Autonomous Sharding
 
-## 5. Semantic Search Priority, Snippet Probes & Autonomous Sharding
-
-The agent must strongly prioritize **semantic search** as the primary discovery mechanism for open inquiries.
-
-### 5.1 Pre-Verified Fact Search (`--semantic-facts`)
-Before initiating deep chat searches across thousands of messages, check if the factual question was already verified and recorded in the evidence repository:
+### 5.1 Pre-Verified Fact & Entity Lookup (Run First)
+Before deep chat searches, check pre-verified SQLite facts and entity registry:
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
+python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
+python3 project/scripts/query_chat.py -C <chat_id> --entities
+python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
-If an exact verified fact with anchor `[#ID | YYYY-MM-DD]` exists in `chat_facts`, synthesize the answer immediately.
 
-### 5.2 Semantic Thread Search (`--semantic` / `-sem`)
-Natural conversation in Telegram uses slang, metaphors, emotional shifts, and varied phrasing. Keyword search frequently misses critical discussions because words don't match literally.
-- **Use Semantic Search For:**
-  - Conceptual queries (*"discussions about moving abroad"*, *"conflicts regarding money"*, *"feeling unappreciated"*).
-  - Mood and attitude changes (*"apologies and reconciliations"*, *"moments of extreme stress"*).
-  - Paraphrased events (*"trips and holidays"*, *"medical problems"*, *"job interviews"*).
-- **Execution:**
-  ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive concept or question>" -n 10
-  ```
+### 5.2 Semantic Thread Search (Primary Discovery)
+`--semantic` returns thread matches with chunk-level matched snippets (`#start_msg_id-#end_msg_id`) automatically:
+```bash
+python3 project/scripts/query_chat.py -C <chat_id> --semantic "<descriptive concept or question>" -n 10
+```
 
-### 5.3 Lexical & Phrase Search (`-s`, `--search`)
-Use full-text search (FTS5) to complement semantic search when:
-- Searching for specific proper nouns, handles, nicknames, or account names.
-- Locating exact quotes, specific numbers, addresses, URLs, or distinct dates.
-- Filtering by specific sender (`-S "<Name>"`).
+### 5.3 Lexical FTS5 Search (Exact Nouns, Numbers, URLs, Dates)
 ```bash
 python3 project/scripts/query_chat.py -C <chat_id> -s "<exact term or phrase>" -S "<sender>" -n 10
 ```
 
 ### 5.4 Single-Shot Multi-Thread Snippet Reconnaissance (`-ts`)
-Candidate threads must NEVER be dumped linearly message-by-message into the context.
-Run a **single-shot multi-thread snippet probe** across candidate threads simultaneously:
+Supports space-separated or comma-separated thread IDs and Scaledown extraction snippets:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> -ts <tid3> -ts <tid4> -ts <tid5> --mentions "<Key_Terms>"
+python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
 ```
-This returns thread headers, cached audit findings, and windowed message context ($\pm 4$ messages) in a single tool call.
 
-### 5.5 Autonomous Sharding for Broad / Longitudinal Queries ($N > 6$ Threads)
-When an inquiry covers a long-term topic, recurring conflict, or salient individual with more than 6 candidate threads (e.g. 15–30 threads over 2 years):
-- **Never dump 10+ threads into the main agent context.**
-- Check volume and generate shards:
+### 5.5 Autonomous Sharding for Broad / Longitudinal Queries (`N > 10` Threads)
+- [SHARDING: query spanning `> 10` candidate threads !FORBID dumping all threads into main context]
+- Generate full-archive System-1 shards:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --shard-entity "<Name>" --batch-size 5
+  python3 project/scripts/query_chat.py -C <chat_id> --shard-entity "<Name>" --batch-size 15
   ```
-- Dispatch parallel worker subagents (`search-investigator`, `Model: "flash"`), assigning one chronological shard (up to 5 threads) to each worker.
-- Each worker executes the single-shot snippet probe (`-ts`), extracts anchored quotes `[#ID | YYYY-MM-DD]`, and returns a structured 150-word synthesis.
-- The Main Agent consolidates the shard reports and delivers a comprehensive, chronologically anchored answer.
+- Dispatch parallel `search-investigator` workers (`Model: "inherit"`, up to `15–20` threads/worker), consolidate returned JSON packets, and deliver a single chronologically anchored answer.
 
----
-
-## 6. Grounded Answering Standards & Cache Awareness
-
-- **Thread Audit Cache Interception:** If a thread has already been audited (`query_chat.py -t <thread_id>`), the engine displays cached findings and skips the raw message transcript to conserve tokens. Use `--force` only if subtle unquoted nuances require verification.
-- **Concise & Direct:** Answer the user's specific inquiry directly, clearly, and chronologically.
-- **Exact Chronological Anchors:** Every referenced fact, claim, or quote must include exact citations: `[#<msg_id> | YYYY-MM-DD]`.
-- **Entity Accuracy:** Explicitly distinguish between dialogue participants (`sender`) and discussed third parties.
-- **No Unsolicited Profiling:** In this mode, do NOT conduct unsolicited personality assessments, Big Five scores, attachment style diagnoses, or psychological profiling unless specifically asked for. Focus on high-fidelity factual truth.
+## 6. Grounded Answering, Locks, Cache & Zero-Profiling Boundary
+- [CACHE-AND-LOCKS: respect `[CACHED AUDIT]` (`📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE`) and single-flight `[IN-FLIGHT LOCK]`; `--force` allowed ONLY per rule 01]
+- [IN-FLIGHT-PERSIST: record verified factual milestones immediately via `--record-facts-batch` (auto-registers inspected threads)]
+- [ANCHORS: every factual claim, amount, date, or quote REQUIRE `[#<msg_id> | YYYY-MM-DD]` + explicit sender vs. third-party distinction]
+- [ABSENCE-OF-EVIDENCE: if semantic + lexical probes find no proof, state absence clearly !FORBID guessing]
+- [NO-PROFILING: !FORBID unsolicited psychological profiling (no Big Five, attachment styles, or 8-part dossiers)]

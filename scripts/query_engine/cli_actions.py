@@ -7,36 +7,21 @@ import sqlite3
 from typing import Dict, Any, Optional
 
 from .entities import (
-    get_chat_entities,
-    print_chat_entities,
-    register_entity,
-    get_chat_descriptors,
-    print_chat_descriptors,
-    audit_descriptor,
-    print_descriptor_audit,
+    get_chat_entities, print_chat_entities, register_entity,
+    get_chat_descriptors, print_chat_descriptors, audit_descriptor, print_descriptor_audit,
 )
 from .candidate_inspect import (
-    get_candidate_entities_data,
-    print_candidate_entities_summary,
-    add_noise_words,
+    get_candidate_entities_data, print_candidate_entities_summary, add_noise_words,
 )
-from .candidate_clustering import (
-    generate_candidate_clusters,
-    print_suggested_clusters,
-)
+from .candidate_clustering import generate_candidate_clusters, print_suggested_clusters
 from .conflation_audit import (
-    run_conflation_audit,
-    print_conflation_audit,
+    run_conflation_audit, print_conflation_audit, resolve_entity_cluster, resolve_distinct_pairs_batch,
 )
+from .conflation_decider import auto_triage_conflations
 from .staging_actions import handle_staging_cli_actions
 from .watchdog_api import (
-    run_watchdog_check,
-    print_watchdog_result,
-    run_anomaly_check,
-    print_anomaly_check_result,
-    skip_watchdog_thread,
-    print_watchdog_status,
-    check_watchdog_gate,
+    run_watchdog_check, print_watchdog_result, run_anomaly_check,
+    print_anomaly_check_result, skip_watchdog_thread, print_watchdog_status, check_watchdog_gate,
 )
 from .watchdog_scan import run_sequential_watchdog_scan
 
@@ -79,6 +64,14 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         else:
             print_chat_entities(entities, chat_name=resolved_chat_name)
         return True
+
+    if getattr(args, "entity_briefs", False) or getattr(args, "update_entity_notes", None):
+        from .entity_briefs import handle_entity_briefs_action
+        try:
+            return handle_entity_briefs_action(args, resolved_chat_id)
+        except ValueError as exc:
+            print(f"[!] Error: {exc}")
+            sys.exit(1)
 
     if args.descriptors or batch_config.get("descriptors", False):
         descriptors = get_chat_descriptors(args.db, chat_id=resolved_chat_id)
@@ -133,6 +126,13 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         elif not args.json and not page_size and not shard:
             page_size = 50
 
+        target_threads = []
+        for src in (getattr(args, "thread_snippets", None), getattr(args, "thread", None), getattr(args, "threads", None)):
+            if src:
+                for item in (src if isinstance(src, list) else [src]):
+                    target_threads.extend([t.strip() for t in str(item).split(",") if t.strip()])
+        target_threads = list(dict.fromkeys(target_threads)) or None
+
         cdata = get_candidate_entities_data(
             args.db,
             resolved_chat_id,
@@ -143,11 +143,32 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             page_size=page_size,
             shard=shard,
             extra_noise_words=extra_noise,
+            threads=target_threads,
         )
         if args.json:
             print(json.dumps(cdata, indent=2, ensure_ascii=False))
         else:
             print_candidate_entities_summary(cdata, chat_name=resolved_chat_name)
+        return True
+
+    if getattr(args, "triage_candidates_system1", False) or batch_config.get("triage_candidates_system1", False):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify target chat via -C <chat_id> for --triage-candidates-system1.")
+            sys.exit(1)
+        from .candidate_triage_decider import run_candidate_triage_system1
+        limit_val = None
+        if "--limit" in sys.argv or "-n" in sys.argv:
+            limit_val = args.limit if args.limit > 0 else None
+        run_candidate_triage_system1(
+            db_path=args.db,
+            chat_id=resolved_chat_id,
+            model_override=getattr(args, "model", None),
+            auto_discard=getattr(args, "auto_discard_noise", True),
+            concurrency=getattr(args, "concurrency", 6) or 6,
+            limit=limit_val if limit_val and limit_val > 0 else None,
+            force=getattr(args, "force_candidates_triage", False),
+            json_output=args.json
+        )
         return True
 
     if args.suggest_clusters or batch_config.get("suggest_clusters", False):
@@ -156,7 +177,7 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             sys.exit(1)
         filter_noise = not getattr(args, "raw_candidates", False)
         min_count = getattr(args, "min_count", 1)
-        target_size = getattr(args, "cluster_size", 3)
+        target_size = getattr(args, "cluster_size", 6)
         extra_noise = []
         if getattr(args, "exclude_words", None):
             extra_noise = [w.strip() for w in args.exclude_words.split(",") if w.strip()]
@@ -178,6 +199,78 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             print(json.dumps(clusters_data, indent=2, ensure_ascii=False))
         else:
             print_suggested_clusters(clusters_data, chat_name=resolved_chat_name)
+        return True
+
+    if getattr(args, "resolve_cluster", None):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify target chat via -C <chat_id> for --resolve-cluster.")
+            sys.exit(1)
+        reason = getattr(args, "reason", "")
+        if not reason:
+            print("[!] Error: --resolve-cluster requires an explicit --reason '<audit findings & anchors>'")
+            sys.exit(1)
+        res = resolve_entity_cluster(args.db, resolved_chat_id, args.resolve_cluster, reason)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if "error" in res:
+                print(f"[!] Error: {res['error']}")
+            else:
+                print(f"[✓] Cluster '{res['cluster']}' resolved ({res['entities_count']} entities, {res['pairs_recorded']} pairs recorded in SQLite).")
+        return True
+
+    if getattr(args, "resolve_distinct_batch", None):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify target chat via -C <chat_id> for --resolve-distinct-batch.")
+            sys.exit(1)
+        res = resolve_distinct_pairs_batch(args.db, resolved_chat_id, args.resolve_distinct_batch)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if "error" in res:
+                print(f"[!] Error: {res['error']}")
+            else:
+                print(f"[✓] Batch resolved: recorded {res['total_pairs_recorded']} distinct entity pairs in SQLite.")
+        return True
+
+    if getattr(args, "auto_triage_conflation", False):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify target chat via -C <chat_id> for --auto-triage-conflation.")
+            sys.exit(1)
+        res = auto_triage_conflations(
+            args.db,
+            resolved_chat_id,
+            model=getattr(args, "conflation_model", None),
+            dry_run=getattr(args, "dry_run", False)
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if "error" in res:
+                print(f"[!] Error: {res['error']}")
+            else:
+                print(f"[✓] System-1 Conflation Triage completed for chat '{resolved_chat_id}':")
+                print(f"    Model:             {res.get('model')}")
+                print(f"    Elapsed:           {res.get('elapsed_seconds')}s")
+                print(f"    Resolved Clusters: {res.get('resolved_clusters_count')}")
+                for cl in res.get("resolved_clusters", []):
+                    print(f"      • Cluster '{cl['title']}': {cl['member_count']} members -> {cl['pairs_resolved']} pairs recorded")
+                    print(f"        Reason: {cl['reason']}")
+                if res.get("resolved_isolated_pairs"):
+                    print(f"    Resolved Isolated Pairs: {res.get('resolved_isolated_pairs_count')}")
+                    for ip in res.get("resolved_isolated_pairs", []):
+                        print(f"      • '{ip['entity_1']}' vs '{ip['entity_2']}': {ip['reason']}")
+                if res.get("flagged_merges"):
+                    print(f"    🔍 Flagged for Subagent Investigation ({len(res['flagged_merges'])} genuine ambiguity cases):")
+                    for fm in res.get("flagged_merges", []):
+                        src = fm.get('source')
+                        tgt = fm.get('target')
+                        print(f"      • Ambiguity: '{src}' vs '{tgt}'")
+                        print(f"        Hypothesis: {fm.get('reason')}")
+                        print(f"        Mandate: Dispatch entity-investigator to audit source threads.")
+                        print(f"                 - If DIFFERENT people: python3 project/scripts/query_chat.py -C {resolved_chat_id} --record-distinct-pair \"{src}\" \"{tgt}\" --reason '<anchors & evidence>'")
+                        print(f"                 - If SAME person:      python3 project/scripts/query_chat.py -C {resolved_chat_id} --merge-entity \"{src}\" --into-entity \"{tgt}\" --reason '<evidence>'")
+                print(f"    Total Pairs Recorded: {res.get('total_pairs_recorded')}")
         return True
 
     if args.conflation_audit or batch_config.get("conflation_audit", False):

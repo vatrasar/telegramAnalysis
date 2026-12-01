@@ -67,3 +67,55 @@ def print_items_list(items: List[Dict[str, Any]], detailed: bool = False):
             print("-" * 80)
     if not detailed:
         print("=" * 80)
+
+
+def print_conclusions(
+    items: List[Dict[str, Any]],
+    chat_id: str,
+    sphere_filter: str = None,
+    force_all: bool = False,
+    max_auto_items: int = 25,
+    max_auto_chars: int = 8000,
+) -> Dict[str, Any]:
+    """Print distilled sphere conclusions (completed only), or a compact index if volume is large."""
+    completed = [it for it in items if it.get("status") == "completed"]
+    total_chars = sum(len(it.get("evidence_summary") or "") for it in completed)
+
+    if not completed:
+        print(f"[*] No completed sphere conclusions found for chat '{chat_id}'.")
+        return {"mode": "empty", "count": 0}
+
+    # If no specific sphere filter was requested and volume exceeds threshold (unless --all), show index
+    show_full = bool(sphere_filter) or force_all or (len(completed) <= max_auto_items and total_chars <= max_auto_chars)
+
+    if not show_full:
+        by_sph: Dict[str, List[Dict[str, Any]]] = {}
+        for it in completed:
+            by_sph.setdefault(it["sphere_id"], []).append(it)
+        print("=" * 80)
+        print(f"🧭 LIFE SPHERES CONCLUSIONS INDEX ({len(completed)} completed items | Chat: {chat_id})")
+        print("=" * 80)
+        for sid in sorted(by_sph.keys()):
+            s_items = by_sph[sid]
+            s_name = s_items[0].get("sphere_name", "")
+            ids_preview = ", ".join(x["item_id"] for x in s_items)
+            print(f"  [{sid}] {s_name} ({len(s_items)} completed): {ids_preview}")
+        print("-" * 80)
+        print("ℹ️  Fetch full conclusions for specific sphere(s) via: --conclusions --sphere A,D,E")
+        print("    Or force all at once via: --conclusions --all")
+        print("=" * 80)
+        return {"mode": "index", "count": len(completed)}
+
+    print("=" * 80)
+    lbl = f"Sphere {sphere_filter}" if sphere_filter else "All Completed Spheres"
+    print(f"🧠 LIFE SPHERES CONCLUSIONS ({lbl} | {len(completed)} items | Chat: {chat_id})")
+    print("=" * 80)
+    current_sph = None
+    for it in completed:
+        if it["sphere_id"] != current_sph:
+            current_sph = it["sphere_id"]
+            print(f"\n--- [{current_sph}] {it.get('sphere_name', '')} ---")
+        summary = " ".join((it.get("evidence_summary") or "").split())
+        print(f"  • {it['item_id']} ({it['sub_item']}): {summary}")
+    print("\n" + "=" * 80)
+    return {"mode": "full", "count": len(completed)}

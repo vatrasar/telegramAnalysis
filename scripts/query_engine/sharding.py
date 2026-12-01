@@ -80,11 +80,18 @@ def _match_candidate_mention(mention: str, entity_name: str, aliases: Set[str]) 
             return False
         if target_owner in m_lower and (target_role in m_lower or "dad" in m_lower or "mom" in m_lower):
             return True
-        # Allow generic mentions in primary subject's chat (e.g. "my father", "her father", "father", "dad")
-        if target_owner in ("ismi", "subject") and m_lower in ("father", "my father", "dad", "my dad", "her father", "my mother and father"):
-            return True
-        if target_owner in ("ismi", "subject") and m_lower in ("mother", "my mother", "mom", "my mom", "her mother"):
-            return True
+        # Allow generic mentions in primary subject's chat strictly matching target role
+        if target_owner in ("ismi", "subject"):
+            if any(r in target_role for r in ["father", "dad"]) and m_lower in ("father", "my father", "dad", "my dad", "her father", "my mother and father", "ayah", "bapak"):
+                return True
+            if any(r in target_role for r in ["mother", "mom"]) and m_lower in ("mother", "my mother", "mom", "my mom", "her mother", "my mother and father", "ibu"):
+                return True
+            if any(r in target_role for r in ["sister", "sis"]) and ("sister" in m_lower or "sis" in m_lower):
+                return True
+            if any(r in target_role for r in ["brother", "bro"]) and ("brother" in m_lower or "bro" in m_lower):
+                return True
+            if any(r in target_role for r in ["maid", "helper"]) and any(h in m_lower for h in ["maid", "helper", "becak", "driver"]):
+                return True
         return False
 
     # Default substring matching with word boundaries
@@ -95,100 +102,17 @@ def _match_candidate_mention(mention: str, entity_name: str, aliases: Set[str]) 
 
 
 def find_entity_threads(conn: sqlite3.Connection, chat_id: str, entity_name: str) -> List[Dict[str, Any]]:
-    """Find all threads associated with an entity name or alias, sorted chronologically."""
-    cur = conn.cursor()
-    aliases = _extract_clean_aliases(conn, chat_id, entity_name)
+    """Find all threads where an entity is present via full-archive System-1 scan, sorted chronologically."""
+    from .entity_profile_decider import map_entity_profile_system1
 
-    thread_ids = set()
-
-    # 1. Check thread_triage candidate_entities (parsed per candidate)
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")
-    if cur.fetchone()[0] > 0:
-        cur.execute(
-            "SELECT thread_id, candidate_entities FROM thread_triage WHERE chat_id = ? AND candidate_entities IS NOT NULL",
-            (chat_id,)
-        )
-        for tid, cand in cur.fetchall():
-            try:
-                cand_list = json.loads(cand)
-                if isinstance(cand_list, list):
-                    for c in cand_list:
-                        m = c.get("mention", "") if isinstance(c, dict) else str(c)
-                        if _match_candidate_mention(m, entity_name, aliases):
-                            thread_ids.add(tid)
-                            break
-            except Exception:
-                cand_lower = cand.lower()
-                for a in aliases:
-                    if re.search(r"\b" + re.escape(a.lower()) + r"\b", cand_lower):
-                        thread_ids.add(tid)
-                        break
-
-    # 2. Check inspected_threads entities_detected
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
-    if cur.fetchone()[0] > 0:
-        cur.execute(
-            "SELECT thread_id, entities_detected FROM inspected_threads WHERE chat_id = ? AND entities_detected IS NOT NULL",
-            (chat_id,)
-        )
-        for tid, ents in cur.fetchall():
-            ents_lower = ents.lower()
-            for a in aliases:
-                if re.search(r"\b" + re.escape(a.lower()) + r"\b", ents_lower):
-                    thread_ids.add(tid)
-                    break
-
-    # 3. Check chat_facts
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_facts';")
-    if cur.fetchone()[0] > 0:
-        cur.execute("""
-        SELECT DISTINCT fact_thread FROM chat_facts
-        WHERE chat_id = ? AND fact_thread IS NOT NULL AND (
-            lower(entity_name) = lower(?) OR lower(fact_text) LIKE ? OR lower(quote) LIKE ?
-        )
-        """, (chat_id, entity_name, f"%{entity_name.lower()}%", f"%{entity_name.lower()}%"))
-        for row in cur.fetchall():
-            if row[0]:
-                thread_ids.add(row[0])
-
-    # 4. Check if entity is a chat participant / interlocutor
-    cur.execute("""
-    SELECT DISTINCT thread_id FROM threads
-    WHERE chat_id = ? AND (lower(participants) LIKE ? OR lower(initiator) LIKE ?)
-    """, (chat_id, f"%{entity_name.lower().strip()}%", f"%{entity_name.lower().strip()}%"))
-    for row in cur.fetchall():
-        if row[0]:
-            thread_ids.add(row[0])
-
-    # 5. Check FTS for entity mentions in text
-    clean_q = "".join(c if c.isalnum() or c.isspace() else " " for c in entity_name).strip()
-    if clean_q:
-        fts_term = f'"{clean_q}"'
-        try:
-            cur.execute("""
-            SELECT DISTINCT thread_id FROM messages_fts
-            WHERE chat_id = ? AND messages_fts MATCH ?
-            LIMIT 100
-            """, (chat_id, fts_term))
-            for row in cur.fetchall():
-                if row[0]:
-                    thread_ids.add(row[0])
-        except Exception:
-            pass
-
-    # 6. Automated System-1 verification sweep with negative boundaries
-    if thread_ids:
-        try:
-            from .entity_decider import filter_candidate_threads_system1
-            decisions = filter_candidate_threads_system1(conn, chat_id, entity_name, list(thread_ids))
-            if decisions:
-                thread_ids = {tid for tid in thread_ids if decisions.get(tid, {}).get("is_present", True)}
-        except Exception:
-            pass
-
+    profile_map = map_entity_profile_system1(
+        conn, chat_id, entity_name, min_salience=0.0
+    )
+    thread_ids = [t["thread_id"] for t in profile_map.get("threads", [])]
     if not thread_ids:
         return []
 
+    cur = conn.cursor()
     placeholders = ",".join("?" for _ in thread_ids)
     sql = f"""
     SELECT thread_id, start_date, end_date, message_count, initiator
@@ -196,7 +120,7 @@ def find_entity_threads(conn: sqlite3.Connection, chat_id: str, entity_name: str
     WHERE chat_id = ? AND thread_id IN ({placeholders})
     ORDER BY start_date ASC
     """
-    cur.execute(sql, [chat_id] + list(thread_ids))
+    cur.execute(sql, [chat_id] + thread_ids)
     rows = cur.fetchall()
     return [
         {
@@ -249,6 +173,20 @@ def find_sphere_threads(conn: sqlite3.Connection, chat_id: str, sphere_letter: s
             if row[0]:
                 thread_ids.add(row[0])
 
+    # 4. From thread_triage (System-1 Multi-label Sphere Triage)
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")
+    if cur.fetchone()[0] > 0:
+        cur.execute("PRAGMA table_info(thread_triage)")
+        cols = {col[1] for col in cur.fetchall()}
+        if "covered_spheres" in cols:
+            cur.execute("""
+            SELECT thread_id FROM thread_triage
+            WHERE chat_id = ? AND covered_spheres IS NOT NULL AND upper(covered_spheres) LIKE ?
+            """, (chat_id, f"%{sphere_letter}%"))
+            for row in cur.fetchall():
+                if row[0]:
+                    thread_ids.add(row[0])
+
     if not thread_ids:
         return []
 
@@ -292,14 +230,14 @@ def build_shards_from_threads(threads: List[Dict[str, Any]], batch_size: int = 5
     return shards
 
 
-def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 5) -> Dict[str, Any]:
+def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 15) -> Dict[str, Any]:
     """Assess thread volume for an entity and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_entity_threads(conn, chat_id, entity_name)
     conn.close()
 
     total = len(threads)
-    is_split = total > (batch_size + 1)
+    is_split = total > batch_size
     shards = build_shards_from_threads(threads, batch_size=batch_size)
 
     return {
@@ -314,14 +252,14 @@ def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int =
     }
 
 
-def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 5) -> Dict[str, Any]:
+def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 15) -> Dict[str, Any]:
     """Assess thread volume for a life sphere and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_sphere_threads(conn, chat_id, sphere_letter)
     conn.close()
 
     total = len(threads)
-    is_split = total > (batch_size + 1)
+    is_split = total > batch_size
     shards = build_shards_from_threads(threads, batch_size=batch_size)
 
     return {

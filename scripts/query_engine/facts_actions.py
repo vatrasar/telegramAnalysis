@@ -16,7 +16,9 @@ from .facts_engine import (
     is_thread_inspected,
     print_inspected_threads,
     normalize_category_and_sphere,
+    export_chapter_evidence_package,
 )
+from .facts_export import export_facts_by_ids, parse_fact_ids_arg, print_scoped_facts_package
 
 
 def handle_facts_and_inspection_actions(
@@ -117,9 +119,26 @@ def handle_facts_and_inspection_actions(
             print("[!] Error: Please specify chat using -C <chat_id> for --record-fact.")
             sys.exit(1)
         summary = getattr(args, "fact_summary", None) or getattr(args, "findings", None)
-        quote = getattr(args, "quote", None) or getattr(args, "quotes", None)
-        if not summary or not quote:
-            print("[!] Error: --record-fact requires both --fact-summary (or --findings) and --quote (or --quotes).")
+        
+        quotes_input: List[Any] = []
+        raw_quotes = getattr(args, "quote", None) or getattr(args, "quotes", None)
+        if isinstance(raw_quotes, list):
+            quotes_input.extend(raw_quotes)
+        elif isinstance(raw_quotes, str) and raw_quotes.strip():
+            quotes_input.append(raw_quotes.strip())
+
+        raw_json_quotes = getattr(args, "quotes_json", None)
+        if raw_json_quotes:
+            try:
+                parsed_q = json.loads(raw_json_quotes)
+                if isinstance(parsed_q, list):
+                    quotes_input.extend(parsed_q)
+            except Exception as e:
+                print(f"[!] Error parsing --quotes-json: {e}")
+                sys.exit(1)
+
+        if not summary or not quotes_input:
+            print("[!] Error: --record-fact requires both --fact-summary (or --findings) and at least one --quote (or --quotes-json).")
             sys.exit(1)
 
         conn = sqlite3.connect(args.db)
@@ -127,7 +146,7 @@ def handle_facts_and_inspection_actions(
             conn=conn,
             chat_id=resolved_chat_id,
             fact_summary=summary,
-            verbatim_quote=quote,
+            quotes=quotes_input,
             category=getattr(args, "category", None),
             sphere_id=getattr(args, "sphere", None),
             thread_id=getattr(args, "fact_thread", None) or getattr(args, "thread_id", None),
@@ -135,14 +154,22 @@ def handle_facts_and_inspection_actions(
             target_agent=getattr(args, "target_agent", None),
             discovered_by=getattr(args, "discovered_by", None) or "agent",
             subject=getattr(args, "subject", None),
+            fact_id=getattr(args, "fact_id", None),
+            corroborate_with_system1=not getattr(args, "no_corroborate", False),
+            default_role=getattr(args, "quote_role", "core_evidence"),
         )
         conn.close()
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
-            print(f"\n[✓] Recorded Fact #{res['fact_id']} for chat {resolved_chat_id}.")
-            print(f"    Category: {res['category']} | Sphere: {res['sphere_id'] or 'None'} | Target: {res['target_agent']}")
-            print(f"    Summary: {res['fact_summary']}\n")
+            if res.get("status") == "corroborated":
+                print(f"\n[✓] Corroborated existing Fact #{res['fact_id']} for chat {resolved_chat_id}.")
+                print(f"    Summary: {res.get('fact_summary')}")
+                print(f"    Attached {res.get('quotes_added', 0)} new quotes to existing fact. Total input: {res.get('total_quotes_input', 0)}\n")
+            else:
+                print(f"\n[✓] Recorded new Fact #{res['fact_id']} for chat {resolved_chat_id} ({res.get('quotes_count', 1)} quotes).")
+                print(f"    Category: {res['category']} | Sphere: {res['sphere_id'] or 'None'} | Target: {res['target_agent']}")
+                print(f"    Summary: {res['fact_summary']}\n")
         return True
 
     # 5. Record batch facts: --record-facts-batch <file_or_string>
@@ -174,12 +201,45 @@ def handle_facts_and_inspection_actions(
             discovered_by=getattr(args, "discovered_by", None),
             default_thread_id=getattr(args, "fact_thread", None),
             default_subject=getattr(args, "subject", None),
+            corroborate_with_system1=not getattr(args, "no_corroborate", False),
         )
         conn.close()
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
+            if facts_list and res["recorded_count"] == 0:
+                sys.exit(1)
+        elif facts_list and res["recorded_count"] == 0:
+            print(
+                f"[!] Error: Recorded 0 of {len(facts_list)} facts into evidence repository for chat {resolved_chat_id}. "
+                "Each item requires 'summary' (or 'fact_summary') and 'quote' (or 'quotes').",
+                file=sys.stderr,
+            )
+            for s in res.get("skipped", []):
+                print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
+            sys.exit(1)
         else:
-            print(f"\n[✓] Recorded {res['recorded_count']} facts into evidence repository for chat {resolved_chat_id}.\n")
+            created_cnt = res.get("created_count", res["recorded_count"])
+            corrob_cnt = res.get("corroborated_count", 0)
+            print(
+                f"\n[✓] Processed {res['recorded_count']} fact(s) for chat {resolved_chat_id} "
+                f"({created_cnt} new, {corrob_cnt} corroborated)."
+            )
+            for f in res.get("facts", []):
+                if f.get("status") == "corroborated":
+                    print(
+                        f"    - Corroborated existing Fact #{f['fact_id']} "
+                        f"(+{f.get('quotes_added', 0)} quotes): {f.get('fact_summary', '')}"
+                    )
+                else:
+                    print(
+                        f"    - Recorded new Fact #{f['fact_id']} "
+                        f"({f.get('quotes_count', 1)} quotes): {f.get('fact_summary', '')}"
+                    )
+            if res.get("skipped_count", 0) > 0:
+                print(f"[!] Warning: Skipped {res['skipped_count']} invalid item(s):", file=sys.stderr)
+                for s in res.get("skipped", []):
+                    print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
+            print()
         return True
 
     # 6. Retrieve facts for specific sphere: --facts-for-sphere <sphere_or_category>
@@ -204,6 +264,25 @@ def handle_facts_and_inspection_actions(
             print_discovered_facts(facts, filter_label=lbl)
         return True
 
+    # 6b. Retrieve facts for specific thread: --facts-for-thread <thread_id>
+    if getattr(args, "facts_for_thread", None):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify chat using -C <chat_id> for --facts-for-thread.")
+            sys.exit(1)
+        conn = sqlite3.connect(args.db)
+        facts = get_discovered_facts(
+            conn=conn,
+            chat_id=resolved_chat_id,
+            thread_id=args.facts_for_thread,
+            subject=getattr(args, "subject", None),
+        )
+        conn.close()
+        if args.json:
+            print(json.dumps({"thread_id": args.facts_for_thread, "facts": facts}, indent=2, ensure_ascii=False))
+        else:
+            print_discovered_facts(facts, filter_label=f"Thread {args.facts_for_thread}")
+        return True
+
     # 7. View all discovered facts: --facts
     if getattr(args, "facts", False) or batch_config.get("facts", False):
         if not resolved_chat_id:
@@ -226,7 +305,49 @@ def handle_facts_and_inspection_actions(
             print_discovered_facts(facts, filter_label=f"Chat {resolved_chat_id}")
         return True
 
-    # 8. Index facts into vector store: --index-facts
+    # 7b. Export strictly scoped facts by IDs: --export-facts --fact-ids "1,4,12"
+    if getattr(args, "export_facts", False):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify chat using -C <chat_id> for --export-facts.")
+            sys.exit(1)
+        fids = parse_fact_ids_arg(getattr(args, "fact_ids", None))
+        if not fids:
+            print("[!] Error: Please provide --fact-ids '1,2,3' for --export-facts.")
+            sys.exit(1)
+        conn = sqlite3.connect(args.db)
+        res = export_facts_by_ids(conn=conn, chat_id=resolved_chat_id, fact_ids=fids)
+        conn.close()
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print_scoped_facts_package(res, label=f"SCOPED FACTS PACKAGE ({len(fids)} requested)")
+        return True
+
+    # 8. Export structured chapter evidence package: --export-chapter-evidence <chapter>
+    if getattr(args, "export_chapter_evidence", None):
+        if not resolved_chat_id:
+            print("[!] Error: Please specify chat using -C <chat_id> for --export-chapter-evidence.")
+            sys.exit(1)
+        fids = parse_fact_ids_arg(getattr(args, "fact_ids", None))
+        conn = sqlite3.connect(args.db)
+        if fids:
+            res = export_facts_by_ids(conn=conn, chat_id=resolved_chat_id, fact_ids=fids)
+            res["target_chapter"] = args.export_chapter_evidence
+        else:
+            res = export_chapter_evidence_package(
+                conn=conn,
+                chat_id=resolved_chat_id,
+                target_chapter=args.export_chapter_evidence,
+                sphere_id=getattr(args, "sphere", None)
+            )
+        conn.close()
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print_scoped_facts_package(res, label=f"CHAPTER EVIDENCE PACKAGE: '{args.export_chapter_evidence}'")
+        return True
+
+    # 9. Index facts into vector store: --index-facts
     if getattr(args, "index_facts", False):
         try:
             from vector_engine import index_facts

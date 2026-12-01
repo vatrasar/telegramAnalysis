@@ -10,7 +10,7 @@ def call_openrouter_summary(
     dialogue_text: str,
     model: str,
     api_key: str,
-    max_retries: int = 3
+    max_retries: int = 5
 ) -> str:
     """Generate a dense, factual 1-2 sentence summary of the dialogue thread."""
     url = "https://openrouter.ai/api/v1/chat/completions"
@@ -46,7 +46,7 @@ def call_openrouter_summary(
             return resp_data["choices"][0]["message"]["content"].strip()
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2 ** attempt)
+                time.sleep(3.0 * (attempt + 1))
                 continue
             err_msg = e.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"OpenRouter Summary API error {e.code}: {err_msg}")
@@ -137,18 +137,32 @@ def call_openrouter_extraction(
             try:
                 parsed = json.loads(content)
                 if isinstance(parsed, dict):
-                    if "structured_result" in parsed and isinstance(parsed["structured_result"], dict) and "people" in parsed["structured_result"]:
-                        parsed = parsed["structured_result"]["people"]
+                    sr = parsed.get("structured_result")
+                    if isinstance(sr, str):
+                        try:
+                            sr = json.loads(sr)
+                        except Exception:
+                            pass
+                    if isinstance(sr, dict) and "people" in sr:
+                        parsed = sr["people"]
+                    elif isinstance(sr, list) and sr:
+                        parsed = sr
                     elif "people" in parsed:
                         parsed = parsed["people"]
-                    elif "entities" in parsed:
+                    elif parsed.get("entities"):
                         parsed = parsed["entities"]
+                    elif isinstance(sr, dict):
+                        # Any list inside structured_result
+                        for val in sr.values():
+                            if isinstance(val, list):
+                                parsed = val
+                                break
                 return json.dumps(parsed, ensure_ascii=False)
             except Exception:
                 return json.dumps([{"mention": content[:80], "role": "unparsed"}], ensure_ascii=False)
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2 ** attempt)
+                time.sleep(3.0 * (attempt + 1))
                 continue
             err_msg = e.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"OpenRouter Extraction API error {e.code}: {err_msg}")

@@ -1,10 +1,14 @@
 """Inspection of individual threads, thread slices, and standalone messages."""
 
 import math
+import re
 import sqlite3
 from typing import List, Dict, Any, Optional
 
 from .formatters import format_message_text
+from .thread_resolver import resolve_canonical_thread_id
+from .inspected_threads import get_thread_audit_and_facts
+from .thread_locks import try_acquire_lock, wait_for_thread_lock
 
 
 def get_thread(
@@ -24,7 +28,11 @@ def get_thread(
     has_parent = "parent_thread_id" in cols
     parent_col = ", t.parent_thread_id" if has_parent else ", NULL"
 
-    target_thread_id = identifier
+    target_thread_id = resolve_canonical_thread_id(cur, identifier, chat_id)
+    if not target_thread_id:
+        conn.close()
+        return None
+
     cur.execute(f"""
     SELECT t.thread_id, t.chat_id, coalesce(c.chat_name, t.chat_id), t.anchor_message_id,
            t.start_date, t.end_date, t.message_count, t.participants, t.initiator, t.dialogue_text
@@ -34,30 +42,6 @@ def get_thread(
     WHERE t.thread_id = ?;
     """, (target_thread_id,))
     row = cur.fetchone()
-
-    if not row:
-        try:
-            msg_id = int(identifier)
-            sql = "SELECT thread_id, chat_id FROM messages WHERE id = ?"
-            p: List[Any] = [msg_id]
-            if chat_id:
-                sql += " AND chat_id = ?"
-                p.append(chat_id)
-            cur.execute(sql, p)
-            m_rows = cur.fetchall()
-            if m_rows:
-                target_thread_id = m_rows[0][0]
-                cur.execute(f"""
-                SELECT t.thread_id, t.chat_id, coalesce(c.chat_name, t.chat_id), t.anchor_message_id,
-                       t.start_date, t.end_date, t.message_count, t.participants, t.initiator, t.dialogue_text
-                       {parent_col}
-                FROM threads t
-                LEFT JOIN chats c ON t.chat_id = c.chat_id
-                WHERE t.thread_id = ?;
-                """, (target_thread_id,))
-                row = cur.fetchone()
-        except ValueError:
-            pass
 
     if not row:
         conn.close()
@@ -157,29 +141,7 @@ def get_thread(
             summary_short = trow[0]
             candidate_entities = trow[1]
 
-    audit_data = None
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
-    if cur.fetchone()[0] > 0:
-        cur.execute("""
-        SELECT inspected_by, stage, findings_summary, thematic_tags, covered_spheres, inspected_at,
-               coverage, entities_detected, unresolved_pronouns
-        FROM inspected_threads
-        WHERE chat_id = ? AND thread_id = ?;
-        """, (row[1], actual_tid))
-        arow = cur.fetchone()
-        if arow:
-            audit_data = {
-                "inspected_by": arow[0],
-                "stage": arow[1],
-                "findings_summary": arow[2] or "",
-                "thematic_tags": arow[3] or "",
-                "covered_spheres": arow[4] or "",
-                "inspected_at": arow[5],
-                "coverage": arow[6] or "full",
-                "entities_detected": arow[7] or "",
-                "unresolved_pronouns": arow[8] or "",
-            }
-
+    audit_data, compiled_facts = get_thread_audit_and_facts(conn, row[1], actual_tid)
     conn.close()
 
     start_d = thread_msgs[0]["date"] if (is_multi_part and thread_msgs) else row[4]
@@ -195,6 +157,8 @@ def get_thread(
         "summary_short": summary_short,
         "candidate_entities": candidate_entities,
         "audit": audit_data,
+        "facts": compiled_facts,
+        "db_path": db_path,
         "messages": thread_msgs,
         "start_date": start_d,
         "end_date": end_d,
@@ -210,20 +174,77 @@ def get_thread(
     }
 
 
+def _has_admissible_cache(t: Dict[str, Any]) -> bool:
+    """Return True only when SQLite holds verified facts or a real full audit (never quote-less query_reader or PARTIAL)."""
+    if t.get("facts"):
+        return True
+    aud = t.get("audit")
+    return bool(aud and (aud.get("coverage") or "").lower() == "full" and aud.get("inspected_by") != "query_reader")
+
+
+def _print_audit_section(aud: Dict[str, Any]) -> None:
+    cov = (aud.get("coverage") or "full").upper()
+    print("-" * 70)
+    print(f"ℹ️  THREAD AUDIT CACHE: Inspected by '{aud['inspected_by']}' (Coverage: {cov})")
+    print(f"   Date: {aud['inspected_at'][:16].replace('T', ' ')} | Stage: {aud['stage']}")
+    if aud.get("entities_detected"):
+        print(f"   👥 Identified Entities: {aud['entities_detected']}")
+    if aud.get("unresolved_pronouns"):
+        print(f"   ❓ Unresolved / 'he/she' Clues: {aud['unresolved_pronouns']}")
+    if aud.get("findings_summary"):
+        print(f"   📋 Audit Findings: {aud['findings_summary']}")
+    if aud.get("covered_spheres"):
+        print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
+
+
+def _print_facts_section(facts: List[Dict[str, Any]]) -> None:
+    print("-" * 70)
+    print(f"📌 VERIFIED EVIDENTIARY ANCHORS IN SQLITE ({len(facts)} recorded in DB):")
+    for f in facts:
+        sph = f" [Sphere {f['sphere_id']}]" if f.get("sphere_id") else ""
+        anchors = []
+        all_quotes = list(f.get("quotes", []))
+        if not all_quotes and f.get("verbatim_quote"):
+            all_quotes.append({"verbatim_quote": f["verbatim_quote"], "msg_id": f.get("anchor_msg_id")})
+        for q in all_quotes:
+            vq = q.get("verbatim_quote") or ""
+            m = re.search(r'\[#(\d+(?:-#\d+)?)\s*\|\s*(\d{4}-\d{2}-\d{2})\]', vq)
+            if m:
+                tag = f"[#{m.group(1)} | {m.group(2)}]"
+            elif q.get("msg_id") and q.get("timestamp"):
+                tag = f"[#{q['msg_id']} | {q['timestamp'][:10]}]"
+            elif q.get("msg_id"):
+                tag = f"[#{q['msg_id']}]"
+            else:
+                tag = ""
+            if tag and tag not in anchors:
+                anchors.append(tag)
+        anchors_str = " ".join(anchors) if anchors else (f"[#{f['anchor_msg_id']}]" if f.get("anchor_msg_id") else "")
+        print(f"   • Fact #{f['fact_id']}{sph} {anchors_str}: {f['fact_summary']}")
+
+
+def _print_cache_hit_banner(t: Dict[str, Any], waited: bool = False) -> None:
+    suffix = " (after waiting for concurrent auditor)" if waited else ""
+    if t.get("facts"):
+        print(f"💡 CACHE HIT{suffix}: Verified evidentiary anchors already registered in SQLite.")
+        print("   RULE: Cite anchor tags ([#ID | YYYY-MM-DD]) or Fact IDs directly — facts in DB are pre-verified.")
+    else:
+        print(f"💡 CACHE HIT{suffix}: Review the previous auditor's full findings above.")
+    print("   Notice on --force: Use --force ONLY for unmapped third-party entities or factual contradictions.")
+    print("=" * 70 + "\n")
+
+
 def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = False) -> None:
-    """Print ASCII transcript of a dialogue thread."""
+    """Print ASCII transcript of a dialogue thread (with single-flight SQLite read lease)."""
     print("\n" + "=" * 70)
     c_label = f" [Chat: {t.get('chat_name', t.get('chat_id'))}]" if t.get("chat_name") else ""
     chain_mode = t.get("chain_mode", "single")
     if chain_mode == "forward":
-        chain_desc = f" [FORWARD: {len(t['chain_thread_ids'])} parts to conversation end: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [FORWARD: {len(t['chain_thread_ids'])} parts to conversation end: {', '.join(t['chain_thread_ids'])}]")
     elif chain_mode == "backward":
-        chain_desc = f" [BACKWARD: {len(t['chain_thread_ids'])} parts from conversation start: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [BACKWARD: {len(t['chain_thread_ids'])} parts from conversation start: {', '.join(t['chain_thread_ids'])}]")
     elif chain_mode == "full":
-        chain_desc = f" [FULL CHAIN: {len(t['chain_thread_ids'])} parts: {', '.join(t['chain_thread_ids'])}]"
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{chain_desc}")
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [FULL CHAIN: {len(t['chain_thread_ids'])} parts: {', '.join(t['chain_thread_ids'])}]")
     else:
         print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}")
         if t.get("parent_thread_id"):
@@ -240,19 +261,9 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print(f"👥 Extracted Entities: {t['candidate_entities']}")
 
     if t.get("audit"):
-        aud = t["audit"]
-        cov = (aud.get("coverage") or "full").upper()
-        print("-" * 70)
-        print(f"ℹ️  THREAD AUDIT CACHE: Inspected by '{aud['inspected_by']}' (Coverage: {cov})")
-        print(f"   Date: {aud['inspected_at'][:16].replace('T', ' ')} | Stage: {aud['stage']}")
-        if aud.get("entities_detected"):
-            print(f"   👥 Identified Entities: {aud['entities_detected']}")
-        if aud.get("unresolved_pronouns"):
-            print(f"   ❓ Unresolved / 'he/she' Clues: {aud['unresolved_pronouns']}")
-        if aud.get("findings_summary"):
-            print(f"   📋 Audit Findings: {aud['findings_summary']}")
-        if aud.get("covered_spheres"):
-            print(f"   🌐 Covered Spheres: {aud['covered_spheres']}")
+        _print_audit_section(t["audit"])
+    if t.get("facts"):
+        _print_facts_section(t["facts"])
     print("=" * 70)
 
     if summary_only:
@@ -260,12 +271,30 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         print("=" * 70)
         return
 
-    if t.get("audit") and not force:
-        print("💡 CACHE HIT: Review the previous auditor's findings above.")
-        print("   If this answers your inquiry, you do NOT need to re-read the raw messages.")
-        print(f"   To view the full message transcript anyway, add: --force (or --force-full)")
-        print("=" * 70 + "\n")
+    if _has_admissible_cache(t) and not force:
+        _print_cache_hit_banner(t, waited=False)
         return
+
+    # Single-flight read lease: if another agent is reading this thread now, wait for its findings first
+    if not force and t.get("db_path") and t.get("chat_id") and t.get("thread_id"):
+        db_p, cid, tid = t["db_path"], t["chat_id"], t["thread_id"]
+        if not try_acquire_lock(db_p, cid, tid):
+            waited = wait_for_thread_lock(db_p, cid, tid)
+            try:
+                conn = sqlite3.connect(db_p, timeout=15.0)
+                t["audit"], t["facts"] = get_thread_audit_and_facts(conn, cid, tid)
+                conn.close()
+            except sqlite3.Error:
+                pass
+            if _has_admissible_cache(t):
+                if t.get("audit"):
+                    _print_audit_section(t["audit"])
+                if t.get("facts"):
+                    _print_facts_section(t["facts"])
+                print("=" * 70)
+                _print_cache_hit_banner(t, waited=waited)
+                return
+            try_acquire_lock(db_p, cid, tid)
 
     if t.get("messages"):
         if t.get("anchor_message"):

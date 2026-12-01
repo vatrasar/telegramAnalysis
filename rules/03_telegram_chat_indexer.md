@@ -2,119 +2,73 @@
 trigger: always_on
 ---
 
-# Analytical CLI Engine & Database Query Protocol
+# Analytical CLI Engine & Search/Q&A Query Reference
 
-These rules govern database querying, CLI exploration tools, diagnostic radars, and retrieval capabilities used during conversation analysis.
+Syntax: `[SCOPE: REQUIRE x !FORBID y]`. All queries run via `python3 project/scripts/query_chat.py --db chat.db -C "<chat_id>"`.
 
----
+## 1. Context Protection & Truncation Guard
+- [RAW-JSON: !FORBID loading raw Telegram JSON exports (>1,000 msgs) into context; if `chat.db` missing, activate `chat-data-ingestion` skill]
+- [TRUNCATION-GUARD: CLI display truncates messages >`1,500` chars (`[⚠️ WIADOMOŚĆ UCIĘTA: ...]`); inspect full text via `query_chat.py -m <msg_id> --part <N>` or `--all`]
 
-## 1. Zero-Context-Pollution & Database Location Standard
+## 2. Search & Context Inspection Matrix (`query_chat.py`)
 
-1. **Context Protection Mandate:** NEVER load raw chat files (>1,000 messages) directly into context. All exploration operates via CLI queries against analytical SQLite databases.
-2. **Standard Database Location:** Workspace root: `chat.db` (or `data/chat.db`).
-3. **One-Off Database Setup:** For initial ingestion (`db_builder.py`), database rebuilding, and vector index generation (`vector_indexer.py --index`), activate the `chat-data-ingestion` skill.
-
----
-
-## 2. Qualitative Retrieval: Semantic Vector Search vs. Lexical FTS5
-
-- **Semantic Vector Search (`--semantic`):** **MANDATORY primary discovery engine** for all psychological, political, financial (saving habits, frugality), relational, and attitudinal probing. Chat participants never use clinical or academic terminology (e.g. they discuss road taxes, inflation, or OLX bargains, not "political doctrine" or "frugality strategy"). Vector embeddings capture underlying intent, emotional tone, and behavioral posture regardless of exact phrasing.
-- **Lexical FTS5 Search (`-s` / `-st`):** Reserved strictly for **concrete named entities and biographical trivia** (names of people, employers, universities, cities, specific devices, dates).
-- **Batch Multi-Concept Search:** Probe multiple concepts in a single CLI call:
-  ```bash
-  python3 project/scripts/query_chat.py \
-    --semantic "political opinions, voting, taxes, government policies" \
-    --semantic "saving money, frugal habits, buying second-hand, guilt when spending" \
-    --semantic "fear of commitment, deflecting intimacy with humor, emotional avoidance"
-  ```
-
----
-
-## 3. Daily Driver Analytical CLI Matrix (`query_chat.py`)
-
-Execute all analysis via `python3 project/scripts/query_chat.py --db chat.db`:
-
-### 3.1 Qualitative Search & Context Inspection (Primary Evidence Tools)
+### 2.1 Qualitative Search & Context Verification
 ```bash
-# Semantic Vector Search (MANDATORY for attitudes, psychology, worldview, saving, defenses):
-python3 project/scripts/query_chat.py --semantic "political opinions, voting, government policies, civic duty"
-python3 project/scripts/query_chat.py --semantic "saving money, frugal habits, buying second-hand, guilt when spending"
-python3 project/scripts/query_chat.py --semantic "fear of commitment, deflecting intimacy with humor, emotional avoidance"
+# Pre-verified facts & semantic thread search (with chunk-level #start-#end snippets):
+python3 project/scripts/query_chat.py -C "<chat_id>" --semantic-facts "<question>"
+python3 project/scripts/query_chat.py -C "<chat_id>" --semantic "<concept or question>" -n 10
+python3 project/scripts/query_chat.py -C "<chat_id>" --facts-for-thread <thread_id>
 
-# Lexical FTS5 Search (Reserved for concrete named entities and biographical nouns):
-python3 project/scripts/query_chat.py -s "keyword1 OR keyword2" -s "must_have"
-python3 project/scripts/query_chat.py -s "keyword" -S "<SenderName>"
-python3 project/scripts/query_chat.py -st "topic keyword"
+# Lexical FTS5 search (exact nouns, handles, numbers, dates, sender filter):
+python3 project/scripts/query_chat.py -C "<chat_id>" -s "keyword1 OR keyword2" -S "<SenderName>" -n 10
+python3 project/scripts/query_chat.py -C "<chat_id>" -st "topic keyword"
 
-# Context Verification (Mandatory N-5 ... N+5 Audit):
-python3 project/scripts/query_chat.py --around <msg_id> -n 5      # Chronological window across thread lines
-python3 project/scripts/query_chat.py -t <thread_id_or_msg_id>    # Full dialogue thread transcript
-python3 project/scripts/query_chat.py -c <msg_id>                 # Vertical parent quote & reply tree
-python3 project/scripts/query_chat.py -f <msg_id> -n 10 -w 5      # In-thread window with preceding turns
+# Multi-thread snippet reconnaissance (Scaledown extraction + windowed turns):
+python3 project/scripts/query_chat.py -C "<chat_id>" -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
 
-# Dedicated Long Message Inspection (Avoids context truncation):
-python3 project/scripts/query_chat.py -m <msg_id> --part 1        # Paginated viewing
-python3 project/scripts/query_chat.py -m <msg_id> --all           # Complete uninterrupted text
-python3 project/scripts/query_chat.py --stats -s "keyword" --json # Machine-readable JSON output
+# Context verification (N-5 ... N+5 & directional thread navigation):
+python3 project/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id>          # Partition (respects cache)
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --forward  # Forward to resolution
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --backward # Backward to origin
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --full     # All partitions
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --force    # Only per rule 01
+python3 project/scripts/query_chat.py -C "<chat_id>" -t <thread_id> -so        # Summary + candidates only
+python3 project/scripts/query_chat.py -C "<chat_id>" -c <msg_id>              # Vertical reply tree
+python3 project/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --part 1     # Paginated long msg
+python3 project/scripts/query_chat.py -C "<chat_id>" -m <msg_id> --all        # Full long msg
 ```
 
-### 3.2 Quantitative Relational Mining & Time Metrics
+### 2.2 Quantitative Relational & Timeline Metrics
 ```bash
-# Global baselines & dyadic breakdown:
-python3 project/scripts/query_chat.py --stats
-python3 project/scripts/query_chat.py -C "<chat_id>" --stats --gaps
-
-# Silence gaps & tiered initiative tracking (1-3d, 3-7d, 1-2w, 2-4w, 1-3m, >3m):
-python3 project/scripts/query_chat.py --gaps
-python3 project/scripts/query_chat.py -C "<chat_id>" --gaps
-# Filter for prolonged silence gaps (e.g. >= 7 days or >= 30 days):
+python3 project/scripts/query_chat.py -C "<chat_id>" --stats
 python3 project/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 7
-python3 project/scripts/query_chat.py -C "<chat_id>" --gaps --min-days 30
-
-# Longitudinal density & crisis spike detection:
-python3 project/scripts/query_chat.py --timeline
-python3 project/scripts/query_chat.py --burning-days
+python3 project/scripts/query_chat.py -C "<chat_id>" --timeline
+python3 project/scripts/query_chat.py -C "<chat_id>" --burning-days
 ```
 
-### 3.3 Diagnostic Salience Radars (System-1 Triage)
+### 2.3 Diagnostic Salience Radars (System-1 Triage)
 ```bash
-python3 project/scripts/query_chat.py --anomalies-only   # Interlocutor shock, call-outs, friction
-python3 project/scripts/query_chat.py --emotional-peaks  # Intense sadness, joy, rage
-python3 project/scripts/query_chat.py --advice-seeking   # Existential dilemmas, intimate confessions
-python3 project/scripts/query_chat.py --triaged-threads --limit 25  # Top scored salience threads
-python3 project/scripts/query_chat.py --triage-status   # Summary of radar hits
+python3 project/scripts/query_chat.py -C "<chat_id>" --anomalies-only
+python3 project/scripts/query_chat.py -C "<chat_id>" --emotional-peaks
+python3 project/scripts/query_chat.py -C "<chat_id>" --advice-seeking
+python3 project/scripts/query_chat.py -C "<chat_id>" --triaged-threads --limit 25
+python3 project/scripts/query_chat.py -C "<chat_id>" --triage-status
 ```
 
-### 3.4 Entity Disambiguation & Role Cardinality
+### 2.4 Entity Grounding, Staging & Sharding
 ```bash
-# Inspect registered entities and role descriptors:
+python3 project/scripts/query_chat.py -C "<chat_id>" --entity-briefs
 python3 project/scripts/query_chat.py -C "<chat_id>" --entities
 python3 project/scripts/query_chat.py -C "<chat_id>" --descriptors
-
-# Lazy On-Demand Cardinality Audit (K=1 vs K>=2):
 python3 project/scripts/query_chat.py -C "<chat_id>" --audit-descriptor "<role_or_descriptor>"
-
-# Register verified third-party entity:
-python3 project/scripts/query_chat.py -C "<chat_id>" --register-entity "<Name>" --role "<Role>" --desc "<Notes>"
+python3 project/scripts/query_chat.py -C "<chat_id>" --triage-candidates-system1
+python3 project/scripts/query_chat.py -C "<chat_id>" --suggest-clusters --json
+python3 project/scripts/query_chat.py -C "<chat_id>" --pending-entities
+python3 project/scripts/query_chat.py -C "<chat_id>" --resolve-entities-batch '<json_array>'
+python3 project/scripts/query_chat.py -C "<chat_id>" --conflation-audit
+python3 project/scripts/query_chat.py -C "<chat_id>" --auto-triage-conflation
+python3 project/scripts/query_chat.py -C "<chat_id>" --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
+python3 project/scripts/query_chat.py -C "<chat_id>" --check-watchdog-gate
+python3 project/scripts/query_chat.py -C "<chat_id>" --shard-entity "<Name>" --batch-size 15
 ```
-
-### 3.5 Investigation Checklists & Progress Gates
-```bash
-# Life Spheres Status (tracks resolution progress and semantic vector probe coverage):
-python3 project/scripts/query_chat.py -C "<chat_id>" --checklist
-python3 project/scripts/checklist.py -C "<chat_id>" --status
-
-# Thread Forensic Checklist (Next pending thread to audit):
-python3 project/scripts/query_chat.py -C "<chat_id>" --next-thread
-python3 project/scripts/thread_checklist.py -C "<chat_id>" --status
-```
-
----
-
-## 4. Per-Message Context Protection Guard
-
-- All CLI display functions enforce a per-message truncation limit of **1,500 characters**.
-- Messages exceeding 1,500 characters display a truncation notice:
-  `[⚠️ WIADOMOŚĆ UCIĘTA: Wyświetlono 1497 z 3059 znaków (Część 1/3)]`
-- To safely inspect long messages without context pollution, execute:
-  `python3 project/scripts/query_chat.py -m <msg_id> --part <N>` (or `--all`).

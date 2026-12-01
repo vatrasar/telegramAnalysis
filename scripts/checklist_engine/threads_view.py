@@ -44,6 +44,7 @@ def print_thread_status(stats: Dict[str, Any]):
         "radar_1_anomalies": "⚡ Radar 1: Behavioral Anomalies & Interlocutor Shock",
         "radar_2_peak": "🎭 Radar 2: Acute Emotional Peaks (Grief, Euphoria, Rage)",
         "radar_3_advice_seeking": "💡 Radar 3: Confessions & Intimate Advice Dilemmas",
+        "radar_4_stance_or_preference": "⚖️ Radar 4: Personal Stances, Life Creeds & Quirks",
         "other_salient": "🌟 Other High-Salience Triaged Threads (Score >= 2.0)",
         "intensive_discussion": "📚 Top Substantive & Intensive Discussions"
     }
@@ -75,12 +76,13 @@ def print_thread_status(stats: Dict[str, Any]):
 
 def print_next_thread(conn: sqlite3.Connection, chat_id: str):
     """Fetch and print the next pending thread with metadata and instructions."""
+    import re
     cur = conn.cursor()
     cur.execute("""
     SELECT t.thread_id, t.chat_id, t.start_date, t.end_date, t.message_count,
            t.participants, t.initiator, t.dialogue_text,
            tac.radar_sources, tac.salience_score, tac.primary_category,
-           tac.status
+           tac.status, coalesce(tac.key_quotes, ''), coalesce(tac.notes, '')
     FROM thread_audit_checklist tac
     JOIN threads t ON tac.thread_id = t.thread_id
     WHERE tac.chat_id = ? AND tac.status = 'pending'
@@ -103,6 +105,8 @@ def print_next_thread(conn: sqlite3.Connection, chat_id: str):
     radars = row[8]
     score = row[9]
     cat = row[10]
+    spotter_quote = row[12]
+    spotter_notes = row[13]
 
     preview = dialogue[:1200]
     if len(dialogue) > 1200:
@@ -115,6 +119,13 @@ def print_next_thread(conn: sqlite3.Connection, chat_id: str):
     print(f"  • Participants:  {parts} (Initiator: {init})")
     print(f"  • Volume:        {msgs} messages | Salience Score: {score:.2f} | Category: {cat}")
     print(f"  • Radar Flags:   {radars}")
+    if spotter_quote:
+        print(f"  • 🎯 Spotter Quote: {spotter_quote}")
+        m_match = re.search(r"\[#(\d+)\]", spotter_quote)
+        if m_match:
+            print(f"  👉 SNIPER COMMAND:  python3 project/scripts/query_chat.py -C {chat_id} --around {m_match.group(1)} -n 4")
+    elif spotter_notes and "Spotter" in spotter_notes:
+        print(f"  • 🎯 Spotter Note:  {spotter_notes}")
     print("-" * 80)
     print("📜 DIALOGUE TRANSCRIPT PREVIEW:")
     print("-" * 80)
@@ -143,6 +154,8 @@ def print_delta_manifest(manifest: List[Dict[str, Any]], chat_id: str):
     for i, m in enumerate(manifest, 1):
         print(f"[{i:03d}] Thread {m['thread_id']} | Date: {m['date']} | Msgs: {m['messages']} | Score: {m['salience_score']:.1f} | Radars: {m['radar_sources']}")
         print(f"      Summary:  {m['summary']}")
+        if m.get('key_quotes'):
+            print(f"      🎯 Spotter Target: {m['key_quotes']}")
         if m['candidate_entities'] and m['candidate_entities'] != "[]":
             print(f"      Entities: {m['candidate_entities']}")
         print(f"      Snippet:  \"{m['sample_snippet'][:120]}...\"\n")
@@ -260,4 +273,33 @@ def print_evidence_catalog(conn: sqlite3.Connection, chat_id: str):
                     tags_set.add(t)
         tags_str = ", ".join(sorted(tags_set)[:8]) if tags_set else "no specific tags"
         print(f"  • Category: {cat:<22} | Threads: {count:>2} | Associated Tags: {tags_str}")
+    print("=" * 80)
+
+
+def print_evidence_for_target(items: List[Dict[str, Any]], target: str) -> None:
+    """Print evidence items routed to a specific target agent or chapter."""
+    print("=" * 80)
+    print(f"🎯 TARGETED EVIDENCE FOR: '{target}' ({len(items)} ITEMS)")
+    print("=" * 80)
+    if not items:
+        print(f"  No evidence items routed to '{target}'. Check general evidence catalog.")
+        print("=" * 80)
+        return
+
+    for i, e in enumerate(items, 1):
+        target_info = []
+        if e.get("target_agent"):
+            target_info.append(f"Agent: {e['target_agent']}")
+        if e.get("target_chapter"):
+            target_info.append(f"Chapter: {e['target_chapter']}")
+        tag_str = f" | {', '.join(target_info)}" if target_info else ""
+
+        print(f"[{i:02d}] Thread `{e['thread_id']}` | Date: {e['date']} | Category: {e['category']}{tag_str}")
+        if e['findings']:
+            print(f"     Findings: {e['findings']}")
+        if e['quotes']:
+            print(f"     Quotes:   {e['quotes']}")
+        if e['notes']:
+            print(f"     Notes:    {e['notes']}")
+        print()
     print("=" * 80)
