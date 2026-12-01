@@ -94,7 +94,7 @@ def resolve_redundant_threads(
     if not row:
         print("\n[!] FRAUD / WORKFLOW VIOLATION: Cannot resolve redundant threads before exporting delta manifest!", file=sys.stderr)
         print("    You must first export the manifest for subagent review:", file=sys.stderr)
-        print(f"      python3 project/scripts/thread_checklist.py -C {chat_id} --export-delta-manifest", file=sys.stderr)
+        print(f"      python3 .agents/scripts/thread_checklist.py -C {chat_id} --export-delta-manifest", file=sys.stderr)
         sys.exit(1)
 
     clean_reason = reason.strip() if reason else ""

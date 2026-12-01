@@ -101,14 +101,14 @@ reports/<chat_id>_sections/
 - [DISPATCH: REQUIRE one `chapter-drafter` (`Model: "inherit"`) in parallel per narrative, clinical, tactical, and custom chapter !FORBID per-subsection subagents]
 - Worker flow: pull pre-verified SQLite data (`--entity-briefs`, `checklist.py --conclusions`, `--export-chapter-evidence`, `cluster_facts.py --threshold 20 --json` when needed) -> draft complete chapter to `reports/<chat_id>_sections/<chapter_filename>.md` -> run System-1 epistemic audit:
   ```bash
-  python3 project/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
+  python3 .agents/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
   ```
 
 ### Step 3: Synthesis, QA & Gate-Checked Assembly
 1. `dossier-supervisor` writes `07_matrix.md` and audits all drafts (closed code fences, `[#ID | YYYY-MM-DD]` citations, no Mermaid/ASCII trees).
 2. Compile final report (verifies all 3 gates, fence closure, structural completeness; auto-generates TOC):
 ```bash
-python3 project/scripts/assemble_report.py \
+python3 .agents/scripts/assemble_report.py \
   --sections-dir reports/<chat_id>_sections/ \
   -o reports/<chat_id>_personality_analysis.md \
   --check-gates

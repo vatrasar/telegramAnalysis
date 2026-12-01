@@ -20,7 +20,7 @@ Role: shard auditor for **Entity Deep Profiler**; turn-by-turn audit of an assig
 ### 1.2 Snippet-First & Auto-Escalation
 1. Inspect snippets first:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --mentions "<clean_entity_aliases>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_id> --mentions "<clean_entity_aliases>"
    ```
 2. [AUTO-ESCALATION: thread density >50% or <=20 messages => `-ts` outputs full thread (`⚡ SAFEGUARD AUTO-ESCALATION`) !FORBID re-querying with `-t`]
 3. [STOP-CRITERION: snippet shows routine chores (food, eating, sleeping, bedtime, tea, travel logistics) or trivial passing greetings without emotional charge => log minor factual anchors, move to next thread !FORBID escalating to `-t`]

@@ -25,23 +25,23 @@ The Main Coordinator executes the following CLI tools during session execution:
 To protect the Main Coordinator's primary context, macro-relational metrics (`--stats --gaps --timeline --burning-days`) are delegated to `interlocutor-dyad-profiler` in Step B.2, and salience radar sweeps / deep inspections are executed by subagents in Steps B.2–B.4. The Coordinator executes only:
 ```bash
 # Verify database presence and System-1 triage status:
-python3 project/scripts/query_chat.py -C "<chat_id>" --triage-status
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --triage-status
 
 # Scaledown batch enrichment (candidate entity extraction & short summaries for anomaly threads):
-python3 project/scripts/triage_threads.py -C "<chat_id>" --enrich
+python3 .agents/scripts/triage_threads.py -C "<chat_id>" --enrich
 ```
 
 ### 2.3 Step B.5: Programmatic Hard-Stop Gates & Fact Blackboard Inspection
 ```bash
 # Mandatory Triple Hard-Stop Gate Verification (must all exit 0 before Step B.6):
-python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
-python3 project/scripts/thread_checklist.py --check -C <chat_id> [--subject "<name>"]
-python3 project/scripts/checklist.py --check -C <chat_id> [--subject "<name>"]
+python3 .agents/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
+python3 .agents/scripts/thread_checklist.py --check -C <chat_id> [--subject "<name>"]
+python3 .agents/scripts/checklist.py --check -C <chat_id> [--subject "<name>"]
 
 # Fact Blackboard & Cast of Characters Inspection (require -C <chat_id> in multi-chat DBs; -C all for read-only cross-chat):
-python3 project/scripts/query_chat.py -C "<chat_id>" --entities
-python3 project/scripts/query_chat.py -C "<chat_id>" --descriptors
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entities
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --descriptors
 
 # Review Proposed Dynamic Custom Sections:
-python3 project/scripts/thread_checklist.py -C <chat_id> [--subject "<name>"] --list-custom-sections
+python3 .agents/scripts/thread_checklist.py -C <chat_id> [--subject "<name>"] --list-custom-sections
 ```

@@ -269,7 +269,7 @@ def discover_subject_chats(subject: str) -> List[str]:
 
 t_s = time.monotonic()
 phase(f"⚙️ Stage 0 · Pre-Flight & Database Discovery (mode={MODE})")
-pf = run_cli(["python3", "project/scripts/setup_config.py"], check=False)
+pf = run_cli(["python3", ".agents/scripts/setup_config.py"], check=False)
 if pf.returncode != 0:
     log(f"❌ Pre-flight config check FAILED (rc={pf.returncode})")
     raise RuntimeError(f"Pre-flight failed (rc={pf.returncode}):\n{pf.stdout}\n{pf.stderr}")
@@ -339,11 +339,11 @@ if MODE != "atena":
     triaged_cnt = db_count("thread_triage", "chat_id = ?", (CHAT_ID,))
     if triaged_cnt < thread_cnt:
         log(f"▸ Running System-1 triage ({triaged_cnt}/{thread_cnt} threads already triaged)...")
-        run_cli(["python3", "project/scripts/triage_threads.py", "-C", CHAT_ID])
+        run_cli(["python3", ".agents/scripts/triage_threads.py", "-C", CHAT_ID])
     else:
         log(f"▸ System-1 triage already complete ({triaged_cnt}/{thread_cnt} threads) — skipping")
     log("▸ Running Scaledown SLM enrichment (`--enrich`)...")
-    run_cli(["python3", "project/scripts/triage_threads.py", "-C", CHAT_ID, "--enrich"])
+    run_cli(["python3", ".agents/scripts/triage_threads.py", "-C", CHAT_ID, "--enrich"])
     log(f"✅ Stage 1 complete · {db_count('thread_triage', 'chat_id = ?', (CHAT_ID,))}/{thread_cnt} threads triaged & enriched [{fmt_time(t_s)}]")
 
     # =============================================================================
@@ -352,8 +352,8 @@ if MODE != "atena":
     t_s = time.monotonic()
     phase("👥 Stage 2 · Entity Discovery, Reconciliation & Profiling")
     log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
-    run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
-    cl_res = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "15", "--json"], check=False)
+    run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
+    cl_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "15", "--json"], check=False)
     clusters: List[Dict[str, Any]] = []
     high_risks: List[Any] = []
     if cl_res.returncode == 0 and cl_res.stdout.strip():
@@ -447,11 +447,11 @@ if MODE != "atena":
     log(f"▸ Wave 2: profiling Interlocutor Dyad + {len(bnames)} third-party batch(es) {bnames if bnames else ''}")
     await run_batched(wave2_tasks, lambda t: t)
 
-    gate1 = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
+    gate1 = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
     if gate1.returncode != 0:
         log("⚠️ Gate #1 not clear on first pass — running reconciler retry...")
         await run_entity_reconciliation("stage2_retry")
-        run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
+        run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
     log(f"✅ Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} facts [{fmt_time(t_s)}]")
 
     # =============================================================================
@@ -459,7 +459,7 @@ if MODE != "atena":
     # =============================================================================
     t_s = time.monotonic()
     phase("🧭 Stage 3 · 50 Life Spheres Investigation (A–F)")
-    run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
+    run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
     log("▸ Launching 6 parallel Life Sphere investigators (A–F)...")
 
 
@@ -474,7 +474,7 @@ if MODE != "atena":
         )
         prompt = (
             f"Investigate Life Sphere `{letter}` ({title}) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            f"1. Pull sphere criteria via `python3 project/scripts/checklist.py -C {CHAT_ID}{SUBJ_CLI_STR} --list --sphere {letter} --detailed`, then `--facts-for-sphere {letter}{SUBJ_CLI_STR}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
+            f"1. Pull sphere criteria via `python3 .agents/scripts/checklist.py -C {CHAT_ID}{SUBJ_CLI_STR} --list --sphere {letter} --detailed`, then `--facts-for-sphere {letter}{SUBJ_CLI_STR}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
             f"2. Audit assigned threads via `-ts <tids> --sphere {letter}` (adaptive scaling U<=20 vs U>20).\n"
             f"3. Stage any unmapped third parties via `--stage-entity`; persist atomic facts via `--record-facts-batch{SUBJ_CLI_STR}`; update `checklist.py -C {CHAT_ID}{SUBJ_CLI_STR}` (`completed` or `--batch-update ... --set-status no_data`).\n"
             + draft_step
@@ -485,7 +485,7 @@ if MODE != "atena":
 
     await parallel(SPHERES, make_sphere_agent)
 
-    gate2 = run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=False)
+    gate2 = run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=False)
     if gate2.returncode != 0:
         pending_spheres = {
             r[0] for r in db_query(
@@ -496,14 +496,14 @@ if MODE != "atena":
         log(f"⚠️ Gate #2 retry — incomplete spheres: {', '.join(sorted(pending_spheres))}")
         retry_list = [sp for sp in SPHERES if sp[0] in pending_spheres]
         await parallel(retry_list, make_sphere_agent)
-        run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
+        run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
     comp_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'completed'", (SCOPED_CHAT_ID,))
     nodata_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'no_data'", (SCOPED_CHAT_ID,))
     log(f"✅ Gate #2 PASSED · 50/50 criteria ({comp_cnt} with evidence · {nodata_cnt} no_data) · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} total facts [{fmt_time(t_s)}]")
 
     log("▸ Refreshing Subject Master Brief (post-Stage 3 synthesis via scaledown/summarize)...")
     sb3 = run_cli(
-        ["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--refresh-subject-brief", "--stage", "post_stage3", "--brief-mode", "profiling"],
+        ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--refresh-subject-brief", "--stage", "post_stage3", "--brief-mode", "profiling"],
         check=False,
     )
     log(sb3.stdout.strip().splitlines()[-1] if sb3.returncode == 0 and sb3.stdout.strip() else "⚠️ Subject Master Brief post_stage3 refresh skipped/non-zero")
@@ -513,9 +513,9 @@ if MODE != "atena":
     # =============================================================================
     t_s = time.monotonic()
     phase("🔎 Stage 4 · Thread Delta Audit & Evidence Curation")
-    run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
+    run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
     log("▸ Running System-1 delta triage (`--auto-triage-delta`)...")
-    run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--auto-triage-delta"])
+    run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--auto-triage-delta"])
 
     novel_threads = [
         r[0] for r in db_query(
@@ -555,7 +555,7 @@ if MODE != "atena":
             type_name="evidence-curator",
         )
 
-    run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
+    run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
     log(f"✅ Gate #3 PASSED · all {total_delta} delta thread(s) resolved [{fmt_time(t_s)}]")
 
     # =============================================================================
@@ -564,7 +564,7 @@ if MODE != "atena":
     t_s = time.monotonic()
     phase("🛡️ Stage 5 · Triple Hard-Stop Gate & Late-Discovery Reconciliation")
     late_pending = db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
-    wd_check = run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
+    wd_check = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
 
     if late_pending > 0 or wd_check.returncode != 0:
         log(f"🔔 Late-Discovery Reconciliation triggered ({late_pending} newly staged entity/entities from Stages 3–4)")
@@ -576,9 +576,9 @@ if MODE != "atena":
     else:
         log("▸ No late-staged entities — skipping reconciliation")
 
-    run_cli(["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
-    run_cli(["python3", "project/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
-    run_cli(["python3", "project/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
+    run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
+    run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
+    run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
 
     custom_sections = []
     try:
@@ -596,7 +596,7 @@ if MODE != "atena":
 
     log("▸ Refreshing Subject Master Brief (pre-Stage 6 synthesis via scaledown/summarize)...")
     sb6 = run_cli(
-        ["python3", "project/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--refresh-subject-brief", "--stage", "pre_stage6", "--brief-mode", "profiling"],
+        ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--refresh-subject-brief", "--stage", "pre_stage6", "--brief-mode", "profiling"],
         check=False,
     )
     log(sb6.stdout.strip().splitlines()[-1] if sb6.returncode == 0 and sb6.stdout.strip() else "⚠️ Subject Master Brief pre_stage6 refresh skipped/non-zero")
@@ -624,9 +624,9 @@ else:
         phase(f"🦉 Atena Pre-Synthesis · Gate Verification & Cross-Chat Consolidation ({len(SUBJECT_CHATS)} chat(s))")
         for cid in SUBJECT_CHATS:
             s_cli = ["--subject", SUBJECT] if SUBJECT and SUBJECT.strip() else []
-            run_cli(["python3", "project/scripts/query_chat.py", "-C", cid, "--check-watchdog-gate"], check=True)
-            run_cli(["python3", "project/scripts/checklist.py", "-C", cid, *s_cli, "--check"], check=True)
-            run_cli(["python3", "project/scripts/thread_checklist.py", "-C", cid, *s_cli, "--check"], check=True)
+            run_cli(["python3", ".agents/scripts/query_chat.py", "-C", cid, "--check-watchdog-gate"], check=True)
+            run_cli(["python3", ".agents/scripts/checklist.py", "-C", cid, *s_cli, "--check"], check=True)
+            run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", cid, *s_cli, "--check"], check=True)
         log(f"✅ All investigative gates verified across {len(SUBJECT_CHATS)} chat(s)")
 
         if MULTI_CHAT:
@@ -634,9 +634,9 @@ else:
             await tracked_agent(
                 "atena_reconcile",
                 f"Execute Cross-Chat Subject Entity Reconciliation for Subject `{SUBJECT}` across chats {SUBJECT_CHATS}.\n"
-                f"1. Run `python3 project/scripts/query_chat.py -C all --subject \"{SUBJECT}\" --entity-briefs --json`.\n"
+                f"1. Run `python3 .agents/scripts/query_chat.py -C all --subject \"{SUBJECT}\" --entity-briefs --json`.\n"
                 "2. Identify duplicate third-party entities appearing across multiple chats (same person, different chat_id/entity_id).\n"
-                "3. Persist merges via `python3 project/scripts/query_chat.py -C all --subject \"" + SUBJECT + "\" --merge-subject-entities '[{\"canonical_chat_id\":\"...\",\"canonical_entity_id\":\"...\",\"merged_chat_id\":\"...\",\"merged_entity_id\":\"...\",\"reason\":\"...\"}]'` (skip if zero duplicates).\n"
+                "3. Persist merges via `python3 .agents/scripts/query_chat.py -C all --subject \"" + SUBJECT + "\" --merge-subject-entities '[{\"canonical_chat_id\":\"...\",\"canonical_entity_id\":\"...\",\"merged_chat_id\":\"...\",\"merged_entity_id\":\"...\",\"reason\":\"...\"}]'` (skip if zero duplicates).\n"
                 "Return compact JSON receipt.",
                 RECEIPT_SCHEMA,
                 role=f"Cross-Chat Entity Reconciler ({SUBJECT})",
@@ -644,7 +644,7 @@ else:
             )
             log("▸ Refreshing unified Subject Master Brief across all subject chats...")
             sb_all = run_cli(
-                ["python3", "project/scripts/query_chat.py", "-C", "all", *SUBJ_CLI, "--refresh-subject-brief", "--stage", "pre_stage6", "--brief-mode", "profiling"],
+                ["python3", ".agents/scripts/query_chat.py", "-C", "all", *SUBJ_CLI, "--refresh-subject-brief", "--stage", "pre_stage6", "--brief-mode", "profiling"],
                 check=False,
             )
             log(sb_all.stdout.strip().splitlines()[-1] if sb_all.returncode == 0 and sb_all.stdout.strip() else "⚠️ Unified Subject Master Brief refresh skipped/non-zero")
@@ -712,7 +712,7 @@ else:
         fname, desc, run_audit = spec
         out_path = f"{SECTIONS_DIR}/{fname}"
         plan_res = run_cli(
-            ["python3", "project/scripts/plan_chapter_draft.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--chapter", fname, "--json"],
+            ["python3", ".agents/scripts/plan_chapter_draft.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--chapter", fname, "--json"],
             check=False,
         )
         plan_json = plan_res.stdout.strip() if plan_res.returncode == 0 and plan_res.stdout.strip() else "{}"
@@ -736,11 +736,11 @@ else:
         record_agent_feedback("stage6", drafter_role, res)
         if Path(out_path).exists():
             eqa = run_cli(
-                ["python3", "project/scripts/editorial_qa.py", "-f", out_path, "--strict", "--json"],
+                ["python3", ".agents/scripts/editorial_qa.py", "-f", out_path, "--strict", "--json"],
                 check=False,
             )
             aud = (
-                run_cli(["python3", "project/scripts/audit_epistemic.py", "-f", out_path, "--strict", "--json"], check=False)
+                run_cli(["python3", ".agents/scripts/audit_epistemic.py", "-f", out_path, "--strict", "--json"], check=False)
                 if run_audit
                 else None
             )
@@ -793,7 +793,7 @@ else:
         type_name="dossier-editor",
     )
     qa_all = run_cli(
-        ["python3", "project/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
+        ["python3", ".agents/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
         check=False,
     )
     qa_passed = qa_all.returncode == 0
@@ -806,7 +806,7 @@ else:
     log(f"▸ Deterministic Editorial QA (`editorial_qa.py`): {'✅ PASSED' if qa_passed else f'⚠️ {qa_issues} issue(s) flagged'}")
 
     run_cli([
-        "python3", "project/scripts/assemble_report.py",
+        "python3", ".agents/scripts/assemble_report.py",
         "-C", STAGE6_CHAT_ARG,
         *SUBJ_CLI,
         "--sections-dir", str(SECTIONS_DIR),

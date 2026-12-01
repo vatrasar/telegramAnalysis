@@ -17,11 +17,11 @@ Role: audit Phase B.4 completed thread evidence for novelty/value-add, route ver
 ### 1.1 Automated System-1 Triage & Batch Routing
 - [BATCH-TRIAGE: primary path = System-1 auto-classifier (screens, discards noise, assigns chapters, commits SQLite) !FORBID manual LLM batch classification or ad-hoc Python glue]
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-evidence
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --auto-triage-evidence
   ```
 - External routing import:
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --batch-route <routings.json>
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --batch-route <routings.json>
   ```
 - [SMALL-BATCH: total items <= 5 => direct inspection + `--route-evidence`]
 
@@ -41,7 +41,7 @@ Classify each high-value item into Decision A, B, or C:
 ### Decision A: Standard Profile Chapter Routing (`chapter-drafter`)
 - **Criteria:** core life spheres / personality rubrics (Family roots, career ambition, worldview/politics, romantic attachment, OCEAN traits, relational constellation).
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
     --target-agent "chapter-drafter" \
     --target-chapter "<family|career|worldview|romantic|lifestyle|attachment>" \
     --significance "<1-sentence rationale explaining the psychological dynamic>"
@@ -50,7 +50,7 @@ Classify each high-value item into Decision A, B, or C:
 ### Decision B: Tactical Playbook Routing (`chapter-drafter`)
 - **Criteria:** acute communication breakdown, active defense triggers ("Red Buttons"), interpersonal manipulation (gaslighting, guilt-tripping), concrete de-escalation examples.
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
     --target-agent "chapter-drafter" \
     --target-chapter "<playbook_tactics|reliability_defenses>" \
     --significance "<specific trigger or de-escalation takeaway>"
@@ -61,7 +61,7 @@ Classify each high-value item into Decision A, B, or C:
 - **Criteria:** high-impact theme exceeding standard spheres/playbook (e.g., secret gambling addiction, unmapped acute medical crisis, profound creative project, sudden religious conversion, covert parallel relationship).
 - **Step 1 — Propose:**
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --propose-custom-section \
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --propose-custom-section \
     --section-title "<Compelling Analytical Title>" \
     --section-filename "03_custom_<slug>.md" \
     --section-rationale "<Why this dynamic warrants dedicated analytical space>" \
@@ -71,7 +71,7 @@ Classify each high-value item into Decision A, B, or C:
   ```
 - **Step 2 — System-1 Corroboration Scan:** populates `custom_report_sections.associated_threads` and candidate anchor quotes (`locate`) in `custom_report_sections.key_quotes` (rule 01: discovery pointers ONLY `!FORBID` unverified commits to `discovered_facts`):
   ```bash
-  python3 project/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
+  python3 .agents/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
   ```
 - **Step 3 — Mandatory Subagent Verification:** dispatch `forensic-thread-investigator` (`Model: "inherit"`) per proposed section:
   - [BOUNDARY: REQUIRE confine strictly to `associated_threads` + adjacent seams `T_{n-1} <-> T_n <-> T_{n+1}` !FORBID global `--semantic` or unconstrained keyword digging]
@@ -81,14 +81,14 @@ Classify each high-value item into Decision A, B, or C:
 
 1. **Export Evidence Bank:**
    ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --export-evidence --all --json
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --export-evidence --all --json
    ```
 2. **Evaluate Count:** `> 5` items -> shard into slices `<= 5` for parallel workers (or use Section 1.1 `--auto-triage-evidence`); `<= 5` -> evaluate directly.
 3. **Route & Propose:** run `--route-evidence` per item; `--propose-custom-section` for anomalous themes.
 4. **Corroborate & Verify Custom Sections** (if any proposed):
    ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
-   python3 project/scripts/thread_checklist.py -C <chat_id> --list-custom-sections
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --list-custom-sections
    ```
    Dispatch scoped subagents confined to matched threads if trajectory verification needed.
 5. **Report to Supervisor** (rule 02 `[HANDSHAKE]`): total evaluated | routed to `chapter-drafter` per chapter (incl. tactical chapters 7, 8, 9) | proposed custom sections (rationale + target filenames).

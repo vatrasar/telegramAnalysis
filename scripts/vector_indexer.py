@@ -13,7 +13,7 @@ import os
 import sys
 import argparse
 
-# Ensure project/scripts directory is on sys.path
+# Ensure scripts directory is on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common.config import load_config  # noqa: F401

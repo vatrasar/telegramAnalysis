@@ -277,8 +277,8 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
                         print(f"      • Ambiguity: '{src}' vs '{tgt}'")
                         print(f"        Hypothesis: {fm.get('reason')}")
                         print(f"        Mandate: Dispatch entity-investigator to audit source threads.")
-                        print(f"                 - If DIFFERENT people: python3 project/scripts/query_chat.py -C {resolved_chat_id} --record-distinct-pair \"{src}\" \"{tgt}\" --reason '<anchors & evidence>'")
-                        print(f"                 - If SAME person:      python3 project/scripts/query_chat.py -C {resolved_chat_id} --merge-entity \"{src}\" --into-entity \"{tgt}\" --reason '<evidence>'")
+                        print(f"                 - If DIFFERENT people: python3 .agents/scripts/query_chat.py -C {resolved_chat_id} --record-distinct-pair \"{src}\" \"{tgt}\" --reason '<anchors & evidence>'")
+                        print(f"                 - If SAME person:      python3 .agents/scripts/query_chat.py -C {resolved_chat_id} --merge-entity \"{src}\" --into-entity \"{tgt}\" --reason '<evidence>'")
                 print(f"    Total Pairs Recorded: {res.get('total_pairs_recorded')}")
         return True
 

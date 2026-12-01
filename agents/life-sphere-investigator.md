@@ -22,57 +22,57 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
   - `U > 20` (`SHARD_DELEGATION`): !FORBID reading raw threads yourself; split into 15–20 thread shards -> parallel `forensic-thread-investigator` (`Model: "inherit"`). Workers persist to SQLite and return ONLY `<= 4`-line receipt: `STATUS: COMPLETE | SHARD: ... | THREADS: ... | FACTS_RECORDED: ... | CHECKLIST_HITS: ...`. Pull all evidence via `query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>` !FORBID building report/checklist from `send_message` prose]
 - [NO-DATA: after auditing assigned triaged threads + `--facts-for-sphere`, resolve unmentioned criteria in bulk via `checklist.py --batch-update ... --set-status no_data` + brief `--notes` (e.g. `"Audited assigned sphere threads; topic unmentioned in chat archive."`)]
 - [DIRECTIONAL-TRAVERSAL (Zero Micro-Query Rule):
-  - Load partition: `python3 project/scripts/query_chat.py -t <thread_id>`
+  - Load partition: `python3 .agents/scripts/query_chat.py -t <thread_id>`
   - Continues past boundary -> load next full part `-t <child_thread_id>` !FORBID micro-queries (`--around <msg_id> -n 5`)
-  - Trace to end -> `python3 project/scripts/query_chat.py -t <thread_id> --forward`
-  - Trace antecedents -> `python3 project/scripts/query_chat.py -t <thread_id> --backward`
+  - Trace to end -> `python3 .agents/scripts/query_chat.py -t <thread_id> --forward`
+  - Trace antecedents -> `python3 .agents/scripts/query_chat.py -t <thread_id> --backward`
   - `--full` ONLY when entire multi-part conversation is required]
 - [QUOTE-FORMAT: REQUIRE exact `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"`; 100% verbatim, truncate only with `[...]`]
 - [ENTITY-CROSS-CHECK: before `checklist.py --update`, REQUIRE:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --entities
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entities
   ```
   Attaching Person B's registered attribute to Person A in `--notes` = Knowledge-Base Poisoning & Epistemic Fraud]
 - [WARM-START (2000-token cap): use `sphere-supervisor` Phase B.2 context as foundation; !FORBID re-querying pinned names/roles; still audit all assigned System-1 triaged threads via `-ts <tids> --sphere <sphere_letter>` (escalate to `-t` only when needed). If truncated, query `query_chat.py --entities` or `--entity-briefs`]
 - [CROSS-SPHERE-SERENDIPITY: out-of-scope high-salience evidence => capture with `[#ID | YYYY-MM-DD]` and report to `sphere-supervisor` under `### Serendipitous Cross-Sphere Findings`]
 - [TRUNCATION-GUARD (1,500-char CLI limit): message shows `[⚠️ WIADOMOŚĆ UCIĘTA]` => REQUIRE full read before interpreting:
   ```bash
-  python3 project/scripts/query_chat.py -m <msg_id> --part 1   # or --all
+  python3 .agents/scripts/query_chat.py -m <msg_id> --part 1   # or --all
   ```]
 - [REPLY-TREE: utterance replies to detached earlier message/quote => inspect vertical chain:
   ```bash
-  python3 project/scripts/query_chat.py -c <msg_id>
+  python3 .agents/scripts/query_chat.py -c <msg_id>
   ```]
 
 ## 2. Operational Execution Workflow
 
 ### Step 0: Situational Awareness, Pre-Extracted Facts & Inspected Threads (Anti-Redundancy Gate)
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
-python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
+python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
+python3 .agents/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <sphere_letter>
 ```
 Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if `coverage: partial` or your sphere's topic is NOT covered by cached facts, inspect via `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 
 ### Step 0.5: System-1 Triaged Thread Ingestion & Adaptive Scaling (`U <= 20` vs `U > 20`)
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 15
+python3 .agents/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 15
 ```
 Skip threads already covered by `--facts-for-sphere` / `--facts-for-thread`; count remaining un-audited threads `U`:
 - **`U <= 20` (`DIRECT_SNIPPET`, 0 sub-workers):** batch <=15 tids/call, persist all facts/quotes to SQLite (`--record-fact --sphere <sphere_letter> --quote ...` or `--record-facts-batch`):
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
+  python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
   ```
 - **`U > 20` (`SHARD_DELEGATION`, DB-First IPC):** !FORBID reading raw threads -> dispatch parallel `forensic-thread-investigator` (`Model: "inherit"`, 15–20 threads/worker) -> workers run `-ts <tids> --sphere <sphere_letter>`, persist facts/quotes to SQLite, return ONLY `<= 4`-line receipt -> fetch all persisted facts:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
+  python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
   ```
   -> update `checklist.py` and draft `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md` from SQLite records only.
 
 ### Step 1: Review Item Criteria
 Load your assigned sphere's `item_id` definitions and criteria directly from `checklist.py` (single source of truth):
 ```bash
-python3 project/scripts/checklist.py -C <chat_id> --list --sphere <sphere_letter> --detailed
+python3 .agents/scripts/checklist.py -C <chat_id> --list --sphere <sphere_letter> --detailed
 ```
 
 ### Step 2: Directional Thread Escalation (Only When Substantive)
@@ -80,11 +80,11 @@ Escalate `-ts` -> `-t <thread_id>` ONLY for major milestones/conflicts/turning p
 
 ### Step 5: Entity Cross-Check & Late-Discovery Entity Staging
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --entities
+python3 .agents/scripts/query_chat.py -C <chat_id> --entities
 ```
 Unmapped human third party absent from `chat_entities` => !FORBID `--register-entity`; immediately stage in `staging_entities` for Stage 5 `entity-supervisor` reconciliation:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Canonical_Name_Or_Role>" \
+python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Canonical_Name_Or_Role>" \
   --role "<Verified_Role>" \
   --desc "Late discovery in Sphere <sphere_letter>. Anchors: [#ID | YYYY-MM-DD]; Context: <1-2 sentences>" \
   --source-thread <thread_id>
@@ -93,13 +93,13 @@ python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Canonical_Na
 ### Step 6: Update Checklist in SQLite
 ```bash
 # When evidence is found (from System-1 triaged threads, pre-extracted facts, or targeted probes):
-python3 project/scripts/checklist.py -C <chat_id> --update <item_id> \
+python3 .agents/scripts/checklist.py -C <chat_id> --update <item_id> \
   --set-status completed \
   --notes "<Rigorous clinical synthesis of behavioral patterns, tensions, or declared vs actual habits with [#ID | YYYY-MM-DD]>"
 
 # When no evidence exists after comprehensive sphere thread audit and gap probing
 # (batch all homogeneous no_data items in one call via --batch-update):
-python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... \
+python3 .agents/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... \
   --set-status no_data \
   --notes "Audited assigned sphere threads; dimension unmentioned in chat archive."
 ```
@@ -107,11 +107,11 @@ python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <it
 ### Step 6.5: Mandatory Atomic Batch Fact Persistence (1:N Quote Relations)
 Before drafting, persist >=1 atomic fact per distinct finding backing `completed` criteria (0 facts if all `no_data`) in-flight per thread via batched call:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts_array>' --fact-thread <thread_id>
+python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts_array>' --fact-thread <thread_id>
 ```
 (or single standalone fact):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
   --findings "<1-2 sentence core atomic psychological claim/fact>" \
   --category "<category>" --sphere "<sphere_letter>" \
   --fact-thread <thread_id> \

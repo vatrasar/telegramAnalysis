@@ -238,10 +238,10 @@ def _pack_into_bundles(
                 "fact_count": len(fids),
                 "fact_ids": fids,
                 "spheres": spheres,
-                "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
-                "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
+                "fetch_subject_brief_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
+                "fetch_facts_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
                 "fetch_conclusions_cmd": (
-                    f"python3 project/scripts/checklist.py -C {chat_id}{subj_flag} --conclusions --sphere {','.join(spheres)}"
+                    f"python3 .agents/scripts/checklist.py -C {chat_id}{subj_flag} --conclusions --sphere {','.join(spheres)}"
                     if spheres
                     else ""
                 ),
@@ -320,8 +320,8 @@ def build_chapter_plan(
             "max_subsection_facts": max_raw_sub,
             "parent_must_not_fetch_facts": False,
             "fact_ids": fids,
-            "fetch_subject_brief_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
-            "fetch_facts_cmd": f"python3 project/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
+            "fetch_subject_brief_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
+            "fetch_facts_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
             "subsection_counts": [{"slug": s["slug"], "fact_count": len(s["facts"])} for s in sections],
             "bundles": [],
         }
@@ -331,7 +331,7 @@ def build_chapter_plan(
     bundles = _pack_into_bundles(expanded, chapter_key, chat_id, mode, subject=subject)
     report_dir = build_report_dir(chat_id, subject)
     stitch_cmd = (
-        f"python3 project/scripts/stitch_chapter.py -C {chat_id} "
+        f"python3 .agents/scripts/stitch_chapter.py -C {chat_id} "
         f"-d {report_dir}/{chapter_key}_subsections "
         f"-o {report_dir}/{chapter_key}.md "
         f"--audit-epistemic --strict-epistemic"

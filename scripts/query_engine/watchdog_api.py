@@ -136,9 +136,9 @@ def print_watchdog_result(res: Dict[str, Any]) -> None:
         print("   This thread appears to discuss or mention an external individual NOT present")
         print("   in your registered entities list.")
         print("   ACTION REQUIRED: Inspect context to identify the new person (register via --register-entity):")
-        print(f"     • Focused snippets:      python3 project/scripts/query_chat.py -C {res.get('chat_id', '<chat_id>')} --thread-snippets {res['thread_id']}")
-        print(f"     • Full thread dialogue:  python3 project/scripts/query_chat.py -C {res.get('chat_id', '<chat_id>')} -t {res['thread_id']}")
-        print(f"     • Local causal window:   python3 project/scripts/query_chat.py --around <msg_id> -n 5")
+        print(f"     • Focused snippets:      python3 .agents/scripts/query_chat.py -C {res.get('chat_id', '<chat_id>')} --thread-snippets {res['thread_id']}")
+        print(f"     • Full thread dialogue:  python3 .agents/scripts/query_chat.py -C {res.get('chat_id', '<chat_id>')} -t {res['thread_id']}")
+        print(f"     • Local causal window:   python3 .agents/scripts/query_chat.py --around <msg_id> -n 5")
     else:
         print(f"✅ PASSED: No unregistered third-party entities detected. (Confidence: {(1.0 - res['probability']) * 100:.1f}%)")
         print("   All discussed individuals are accounted for in the registered entities set.")
@@ -257,7 +257,7 @@ def skip_watchdog_thread(
     conn.commit()
     conn.close()
     print(f"\n[✓] Thread '{thread_id}' marked as SKIPPED (Reason: {reason}).")
-    print(f"    You can now resume scanning with: python3 project/scripts/query_chat.py -C {chat_id} --watchdog-scan\n")
+    print(f"    You can now resume scanning with: python3 .agents/scripts/query_chat.py -C {chat_id} --watchdog-scan\n")
 
 
 def print_watchdog_status(db_path: str, chat_id: str) -> None:
@@ -389,7 +389,7 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                     print(f"    ... and {pending_count - 10} more.")
                 print(
                     f"    ACTION: Wake up entity-supervisor (Late-Discovery Reconciliation Mode if Stage 5) to review "
-                    f"'python3 project/scripts/query_chat.py -C {cid} --pending-entities' via --approve-entity, "
+                    f"'python3 .agents/scripts/query_chat.py -C {cid} --pending-entities' via --approve-entity, "
                     f"--merge-entity, or --reject-entity, run --conflation-audit, and decide if deep profiling is required."
                 )
                 overall_failed = True

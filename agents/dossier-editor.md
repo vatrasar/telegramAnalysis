@@ -15,8 +15,8 @@ tools: [read_file, run_command, write_file]
 ## 1. Execution Steps
 1. Pull SQLite baselines (primary source):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-   python3 project/scripts/checklist.py -C <chat_id> --conclusions
+   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+   python3 .agents/scripts/checklist.py -C <chat_id> --conclusions
    ```
    Read ONLY targeted opening lines (`StartLine: 1, EndLine: 90`) of `01_dossier.md` and `04_attachment_ocean.md` if needed for exact OCEAN scores / attachment classification consistency — do NOT read full chapters.
 2. Draft `reports/<chat_id>_sections/07_matrix.md` (Chapter 9 — Concluding Summary Matrix) in high-register Polish:

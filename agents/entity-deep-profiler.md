@@ -19,7 +19,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
   - **Module B (Relational Dynamic):** power & role balance (authoritarian pressure, guilt, emotional control); axis of conflict/demands vs Subject autonomy; Subject ego defenses activated (intellectualization, placating, freezing, avoidance, somatic distress); impact on Subject self-worth (inadequacy, guilt, validation-seeking); turning points & climax (rupture, rejection, estrangement, reconciliation + verbatim anchors).
 - [ANTI-BLIND-GUESSING: !FORBID arbitrary keyword/number/medical probing (`-s "60"`, `-s "13"`, `-s "clinic"`, `-s "alcohol"`) or archive-wide search; REQUIRE System-1 pre-mapping (returns verified aliases e.g. `father`/`bapak`/`dad`, dual-gate salient threads `relational_depth` + `biographical_salience`, recommended shards; tune with `--min-salience 0.8`, default `0.8`):]
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Entity_Name>"
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Entity_Name>"
   ```
 - [SHARDING: entity >15 threads => REQUIRE concurrent `entity-shard-auditor` (`TypeName: "entity-shard-auditor"`, `Model: "inherit"`) !FORBID dumping all transcripts into own context]
   - Shard size ≤15 canonical thread IDs (`c_<chat_id>_t<tid>`) verbatim from `--entity-profile-map` (!FORBID stripping `c_<chat_id>_` prefix).
@@ -33,14 +33,14 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
 ### Step 1: Pre-Flight Entity Mapping & Shared-Thread Deduplication
 If Entity Supervisor did not supply full `--entity-profile-map` outputs, run per entity:
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Entity_Name>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Entity_Name>"
 ```
 - [SINGLE-READ: build deduplicated union of salient thread IDs across batch; shared thread => read ONCE with combined verified aliases in `--mentions`; strict per-entity attribution (`NOT <Other>` boundary) !FORBID cross-contamination]
 
 ### Step 2: Investigation Strategy
 - **Batch unique salient threads ≤15:** inspect directly via snippets:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id_1> <thread_id_2> ... --mentions "<alias1>, <alias2>"
+  python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_id_1> <thread_id_2> ... --mentions "<alias1>, <alias2>"
   ```
   Escalate to full thread (`-t <thread_id>`) ONLY for high-tension exchanges (`relational_depth >= 4`).
 - **Single entity >15 threads:** dispatch parallel `entity-shard-auditor` subagents across recommended shards (≤15 threads each) with canonical thread IDs + aliases; wait for `send_message` returns.
@@ -49,7 +49,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canoni
 Do NOT write `.md` files to disk. For every entity in the batch:
 1. Persist 2–4 core biographical (Module A) and relational/psychodynamic (Module B) facts to SQLite with anchored verbatim quotes (prefer `--record-facts-batch` for multiple facts in one thread; auto-populates `inspected_threads` + `fact_quotes`), plus any serendipitous Subject/cross-entity discoveries:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+   python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
      --findings "<Biographical marker or core relational conflict summary>" \
      --category "sphere_d_family" (or "sphere_e_romantic", "sphere_b_career") \
      --fact-thread <thread_id> \
@@ -58,6 +58,6 @@ Do NOT write `.md` files to disk. For every entity in the batch:
    - [APPEARANCE: concrete Subject physical appearance/clothing/visual traits => persist with `--category "appearance"` + verbatim `--quote`]
 2. **Mandatory `chat_entities.notes` synthesis** (2–4 sentences covering Module A role/markers + Module B relational dynamic + key anchor `[#ID]`):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-4 sentence concise synthesis with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-4 sentence concise synthesis with [#ID]>"
    ```
 3. Return compact receipt (≤5 lines) listing persisted entity IDs and fact counts.

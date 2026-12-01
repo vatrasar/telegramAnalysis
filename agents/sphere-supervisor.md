@@ -18,15 +18,15 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
 ## Step 1: Pre-Flight & Checklist Init (Phase 1)
 1. Verify Step B.2 Watchdog Gate (non-zero => halt, report Step B.2 incomplete to Main Coordinator; `!FORBID` `checklist.py --init` before exit 0):
    ```bash
-   python3 project/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
+   python3 .agents/scripts/query_chat.py --check-watchdog-gate -C <chat_id>
    ```
 2. Verify or initialize checklist:
    ```bash
-   python3 project/scripts/checklist.py -C <chat_id> --status
+   python3 .agents/scripts/checklist.py -C <chat_id> --status
    ```
    If uninitialized:
    ```bash
-   python3 project/scripts/checklist.py -C <chat_id> --init
+   python3 .agents/scripts/checklist.py -C <chat_id> --init
    ```
 
 ## Step 2: Parallel Sphere Delegation (Phase 2)
@@ -43,15 +43,15 @@ Dispatch 1 `life-sphere-investigator` per sphere A–F in parallel (`Model: "inh
 Role: Life Sphere Investigator - Sphere <Letter> (<Domain Name>)
 Assign: Sphere <Letter> criteria for chat <chat_id>.
 Instructions:
-1. Pre-extracted facts: `python3 project/scripts/query_chat.py -C <chat_id> --facts-for-sphere <Letter>`.
-2. Audited threads: `python3 project/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <Letter>`.
-3. Triaged threads: `python3 project/scripts/query_chat.py -C <chat_id> --shard-sphere <Letter> --batch-size 15`.
+1. Pre-extracted facts: `python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-sphere <Letter>`.
+2. Audited threads: `python3 .agents/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere <Letter>`.
+3. Triaged threads: `python3 .agents/scripts/query_chat.py -C <chat_id> --shard-sphere <Letter> --batch-size 15`.
    Adaptive Thread-Volume Scaling on un-audited threads U (!FORBID redundant `--semantic`/`-s`):
    - U <= 20 (`DIRECT_SNIPPET`): audit directly in batches (`-ts <tids> --sphere <Letter>`), escalate to `-t <tid>` ONLY if needed; persist facts (`--record-fact --sphere <Letter> --quote ...` or `--record-facts-batch`). Zero sub-workers.
    - U > 20 (`SHARD_DELEGATION`): !FORBID reading raw threads directly. Dispatch parallel `forensic-thread-investigator` shard workers (15–20 threads per worker) persisting facts+quotes via `--record-fact --sphere <Letter> --quote ...` and returning <=4-line receipt (no prose). After completion, read all evidence via `query_chat.py -C <chat_id> --facts-for-sphere <Letter>`.
 4. Update checklist:
-   - Evidenced (with anchored citations in `--notes`): `python3 project/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`
-   - Unevidenced (single batch): `python3 project/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... --set-status no_data --notes "Audited sphere threads; dimension unmentioned in dialogue."`
+   - Evidenced (with anchored citations in `--notes`): `python3 .agents/scripts/checklist.py -C <chat_id> --update <item_id> --set-status completed --notes "..."`
+   - Unevidenced (single batch): `python3 .agents/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <item_id_2> ... --set-status no_data --notes "Audited sphere threads; dimension unmentioned in dialogue."`
 5. Draft Polish section `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md` (4-part Thesis-First, omit `no_data` without placeholders; skip creating the file if all items in the sphere are `no_data`).
 6. Return <=4-line receipt only: status | checklist counts | facts recorded | section path.
 ```
@@ -59,18 +59,18 @@ Instructions:
 ## Step 3: Monitoring & Cross-Sphere Serendipity (Phase 3)
 1. Track progress:
    ```bash
-   python3 project/scripts/checklist.py -C <chat_id> --status
+   python3 .agents/scripts/checklist.py -C <chat_id> --status
    ```
 2. [SERENDIPITY: before routing/persisting cross-sphere by-catch, enforce rule 01 (`[CONTEXT-AUDIT]`, `[SNIPPETS]`, `[ACTUATION]`, `[ATTRIBUTION]` via `query_chat.py --entities`) -> route anchored `[#ID | YYYY-MM-DD]` quotes to target investigator via `send_message` OR persist:]
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts>' --discovered-by "sphere-supervisor"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts>' --discovered-by "sphere-supervisor"
    ```
 3. Ensure every worker completes both checklist items and its modular section file.
 
 ## Step 4: Final Gate, Section QA & Delivery (Phase 4)
 1. Hard-stop gate (REQUIRE exit 0; all 50 items `completed` or `no_data` with notes):
    ```bash
-   python3 project/scripts/checklist.py -C <chat_id> --check
+   python3 .agents/scripts/checklist.py -C <chat_id> --check
    ```
 2. Verify all 6 section files listed in Step 2 exist and pass QA:
    - [LANGUAGE: REQUIRE high-register, analytical Polish by default]

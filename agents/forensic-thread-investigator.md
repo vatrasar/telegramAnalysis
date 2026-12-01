@@ -19,26 +19,26 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
 ### 1.1 Spotter-Guided Sniper Reconnaissance & Autonomous Escalation
 - Once per batch, load compact Subject Master Brief + entity briefs (`Chat Subject`, `Primary Interlocutor`, third parties) for situational awareness:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
+  python3 .agents/scripts/query_chat.py -C <chat_id> --subject-brief
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
   ```
 - When Thread Supervisor supplies a Spotter Epicenter Anchor (`#<anchor_msg_id>`) + candidate quote from System-1 delta triage, start with surgical reconnaissance:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --around <anchor_msg_id> -n 5
+  python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_msg_id> -n 5
   ```
   Verify N-5..N+5 context and genuine psychological disclosure; if sufficient -> 1.2.
 - [ESCALATION: autonomous when snippet reveals ongoing conflict, emotional breakdown, turning point, or ambiguous subtext; REQUIRE full 50-message partition or directional trace !FORBID fragmented micro-queries]:
   1. Full partition:
      ```bash
-     python3 project/scripts/query_chat.py -t <thread_id>
+     python3 .agents/scripts/query_chat.py -t <thread_id>
      ```
   2. Preceding antecedents/triggers (or predecessor `T_{n-1}`):
      ```bash
-     python3 project/scripts/query_chat.py -t <thread_id> --backward
+     python3 .agents/scripts/query_chat.py -t <thread_id> --backward
      ```
   3. Resolution across partitions (or child `-t <child_thread_id>`):
      ```bash
-     python3 project/scripts/query_chat.py -t <thread_id> --forward
+     python3 .agents/scripts/query_chat.py -t <thread_id> --forward
      ```
 
 ### 1.1b Assigned-Threads Scope & Custom Section Verification
@@ -49,7 +49,7 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
 ### 1.2 Adversarial System-1 Post-Check
 - [POST-CHECK: REQUIRE after primary anomaly !FORBID assuming single anomaly per thread]:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<Brief summary of primary anomaly found>"
+  python3 .agents/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<Brief summary of primary anomaly found>"
   ```
 - `[✓ PASSED]` (`p < 0.5`) -> save findings.
 - `[🚨 SECONDARY ANOMALY SUSPECTED]` (`p ≥ 0.5`) -> inspect secondary segment -> document quotes/dynamics/anchors, OR if false alarm (banter/hyperbole/movie quote) note *"System 1 false positive on secondary anomaly"* and complete.
@@ -58,22 +58,22 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
 - [MEDICAL-DELTA: describe observable behavioral patterns, emotional dysregulation, coping mechanisms !FORBID formal psychiatric labels (BPD, bipolar, ADHD, depression) without unambiguous first-person disclosure]
 - [ENTITY-DELTA: cross-reference registered entities before attributing traits; !FORBID `--register-entity`; late third-party discovery => REQUIRE `--stage-entity`]:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --entities
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entities
   ```
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <thread_id>
+  python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <thread_id>
   ```
 - [QUOTES: REQUIRE `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"`; 100% verbatim, truncate ONLY with `[...]` !FORBID paraphrasing inside quotes]
 
 ### 1.7 Message Truncation & Reply Tree Tools
 - [TRUNCATION: `[⚠️ WIADOMOŚĆ UCIĘTA]` (>1,500 chars) => REQUIRE load full unclipped text !FORBID conclusions on clipped fragments]:
   ```bash
-  python3 project/scripts/query_chat.py -m <msg_id> --part 1
+  python3 .agents/scripts/query_chat.py -m <msg_id> --part 1
   ```
   (or `--all`).
 - Vertical reply-tree reconstruction for branching/rapid exchanges:
   ```bash
-  python3 project/scripts/query_chat.py -c <msg_id>
+  python3 .agents/scripts/query_chat.py -c <msg_id>
   ```
 
 ### 1.9 Profiling Dimensions & Behavioral Mechanics
@@ -100,15 +100,15 @@ Per assigned `thread_id` and `chat_id`:
 
 ### Step 0: Check Prior Inspection Status & Fact Reuse
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --is-inspected <thread_id>
-python3 project/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
+python3 .agents/scripts/query_chat.py -C <chat_id> --is-inspected <thread_id>
+python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
 - Reuse existing verified facts without reading `-t` or re-auditing.
 - `-t <thread_id> --force` ONLY per `rules/01` `[CACHED-ANCHORS]` (when `coverage: partial` or the anomaly/domain is NOT covered by existing cached facts).
 
 ### Step 1: Anomaly Snippet Extraction & Continuity Check
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_id> --anomaly
+python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_id> --anomaly
 ```
 - Fast path (SLM extraction + candidate quotes). Complete anomaly -> Step 2; if snippet/cache does not cover the anomaly's antecedents or resolution (`rules/01` `[CACHED-ANCHORS]`) -> `query_chat.py -C <chat_id> -t <thread_id> --force` or `--forward` / `--backward`.
 
@@ -117,14 +117,14 @@ Document: trigger/antecedent | verbatim quote `[#<id> | YYYY-MM-DD]` | interlocu
 
 ### Step 3: Adversarial Post-Check with System 1
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<1-sentence summary of primary anomaly>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<1-sentence summary of primary anomaly>"
 ```
 - PASSED -> Step 4; SECONDARY ANOMALY SUSPECTED -> inspect remaining turns, document secondary anomaly or confirm false alarm.
 
 ### Step 4: Persist Findings & Route Targeted Case Studies
 1. Update thread checklist:
    ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --update <thread_id> \
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --update <thread_id> \
      --set-status completed \
      --findings "<Synthesized clinical findings, turning point analysis, and anchored quotes>" \
      --quotes "[#<msg_id> | YYYY-MM-DD] \"<quote 1>\" | [#<msg_id> | YYYY-MM-DD] \"<quote 2>\""
@@ -134,7 +134,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> -
    - Life crises, breakups, career turning points -> `--target-agent "chapter-drafter"` `--category "timeline_event"` or `"attachment_crisis"`
    - Subject physical appearance, clothing style, visual traits -> `--category "appearance"` (with verbatim `--quote`, for `portrait-prompter` in Stage 6)
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+   python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
      --fact-thread <thread_id> \
      --target-agent "<target_agent>" \
      --category "<category>" \

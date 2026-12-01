@@ -53,13 +53,13 @@ tools: [read_file, run_command, send_message]
 
 1. Run unified macro-metrics & 6-vector participant grounding query:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes
+   python3 .agents/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
 3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing (every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
    - **Attachment Style / Separation Anxiety:**
      ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+     python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Subject exhibits zero tolerance for communication gaps: across full interaction span (<N> days), 0 silences exceeded 24h, demonstrating continuous digital proximity monitoring characteristic of anxious/hyperactivated attachment." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating proximity/gap intolerance>"' \
        --category "attachment_style" \
@@ -69,7 +69,7 @@ tools: [read_file, run_command, send_message]
      ```
    - **Communication Initiative & Asymmetry:**
      ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+     python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Severe conversational initiative asymmetry: Subject initiated <X>% of all dialogue threads (<A> of <B>), acting as primary pursuer and driver of contact maintenance." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating initiation/pursuit>"' \
        --category "relational_dynamics" \
@@ -78,7 +78,7 @@ tools: [read_file, run_command, send_message]
      ```
    - **Burning Days / Relational Crisis Milestones:**
      ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> --record-fact \
+     python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
        --fact-summary "Statistically anomalous interaction days (Burning Days on <dates>) represent acute volumetric spikes (>mu+2sigma) marking pivotal emotional breakdowns or relationship crisis points." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote from peak burning-day crisis>"' \
        --category "timeline_milestone" \
@@ -88,8 +88,8 @@ tools: [read_file, run_command, send_message]
 4. Persist pivotal qualitative dyadic facts (6-vector grounding for Subject & Interlocutor, power balance, worldview friction, boundary testing, crisis reciprocity) & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.
 5. Persist concise 2–4 sentence grounded bio cards into `chat_entities` for **both** participants (using exact sender names from `--stats`) plus dyad synthesis (`Interlocutor_Dyad`) for `--entity-briefs` retrieval:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family with [#ID]>"
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
-   python3 project/scripts/query_chat.py -C <chat_id> --register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-4 sentence dyadic summary with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --register-entity "<Subject Sender Name>" --role "Chat Subject" --desc "<2-4 sentence factual bio: age, job, location, marital/partner status, family with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --register-entity "<Interlocutor Sender Name>" --role "Primary Interlocutor" --desc "<2-4 sentence factual bio with [#ID]>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --register-entity "Interlocutor_Dyad" --role "Primary Interlocutor Dyad" --desc "<2-4 sentence dyadic summary with [#ID]>"
    ```
 6. Return compact completion receipt (`rules/02` `[HANDSHAKE]`).

@@ -15,7 +15,7 @@ tools: [read_file, run_command, write_file, send_message]
 ## 1. Workflow
 1. **Fetch Adaptive Portrait Context** (`F <= 100` -> direct facts; `F > 100` -> capped chapter summaries + core anchors):
    ```bash
-   python3 project/scripts/portrait_context.py \
+   python3 .agents/scripts/portrait_context.py \
      -C <chat_id> \
      --sections-dir reports/<chat_id>_sections/
    ```

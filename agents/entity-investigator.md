@@ -33,20 +33,20 @@ tools: [read_file, run_command]
 - [INCIDENTAL-ENTITY: unrequested relationally salient third party found in assigned threads (e.g. unnamed marriage prospect, interlocutor's ex, newly mentioned relative) => REQUIRE immediate `--stage-entity` in same turn !FORBID mentioning only in `notes` or `--record-thread-audit`]
 - [BY-CATCH-SUBJECT: clear, high-salience Subject facts (Spheres A–F: Social Matrix, Career/Ambition/Finances, Worldview/Politics, Family Roots, Romantic/Relational, Leisure; Biography; Psychodynamics) => persist directly via `--record-facts-batch` (skip if none; third-party entities still go ONLY to `staging_entities`)]:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<1-line insight>","category":"<e.g. sphere_b_career>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "entity-investigator"
+  python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<1-line insight>","category":"<e.g. sphere_b_career>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "entity-investigator"
   ```
 - [EXTENDED-TOOLS:
   - Cardinality audit (`K=1` vs `K>=2`):
     ```bash
-    python3 project/scripts/query_chat.py -C <chat_id> --audit-descriptor "<descriptor>"
+    python3 .agents/scripts/query_chat.py -C <chat_id> --audit-descriptor "<descriptor>"
     ```
   - Vertical reply parent chain:
     ```bash
-    python3 project/scripts/query_chat.py -c <msg_id>
+    python3 .agents/scripts/query_chat.py -c <msg_id>
     ```
   - Truncated/split messages:
     ```bash
-    python3 project/scripts/query_chat.py -m <msg_id> --part 1
+    python3 .agents/scripts/query_chat.py -m <msg_id> --part 1
     ```
   ]
 
@@ -56,7 +56,7 @@ Atomic in-flight loop: `Snippet/Thread Inspection -> Immediate --stage-entity ->
 
 ### Step 1: Rapid Snippet Reconnaissance (Single Tool Call)
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<NameA>, <NameB>"
+python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<NameA>, <NameB>"
 ```
 - Supports comma-separated list or repeated `--mentions "<Name>"`.
 - Reuse auto-displayed cached thread audit & unresolved pronouns (`he/she`) directly (`!FORBID` re-reading/re-auditing already verified threads). Review `±4` windowed turns.
@@ -65,13 +65,13 @@ python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --m
 - [STOP-WHEN-IDENTIFIED: snippets give clear identity + consistent role => STOP IMMEDIATELY !FORBID loading full transcripts]
 - [SPLIT-ENTITY: same name shows irreconcilable roles/locations/traits (e.g. *Kaleb the team developer* vs *Kaleb the Tinder date in Lisbon*) => treat as $K=2$ distinct individuals -> inspect conflicting thread ONLY]:
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -t <thread_id> --force
+  python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id> --force
   ```
 
 ### Step 3: Record Thread Audit Cache
 Record every inspected thread (`--coverage full` for `-t`, `--coverage partial` for `-ts` snippets):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread_id> \
+python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread_id> \
   --coverage full \
   --entities-detected "<Identified Entities in thread>" \
   --unresolved "on/he: <any clues about unidentified persons discussed via pronouns>" \
@@ -80,7 +80,7 @@ python3 project/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread
 
 ### Step 4: Persist Candidate Findings into Staging Table
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> \
+python3 .agents/scripts/query_chat.py -C <chat_id> \
   --stage-entity "<Canonical_Name>" \
   --role "<Verified_Role>" \
   --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>; Boundaries: <Negative_Boundaries>" \
@@ -91,7 +91,7 @@ Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id
 ### Step 5: Disambiguation Scan Mode (Pair Comparison)
 When invoked for suspected conflation/collision (Entity A vs Entity B):
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> --mentions "<NameA>" --mentions "<NameB>"
+python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> --mentions "<NameA>" --mentions "<NameB>"
 ```
 Determine conclusively and report verdict to Supervisor:
 - `SAME INDIVIDUAL (Merge)`: same biography, overlapping timeline, or identical personal relationship + anchor quotes.

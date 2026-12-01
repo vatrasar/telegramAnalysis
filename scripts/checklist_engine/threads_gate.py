@@ -31,7 +31,7 @@ def check_gate(conn: sqlite3.Connection, chat_id: str) -> int:
 
     if total == 0:
         print(f"[!] Warning: No threads enrolled in thread_audit_checklist for chat '{chat_id}'.")
-        print(f"    Run: python3 project/scripts/thread_checklist.py -C {chat_id} --init")
+        print(f"    Run: python3 .agents/scripts/thread_checklist.py -C {chat_id} --init")
         return 1
 
     if pending == 0:
@@ -40,5 +40,5 @@ def check_gate(conn: sqlite3.Connection, chat_id: str) -> int:
     else:
         print(f"[✗] FAILED: Blocking gate active! {pending} of {total} substantive threads are still 'pending'.")
         print("    The agent is strictly prohibited from assembling the final report until all threads are audited.")
-        print(f"    Inspect next pending thread with: python3 project/scripts/thread_checklist.py -C {chat_id} --next")
+        print(f"    Inspect next pending thread with: python3 .agents/scripts/thread_checklist.py -C {chat_id} --next")
         return 1

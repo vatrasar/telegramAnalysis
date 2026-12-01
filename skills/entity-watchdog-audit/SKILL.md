@@ -19,18 +19,18 @@ description: >-
 ### Step 1: Bulk System-1 Screening & Scaledown Extraction
 Verify triage + batch enrichment:
 ```bash
-python3 project/scripts/triage_threads.py -C <chat_id> --status
-python3 project/scripts/query_chat.py -C <chat_id> --candidates
+python3 .agents/scripts/triage_threads.py -C <chat_id> --status
+python3 .agents/scripts/query_chat.py -C <chat_id> --candidates
 ```
 
 ### Step 2: Candidate Screening & Logical Clustering
 1. Inspect candidates (`--candidates`), then run System-1 screening (auto-logs transactional noise to `chat_descriptors`, keeps interpersonal contacts without spawning subagents):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
+   python3 .agents/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
    ```
 2. Generate hybrid 2–3 candidate clusters + `high_conflation_risks` ($K=1$ vs $K \ge 2$):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --suggest-clusters --json
+   python3 .agents/scripts/query_chat.py -C <chat_id> --suggest-clusters --json
    ```
 
 ### Step 3: Dynamic Parallel Investigator Dispatch on Clusters
@@ -38,21 +38,21 @@ Dispatch parallel `entity-investigator` (`Model: "inherit"`), 1 worker per clust
 - [SCOPE: REQUIRE stay within assigned thread IDs !FORBID `--semantic`, unconstrained `-s`, or `--candidates` without `-ts`]
 - **Snippet recon (single initial call; comma-separated or repeated `--mentions`):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<alias1>, <alias2>"
+  python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<alias1>, <alias2>"
   ```
   - Auto-displays cached audit findings + unresolved pronouns (`he/she`) if thread already inspected.
   - [STOP-WHEN-IDENTIFIED: 2–3 turns target; identity + role + anchors clear with no contradictions => STOP immediately !FORBID full transcript reads]
   - [ANTI-HOMONYM: contradictory roles/locations (e.g. *Kaleb coworker* vs *Kaleb Tinder*) => split as distinct ($K=2$) and read ONLY that thread via `-t <id> --force`]
 - **Cache thread audit & stage immediately (rule 02 In-Flight Registration: Tier 1 after `-ts`, Tier 2 after `-t`):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread_id> \
+  python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread_id> \
     --coverage full \
     --entities-detected "<Identified>" \
     --unresolved "on/he: <clues about unresolved mentions>" \
     --findings "<Summary>"
   ```
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> \
+  python3 .agents/scripts/query_chat.py -C <chat_id> \
     --stage-entity "<Canonical_Name>" --role "<Role>" \
     --desc "<Anchors & Context>" --source-thread <tid>
   ```
@@ -65,9 +65,9 @@ Dispatch parallel `entity-investigator` (`Model: "inherit"`), 1 worker per clust
   ```
 
 ### Step 4: Wave-1 Barrier, Batch Staging Review & Consolidated Anti-Conflation Audit
-1. **Wave-1 Barrier -> Batch Review (max 10/call):** Wait for ALL Wave-1 handshakes -> inspect `python3 project/scripts/query_chat.py -C <chat_id> --pending-entities` -> resolve via `--resolve-entities-batch` (single-item `--approve-entity`/`--merge-entity`/`--reject-entity` for 1–2 items; supervisor never ingests worker JSONs):
+1. **Wave-1 Barrier -> Batch Review (max 10/call):** Wait for ALL Wave-1 handshakes -> inspect `python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities` -> resolve via `--resolve-entities-batch` (single-item `--approve-entity`/`--merge-entity`/`--reject-entity` for 1–2 items; supervisor never ingests worker JSONs):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
+   python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
      {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
      {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
      {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
@@ -75,19 +75,19 @@ Dispatch parallel `entity-investigator` (`Model: "inherit"`), 1 worker per clust
    ```
 2. **🚨 Consolidated Anti-Conflation Audit:**
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit
+   python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit
    ```
    On `HIGH_RISK`: dispatch `entity-investigator` for Disambiguation Scan:
    - **DISTINCT:** sets `NOT <Other>` boundaries, marks `GUARDED`, caches pair:
      ```bash
-     python3 project/scripts/query_chat.py -C <chat_id> \
+     python3 .agents/scripts/query_chat.py -C <chat_id> \
        --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<evidence anchors>"
      ```
    - **SAME:** merge via `--merge-entity`.
 
 ### Step 5: Gate Clearance & Verification
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
+python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
 ```
 Exits `0` (`[✓] PASSED: Entity Discovery verified`) when 0 `pending` in `staging_entities` and 0 `HIGH_RISK` conflations.
 
@@ -110,45 +110,45 @@ Runs after Watchdog Gate clears:
 
 ```bash
 # Extracted candidates:
-python3 project/scripts/query_chat.py -C <chat_id> --candidates
-python3 project/scripts/query_chat.py -C <chat_id> --candidates --json
+python3 .agents/scripts/query_chat.py -C <chat_id> --candidates
+python3 .agents/scripts/query_chat.py -C <chat_id> --candidates --json
 
 # Interlocutor grounding & dyadic episodes (System-1):
-python3 project/scripts/query_chat.py -C <chat_id> --interlocutor-grounding
-python3 project/scripts/query_chat.py -C <chat_id> --dyad-episodes
+python3 .agents/scripts/query_chat.py -C <chat_id> --interlocutor-grounding
+python3 .agents/scripts/query_chat.py -C <chat_id> --dyad-episodes
 
 # Entity pre-mapping & batch queue (System-1):
-python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-queue
-python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue
+python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
 
 # Candidate shard for screener subagents:
-python3 project/scripts/query_chat.py -C <chat_id> --candidates --candidates-shard <X/Y> --json
+python3 .agents/scripts/query_chat.py -C <chat_id> --candidates --candidates-shard <X/Y> --json
 
 # Recurring noise words (Supervisor ONLY):
-python3 project/scripts/query_chat.py -C <chat_id> --add-noise-word "<word1>, <word2>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --add-noise-word "<word1>, <word2>"
 
 # Stage candidate entities (Workers):
-python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context>" --source-thread <tid>
-python3 project/scripts/query_chat.py -C <chat_id> --stage-entities-batch '<json_array>' --source-thread <tid>
+python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context>" --source-thread <tid>
+python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entities-batch '<json_array>' --source-thread <tid>
 
 # Pending proposals (Supervisor ONLY):
-python3 project/scripts/query_chat.py -C <chat_id> --pending-entities
+python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
 
 # Resolve proposals (Supervisor ONLY; max 10/batch):
-python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '<json_array>'
-python3 project/scripts/query_chat.py -C <chat_id> --approve-entity <staging_id> --canonical-name "<Canonical_Name>"
-python3 project/scripts/query_chat.py -C <chat_id> --merge-entity <staging_id> --into-entity "<Target_Name>" --reason "<reason>"
-python3 project/scripts/query_chat.py -C <chat_id> --reject-entity <staging_id> --reason "<explicit_reason>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '<json_array>'
+python3 .agents/scripts/query_chat.py -C <chat_id> --approve-entity <staging_id> --canonical-name "<Canonical_Name>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --merge-entity <staging_id> --into-entity "<Target_Name>" --reason "<reason>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --reject-entity <staging_id> --reason "<explicit_reason>"
 
 # Distinct pair with negative boundaries (Supervisor ONLY):
-python3 project/scripts/query_chat.py -C <chat_id> --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
+python3 .agents/scripts/query_chat.py -C <chat_id> --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
 
 # Anti-conflation audit:
-python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit
-python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit --json
+python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit
+python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit --json
 
 # Watchdog gate (exit 0 pass, 1 fail):
-python3 project/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
+python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
 ```
 
 ## 4. Hard-Stop Blocking Gate

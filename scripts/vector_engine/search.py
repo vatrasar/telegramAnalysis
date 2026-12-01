@@ -121,7 +121,7 @@ def search_semantic_batch(
             print(f"\n[!] WARNING: Database '{db_path}' contains NO vector embeddings!", file=sys.stderr)
             print("    Embedding configuration in config/embeddings_config.json is missing or placeholder.", file=sys.stderr)
             print("    Falling back to lexical FTS5 (BM25) search. Real semantic embeddings were NOT used.", file=sys.stderr)
-            print("    To fix: Complete setup ('python3 project/scripts/setup_config.py') and run vector indexing ('python3 project/scripts/vector_indexer.py --db <db> --index').\n", file=sys.stderr)
+            print("    To fix: Complete setup ('python3 .agents/scripts/setup_config.py') and run vector indexing ('python3 .agents/scripts/vector_indexer.py --db <db> --index').\n", file=sys.stderr)
             res = _fts5_fallback_search(cur, queries, top_k, chat_filter, participant_filter)
             conn.close()
             return res

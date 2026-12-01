@@ -18,12 +18,12 @@ description: >-
 ### Step 1.1: Run System-1 Auto-Triage
 Evaluates pending threads vs. Life Spheres baseline via System-1 Decisions API, resolves redundant/corroborating threads in SQLite with saturation notes, and leaves `novel` threads open:
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
+python3 .agents/scripts/thread_checklist.py -C <chat_id> --auto-triage-delta
 ```
 
 ### Step 1.2: Verify Triage Status
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --status
+python3 .agents/scripts/thread_checklist.py -C <chat_id> --status
 ```
 
 ## 3. Phase 2: Forensic Deep Dive Subagents (Up to 10 Novel Threads/Worker)
@@ -40,19 +40,19 @@ Launch in parallel via `invoke_subagent`:
   PER THREAD:
   1. Sniper recon & escalation:
      - If Spotter Epicenter Anchor (#<anchor_id>) present:
-       python3 project/scripts/query_chat.py -C <chat_id> --around <anchor_id> -n 5
+       python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_id> -n 5
      - Topical/cohort snippets:
-       python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --anomaly
-       python3 project/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --semantic "<theme/topic>"
+       python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --anomaly
+       python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --semantic "<theme/topic>"
      - Conflict/turning point/subtext NOT covered by snippet or cached facts (`rules/01` `[CACHED-ANCHORS]`) -> escalate: `query_chat.py -t <thread_id> --force` or `query_chat.py -t <thread_id> --backward`.
   2. Verify Scaledown summary claims against verbatim text (!FORBID trusting unverified summaries).
   3. Extract 2-4 anchored quotes: `[#ID | YYYY-MM-DD]`.
   4. Adversarial post-check:
-     python3 project/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<primary_finding>"
+     python3 .agents/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> --identified "<primary_finding>"
   5. Unmapped third party -> stage to `staging_entities` (!FORBID `--register-entity`):
-     python3 project/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context>" --source-thread <thread_id>
+     python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name/Role>" --role "<Role>" --desc "<Context>" --source-thread <thread_id>
   6. Persist thread audit to SQLite:
-     python3 project/scripts/thread_checklist.py -C <chat_id> --update <thread_id> --set-status completed --findings "<Dynamics>" --quotes "<Anchored quotes>" --tags "<Tags>"
+     python3 .agents/scripts/thread_checklist.py -C <chat_id> --update <thread_id> --set-status completed --findings "<Dynamics>" --quotes "<Anchored quotes>" --tags "<Tags>"
   7. Handshake (<= 5 lines, <= 150 tokens): thread_id, findings summary, `NEW ENTITIES STAGED: <N or None>`, status (!FORBID essays/transcripts).
   ```
 
@@ -63,16 +63,16 @@ After all novel threads are `completed`, dispatch via `invoke_subagent`:
 ### Step 4.1: Automated System-1 Evidence Triage
 Screen completed items, drop low-salience noise, auto-route to chapters in SQLite:
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --auto-triage-evidence
+python3 .agents/scripts/thread_checklist.py -C <chat_id> --auto-triage-evidence
 ```
 Batch ingestion for pre-compiled routing lists:
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --batch-route <routings.json>
+python3 .agents/scripts/thread_checklist.py -C <chat_id> --batch-route <routings.json>
 ```
 
 ### Step 4.2: Manual Evidence Valuation & Chapter Routing (Ad-Hoc $\le 5$ Items)
 ```bash
-python3 project/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
+python3 .agents/scripts/thread_checklist.py -C <chat_id> --route-evidence <thread_id> \
   --target-agent "chapter-drafter" \
   --target-chapter "<family|career|worldview|romantic|lifestyle|playbook_tactics|reliability_defenses>" \
   --significance "<Significance note>"
@@ -82,7 +82,7 @@ python3 project/scripts/thread_checklist.py -C <chat_id> --route-evidence <threa
 For high-salience anomalies outside standard chapters (e.g., secret gambling addiction, unmapped crisis, radical break):
 1. **Propose Custom Section:**
    ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --propose-custom-section \
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --propose-custom-section \
      --section-title "<Title>" \
      --section-filename "03_custom_<slug>.md" \
      --section-rationale "<Rationale>" \
@@ -91,7 +91,7 @@ For high-salience anomalies outside standard chapters (e.g., secret gambling add
    ```
 2. **System-1 Multi-Theme Corroboration Scan** (populates `custom_report_sections.associated_threads`; candidate pointers only — see rule 01 `[SYSTEM-1/SLM]`):
    ```bash
-   python3 project/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
+   python3 .agents/scripts/thread_checklist.py -C <chat_id> --scan-custom-sections-system1
    ```
 3. **Dispatch Scoped `forensic-thread-investigator` (`Model: "inherit"`)** per custom section:
    - [CUSTOM-SCOPE: REQUIRE restrict to `--section-threads` + immediate boundary seams ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$) !FORBID global `--semantic` or unconstrained `-s`]

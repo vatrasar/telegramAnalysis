@@ -6,11 +6,15 @@ from typing import Dict, Any, Optional
 
 
 def get_workspace_root() -> str:
-    """Find the workspace root directory (above project/)."""
+    """Find the workspace root directory (above .agents/ or project/)."""
     current = os.path.dirname(os.path.abspath(__file__))
-    # Ascend until we find a parent that contains 'config' or 'project'
+    # Ascend until we find a parent that contains 'config', '.agents', or 'project'
     while current and current != os.path.dirname(current):
-        if os.path.isdir(os.path.join(current, "config")) or os.path.isdir(os.path.join(current, "project")):
+        if (
+            os.path.isdir(os.path.join(current, "config"))
+            or os.path.isdir(os.path.join(current, ".agents"))
+            or os.path.isdir(os.path.join(current, "project"))
+        ):
             return current
         current = os.path.dirname(current)
     return os.getcwd()
@@ -39,7 +43,7 @@ def load_config(config_path: Optional[str] = None) -> Dict[str, Any]:
     if not os.path.exists(resolved_path):
         raise FileNotFoundError(
             f"Config file missing at: {resolved_path}\n"
-            f"Run 'python3 project/scripts/setup_config.py' to generate a clean template."
+            f"Run 'python3 .agents/scripts/setup_config.py' to generate a clean template."
         )
     with open(resolved_path, "r", encoding="utf-8") as f:
         return json.load(f)

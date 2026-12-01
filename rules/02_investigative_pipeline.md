@@ -4,11 +4,11 @@ trigger: always_on
 
 # Pipeline Invariants & Coordinator Workflow (Dense Notation)
 
-Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker procedures live in `project/agents/*.md` and `project/skills/*/SKILL.md`; this rule holds only global invariants and the Main Coordinator's orchestration map.
+Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker procedures live in `.agents/agents/*.md` and `.agents/skills/*/SKILL.md`; this rule holds only global invariants and the Main Coordinator's orchestration map.
 
 ## 1. Global Invariants (All Agents)
-- [STATELESS: `project/` = agent package; runtime config in `config/` (e.g. `config/embeddings_config.json`), DBs/runtime data in workspace root (`chat.db`, `data/chat.db`, `reports/`) !FORBID `*.db`, secrets, runtime artifacts inside `project/`]
-- [TOOLCHAIN: REQUIRE all search/filter/read/context audits via `project/scripts/query_chat.py`, `checklist.py`, `thread_checklist.py`, `assemble_report.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, temp scrapers, raw SQL against chat data]
+- [STATELESS: `.agents/` = agent package; runtime config in `config/` (e.g. `config/embeddings_config.json`), DBs/runtime data in workspace root (`chat.db`, `data/chat.db`, `reports/`) !FORBID `*.db`, secrets, runtime artifacts inside `.agents/`]
+- [TOOLCHAIN: REQUIRE all search/filter/read/context audits via `.agents/scripts/query_chat.py`, `checklist.py`, `thread_checklist.py`, `assemble_report.py` !FORBID ad-hoc `python3 -c "import sqlite3..."`, temp scrapers, raw SQL against chat data]
 - [ISOLATION: multi-chat DBs REQUIRE `-C <chat_id>` on all queries/writes (`-C all` allowed ONLY for intentional read-only cross-chat lookups); multi-subject profiling on the same chat REQUIRE `--subject "<name>"` on `checklist.py`, `thread_checklist.py`, `--subject-brief`/`--refresh-subject-brief`, `--record-fact`/`--record-facts-batch`, `cast_table.py`, `plan_chapter_draft.py`, `portrait_context.py`, `assemble_report.py` + explicit owner in third-party roles (e.g. `"Ismi's ex-partner"`, never ambiguous `"ex-partner"`)]
 - [IPC: Stages 2/3/4/6 REQUIRE persist discoveries to SQLite (`staging_entities`, `inspected_threads`, `checklist.py`, `thread_checklist.py`, `discovered_facts`) or `reports/<chat_id>_sections/` !FORBID prose essays, quote dumps, reasoning transcripts in messages to supervisor]
 - [HANDSHAKE: subagent reply <=5 lines, <=150 tokens: status | counts persisted | thread IDs / sphere / batch | blockers or "None"]
@@ -21,13 +21,13 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Per-stage worker proced
 - [STAGE-6-CLOSED: drafters/supervisors operate ONLY on DB facts (`discovered_facts`, `cluster_facts.py`, `--export-chapter-evidence`) !FORBID `query_chat.py --around`, `-t`, `-s`, `--semantic`]
 
 ## 2. Pre-Flight Gate (Main Coordinator ONLY)
-- [PRE-FLIGHT: REQUIRE `python3 project/scripts/setup_config.py` exactly once at session start, before any ingestion/indexing/analysis; subagents !FORBID running it (config pre-verified)]
+- [PRE-FLIGHT: REQUIRE `python3 .agents/scripts/setup_config.py` exactly once at session start, before any ingestion/indexing/analysis; subagents !FORBID running it (config pre-verified)]
 - Exit codes: `0` proceed | `2` halt, ask user to set OpenRouter key in `config/embeddings_config.json` | `3–6` report exact diagnostic (401 auth, 402 credits, 404 model, 6 network) and halt.
 - [NON-ZERO: !FORBID any downstream script or raw data inspection]
 
 ## 3. Coordinator Workflow (branch `analiza-osobowosci`)
 - [FAST-PATH: `chat.db` exists with `threads` > 0 => skip `db_builder.py`, launch workflow directly]
-- [PRIMARY-ORCHESTRATION: full personality profiling REQUIRE `run_workflow` with `ScriptPath: "<workspace>/project/workflows/run_pipeline.py"` and `Args: {"chat_id": "<chat_id>", "subject": "<subject>", "mode": "full|vextra|atena"}` (omit `chat_id`/`subject` to auto-detect from `chat.db`; `mode` defaults to `"full"`). !FORBID manually replicating Stages 1–6 via supervisor subagents when `run_workflow` is available.]
+- [PRIMARY-ORCHESTRATION: full personality profiling REQUIRE `run_workflow` with `ScriptPath: "<workspace>/.agents/workflows/run_pipeline.py"` and `Args: {"chat_id": "<chat_id>", "subject": "<subject>", "mode": "full|vextra|atena"}` (omit `chat_id`/`subject` to auto-detect from `chat.db`; `mode` defaults to `"full"`). !FORBID manually replicating Stages 1–6 via supervisor subagents when `run_workflow` is available.]
   - `mode="full"` (default): Stages 0–6 on `(chat_id, subject)`.
   - `mode="vextra"`: `Args: {"mode": "vextra", "chat_id": "<chat_id>", "subject": "<subject>"}` — extraction-only Stages 0–5 (skips drafting `03_*.md` and Stage 6); repeatable across multiple chats for the same `subject`.
   - `mode="atena"`: `Args: {"mode": "atena", "subject": "<subject>"}` — synthesis-only Stage 6 across all chats analyzed for `subject` (gate checks + cross-chat `entity-reconciler` + unified brief if >1 chat + Chapter 3 `03_a`–`03_f` synthesis + final assembly).

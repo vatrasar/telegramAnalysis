@@ -36,16 +36,16 @@ def parse_args() -> argparse.Namespace:
         epilog="""
 Examples:
   # Analyze latest active conversation:
-  python3 project/scripts/analyze_tokens.py --latest
+  python3 .agents/scripts/analyze_tokens.py --latest
 
   # Analyze specific agent session with subagents tree:
-  python3 project/scripts/analyze_tokens.py --conv 9aaa2706-52ba-4f0f-8798-c85cd758a37c --tree
+  python3 .agents/scripts/analyze_tokens.py --conv 9aaa2706-52ba-4f0f-8798-c85cd758a37c --tree
 
   # Search past sessions by subagent role:
-  python3 project/scripts/analyze_tokens.py --search-role "entity-supervisor"
+  python3 .agents/scripts/analyze_tokens.py --search-role "entity-supervisor"
 
   # Run comparative benchmark across entity search methods:
-  python3 project/scripts/analyze_tokens.py --benchmark -C c_1027532109
+  python3 .agents/scripts/analyze_tokens.py --benchmark -C c_1027532109
         """
     )
 
@@ -154,7 +154,7 @@ def main():
         for r in results:
             roles_str = ", ".join(r["roles"] or r["types"])
             print(f"{r['conversation_id']:<38} {r['modified_at'][:19]:<20} {r['steps']:<7} {r['total_tokens']:<10,} {roles_str[:40]}")
-        print("\nUse: python3 project/scripts/analyze_tokens.py --conv <ID> --tree to inspect full details.\n")
+        print("\nUse: python3 .agents/scripts/analyze_tokens.py --conv <ID> --tree to inspect full details.\n")
         sys.exit(0)
 
     # 2. Comparative Benchmark Mode

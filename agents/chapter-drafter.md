@@ -15,7 +15,7 @@ tools: [read_file, run_command, write_file, invoke_subagent, send_message]
 ## Adaptive Fact-Volume Scaling (MANDATORY FIRST CALL — Zero-Bloat Planner)
 For ALL non-Cast chapters (Chapters 1, 4, 7, 8, custom sections), **FIRST** run the lightweight planner (returns ONLY counts, `mode`, `recommended_subagents`, and scoped `fact_ids` — zero quote dumps):
 ```bash
-python3 project/scripts/plan_chapter_draft.py -C <chat_id> --chapter <chapter_filename> --json
+python3 .agents/scripts/plan_chapter_draft.py -C <chat_id> --chapter <chapter_filename> --json
 ```
 Follow the returned `mode` strictly:
 1. `SINGLE_PASS` (`recommended_subagents == 0`, `F <= 40`): fetch ONLY planned `fact_ids` via `fetch_facts_cmd` (`--export-facts --fact-ids ...`), `--conclusions --sphere ...`, `--subject-brief`, and `--entity-briefs` -> draft directly to `reports/<chat_id>_sections/<chapter_filename>.md` -> `audit_epistemic.py -f`.
@@ -51,11 +51,11 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
   - [CAST-TABLE: !FORBID hand-writing/editing `02_cast.md` or reading `reports/*_entities/*.md` one-by-one]
   - Pipeline: fetch index -> batch-fetch details -> batch-stage all character rows in one command via `--upsert-batch` -> `--verify` (fix any `[🚨 FAIL]` via re-running `--upsert-batch` + `--verify`) -> `--render`:
     ```bash
-    python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-    python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
-    python3 project/scripts/cast_table.py -C <chat_id> --upsert-batch '[{"entity_id":"...","display_name":"...","role_pl":"...","status_text":"... [#ID | YYYY-MM-DD]","motifs_text":"... [#ID | YYYY-MM-DD]","msg_ids":[123]}]'
-    python3 project/scripts/cast_table.py -C <chat_id> --verify
-    python3 project/scripts/cast_table.py -C <chat_id> --render
+    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
+    python3 .agents/scripts/cast_table.py -C <chat_id> --upsert-batch '[{"entity_id":"...","display_name":"...","role_pl":"...","status_text":"... [#ID | YYYY-MM-DD]","motifs_text":"... [#ID | YYYY-MM-DD]","msg_ids":[123]}]'
+    python3 .agents/scripts/cast_table.py -C <chat_id> --verify
+    python3 .agents/scripts/cast_table.py -C <chat_id> --render
     ```
 - **Chapter 4 (`04_attachment_ocean.md` - Attachment & Big Five OCEAN):**
   - Attachment Style Diagnosis (primary & secondary attachment, deactivating strategies, protest behaviors).
@@ -83,11 +83,11 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
 - [ENTITY-FETCH: in `SINGLE_PASS`, REQUIRE `--entity-briefs` then `--entity-briefs --ids <id1,id2,...>` before writing about ANY character]
 - **CLI Retrieval (`SINGLE_PASS` only):**
   ```bash
-  python3 project/scripts/query_chat.py -C <chat_id> --subject-brief
-  python3 project/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <id1,id2,...>
-  python3 project/scripts/checklist.py -C <chat_id> --conclusions --sphere <letters>
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs
-  python3 project/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
+  python3 .agents/scripts/query_chat.py -C <chat_id> --subject-brief
+  python3 .agents/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <id1,id2,...>
+  python3 .agents/scripts/checklist.py -C <chat_id> --conclusions --sphere <letters>
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+  python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <id1,id2,...>
   ```
 
 ### 3.2 Closed Synthesis Delta
@@ -99,7 +99,7 @@ Draft into `reports/<chat_id>_sections/<chapter_filename>.md`:
 1. Write chapter to `reports/<chat_id>_sections/<chapter_filename>.md` (except Ch2 `02_cast.md` -> `cast_table.py --render`).
 2. Non-Cast chapters: run epistemic audit and fix any `[🚨 BREACH]` before returning:
    ```bash
-   python3 project/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
+   python3 .agents/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md
    ```
 3. Return <=5-line (<=150 tokens) receipt via `send_message` to `dossier-supervisor`:
    - Output path (`reports/<chat_id>_sections/<chapter_filename>.md`)

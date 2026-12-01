@@ -264,7 +264,7 @@ def main():
             watchdog_code = check_watchdog_gate(conn, raw_chat_for_watchdog)
             if watchdog_code != 0:
                 print("\n[!] PREREQUISITE ERROR: You cannot initialize or audit the Life Spheres checklist before resolving all third-party entities!", file=sys.stderr)
-                print(f"    Run the sequential watchdog scan first: python3 project/scripts/query_chat.py -C {raw_chat_for_watchdog} --watchdog-scan", file=sys.stderr)
+                print(f"    Run the sequential watchdog scan first: python3 .agents/scripts/query_chat.py -C {raw_chat_for_watchdog} --watchdog-scan", file=sys.stderr)
                 conn.close()
                 sys.exit(1)
 

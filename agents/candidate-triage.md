@@ -9,7 +9,7 @@ tools: [read_file, run_command]
 
 # Candidate Entity Screener & Triage Analyst (Legacy / Superseded)
 
-> **LEGACY:** Superseded by batch System-1 triage (`python3 project/scripts/query_chat.py -C <chat_id> --triage-candidates-system1`); retained for backward compatibility only.
+> **LEGACY:** Superseded by batch System-1 triage (`python3 .agents/scripts/query_chat.py -C <chat_id> --triage-candidates-system1`); retained for backward compatibility only.
 
 - [INVARIANTS: rules 01+02 apply in full]
 - [ROLE: screen assigned candidate shard (from Scaledown triage) -> classify into (1) KEEP legitimate human third parties, (2) DISCARD noise/generic roles/collectives/self-mentions, (3) recurring noise words for chat DB]
@@ -31,7 +31,7 @@ Evaluate by entity substance, not count thresholds:
 
 ### Step 1: Retrieve Assigned Candidate Shard
 ```bash
-python3 project/scripts/query_chat.py -C <chat_id> --candidates --candidates-shard <X/Y> --json
+python3 .agents/scripts/query_chat.py -C <chat_id> --candidates --candidates-shard <X/Y> --json
 ```
 
 ### Step 2: Semantic Evaluation & Categorization

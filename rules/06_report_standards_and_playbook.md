@@ -19,7 +19,7 @@ These rules govern the presentation standards, formatting prohibitions, and outp
 ## 2. Language Standards
 
 1. **Mandatory Default Output Language (Polish):** All conversation summaries, section drafts, and final deliverables MUST be written in analytical Polish by default. Output in English only if explicitly requested by the user.
-2. **Specification & Code Standard (English):** All system prompts, agent definitions, rules, skills, code, and technical comments inside `project/` must remain in English.
+2. **Specification & Code Standard (English):** All system prompts, agent definitions, rules, skills, code, and technical comments inside `.agents/` must remain in English.
 
 ---
 

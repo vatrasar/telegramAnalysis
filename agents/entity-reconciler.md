@@ -28,12 +28,12 @@ tools: [read_file, run_command]
 ## 2. Execution Procedure
 1. Inspect staging & registry:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --pending-entities
-   python3 project/scripts/query_chat.py -C <chat_id> --entities
+   python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
+   python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
 2. Resolve every pending proposal in batches `<= 10` (no blind bulk approval; use single `--approve-entity`/`--merge-entity`/`--reject-entity` if 1–2 items):
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
+   python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
      {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
      {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
      {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
@@ -41,11 +41,11 @@ tools: [read_file, run_command]
    ```
 3. Run anti-conflation audit:
    ```bash
-   python3 project/scripts/query_chat.py -C <chat_id> --conflation-audit
+   python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit
    ```
-   - If `HIGH_RISK` pairs exist: run `python3 project/scripts/query_chat.py -C <chat_id> --auto-triage-conflation`, or if clearly distinct from anchors run `--record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"`.
+   - If `HIGH_RISK` pairs exist: run `python3 .agents/scripts/query_chat.py -C <chat_id> --auto-triage-conflation`, or if clearly distinct from anchors run `--record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"`.
    - If a `HIGH_RISK` pair genuinely requires raw thread disambiguation, leave it in `disambiguation_needed` in your return payload so the workflow dispatches `entity-investigator`.
 4. Build Phase B profiling queue:
-   - Full Stage 2 mode: `python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-queue`
-   - Late-Discovery Mode (Stage 5): run `python3 project/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.
+   - Full Stage 2 mode: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue`
+   - Late-Discovery Mode (Stage 5): run `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.
 5. Apply `PHASE-B-SALIENCE-GATE` & `PHASE-B-BATCHING` and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `batches`).
