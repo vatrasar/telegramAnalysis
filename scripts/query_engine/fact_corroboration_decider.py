@@ -33,6 +33,8 @@ from vector_engine.indexer import init_fact_vector_table
 EmbedFn = Callable[[List[str]], List[List[float]]]
 MAX_DECIDER_CANDIDATES = 25
 DEFAULT_VECTOR_TOP_K = 15
+SAME_CATEGORY_NOUL_THRESHOLD = 0.75
+CROSS_CATEGORY_NOUL_THRESHOLD = 0.85
 
 
 def _is_decision_model(model_name: str) -> bool:
@@ -193,6 +195,14 @@ def _backfill_missing_fact_embeddings(
     conn.commit()
 
 
+def _target_agents_compatible(cand_ta: str, existing_ta: Optional[str]) -> bool:
+    """Return True unless both target_agent values are non-empty and differ."""
+    if not cand_ta:
+        return True
+    ex_ta = (existing_ta or "").strip().lower()
+    return not ex_ta or ex_ta == cand_ta
+
+
 def _collect_candidate_facts(
     conn: sqlite3.Connection,
     chat_id: str,
@@ -202,18 +212,20 @@ def _collect_candidate_facts(
     candidate_quotes: Optional[List[Dict[str, Any]]] = None,
     subject: Optional[str] = None,
     thread_id: Optional[str] = None,
+    target_agent: Optional[str] = None,
     vector_top_k: int = DEFAULT_VECTOR_TOP_K,
     max_candidates: int = MAX_DECIDER_CANDIDATES,
     api_key: Optional[str] = None,
     embed_fn: Optional[EmbedFn] = None,
-) -> Tuple[List[Tuple[int, str, str, Optional[str], str]], Optional[List[float]]]:
+) -> Tuple[List[Tuple[int, str, str, Optional[str], str, str]], Optional[List[float]]]:
     """Retrieve deduplication candidates: Priority 1 (thread/msg overlap) + Priority 2 (full-archive vectors)."""
     cur = conn.cursor()
     subj_val = (subject or "").strip()
+    ta_val = (target_agent or "").strip().lower()
     subj_clause = " AND (lower(coalesce(f.subject, '')) = lower(?) OR f.subject = '' OR f.subject IS NULL)" if subj_val else ""
     subj_params: List[Any] = [subj_val] if subj_val else []
 
-    candidates: List[Tuple[int, str, str, Optional[str], str]] = []
+    candidates: List[Tuple[int, str, str, Optional[str], str, str]] = []
     seen_ids: Set[int] = set()
 
     # Priority 1: Cross-sphere exact thread_id or quote msg_id overlap
@@ -238,13 +250,15 @@ def _collect_candidate_facts(
 
     if overlap_clauses:
         sql_p1 = (
-            "SELECT f.fact_id, f.fact_summary, f.category, f.sphere_id, coalesce(f.subject, '') "
+            "SELECT f.fact_id, f.fact_summary, f.category, f.sphere_id, coalesce(f.subject, ''), coalesce(f.target_agent, '') "
             "FROM discovered_facts f WHERE f.chat_id = ? AND (" + " OR ".join(overlap_clauses) + ")"
-            + subj_clause + " ORDER BY f.fact_id DESC LIMIT ?;"
+            + subj_clause + " ORDER BY f.fact_id DESC;"
         )
-        cur.execute(sql_p1, [chat_id] + overlap_params + subj_params + [max_candidates])
+        cur.execute(sql_p1, [chat_id] + overlap_params + subj_params)
         for row in cur.fetchall():
-            if row[0] not in seen_ids:
+            if len(candidates) >= max_candidates:
+                break
+            if row[0] not in seen_ids and _target_agents_compatible(ta_val, row[5]):
                 seen_ids.add(row[0])
                 candidates.append(row)
 
@@ -263,20 +277,22 @@ def _collect_candidate_facts(
 
     if cand_vec is not None and len(candidates) < max_candidates:
         sql_vec = (
-            "SELECT fe.fact_id, fe.fact_summary, fe.category, fe.sphere_id, coalesce(fe.subject, ''), fe.embedding "
-            "FROM fact_embeddings fe WHERE fe.chat_id = ? AND fe.embedding IS NOT NULL"
+            "SELECT fe.fact_id, fe.fact_summary, fe.category, fe.sphere_id, coalesce(fe.subject, ''), "
+            "coalesce(f.target_agent, ''), fe.embedding "
+            "FROM fact_embeddings fe LEFT JOIN discovered_facts f ON fe.fact_id = f.fact_id "
+            "WHERE fe.chat_id = ? AND fe.embedding IS NOT NULL"
         )
         vec_params: List[Any] = [chat_id]
         if subj_val:
             sql_vec += " AND (lower(coalesce(fe.subject, '')) = lower(?) OR fe.subject = '' OR fe.subject IS NULL)"
             vec_params.append(subj_val)
         cur.execute(sql_vec, vec_params)
-        scored: List[Tuple[float, Tuple[int, str, str, Optional[str], str]]] = []
-        for f_id, f_sum, f_cat, f_sph, f_subj, blob in cur.fetchall():
-            if f_id in seen_ids or not blob:
+        scored: List[Tuple[float, Tuple[int, str, str, Optional[str], str, str]]] = []
+        for f_id, f_sum, f_cat, f_sph, f_subj, f_ta, blob in cur.fetchall():
+            if f_id in seen_ids or not blob or not _target_agents_compatible(ta_val, f_ta):
                 continue
             sim = dot_product(cand_vec, deserialize_vector(blob))
-            scored.append((sim, (f_id, f_sum, f_cat, f_sph, f_subj)))
+            scored.append((sim, (f_id, f_sum, f_cat, f_sph, f_subj, f_ta)))
         scored.sort(key=lambda x: x[0], reverse=True)
         slots = min(vector_top_k, max_candidates - len(candidates))
         for _, row in scored[:slots]:
@@ -285,7 +301,7 @@ def _collect_candidate_facts(
     elif cand_vec is None and len(candidates) < max_candidates:
         # Offline fallback (no embedding provider available): newest domain facts
         sql_fb = (
-            "SELECT f.fact_id, f.fact_summary, f.category, f.sphere_id, coalesce(f.subject, '') "
+            "SELECT f.fact_id, f.fact_summary, f.category, f.sphere_id, coalesce(f.subject, ''), coalesce(f.target_agent, '') "
             "FROM discovered_facts f WHERE f.chat_id = ?"
         )
         fb_params: List[Any] = [chat_id]
@@ -295,10 +311,10 @@ def _collect_candidate_facts(
         else:
             sql_fb += " AND f.category = ?"
             fb_params.append(category)
-        sql_fb += subj_clause + " ORDER BY f.fact_id DESC LIMIT ?;"
-        cur.execute(sql_fb, fb_params + subj_params + [max_candidates])
+        sql_fb += subj_clause + " ORDER BY f.fact_id DESC;"
+        cur.execute(sql_fb, fb_params + subj_params)
         for row in cur.fetchall():
-            if row[0] not in seen_ids and len(candidates) < max_candidates:
+            if row[0] not in seen_ids and len(candidates) < max_candidates and _target_agents_compatible(ta_val, row[5]):
                 seen_ids.add(row[0])
                 candidates.append(row)
 
@@ -314,6 +330,7 @@ def match_or_deduplicate_fact(
     candidate_quotes: Optional[List[Dict[str, Any]]] = None,
     subject: Optional[str] = None,
     thread_id: Optional[str] = None,
+    target_agent: Optional[str] = None,
     api_key: Optional[str] = None,
     model: Optional[str] = None,
     embed_fn: Optional[EmbedFn] = None,
@@ -325,6 +342,7 @@ def match_or_deduplicate_fact(
     Returns `(verdict, matched_fact_id, rationale)` or, when `return_embedding=True`,
     `(verdict, matched_fact_id, rationale, candidate_embedding)`.
     """
+    ta_val = (target_agent or "").strip().lower()
     existing_facts, cand_vec = _collect_candidate_facts(
         conn=conn,
         chat_id=chat_id,
@@ -334,6 +352,7 @@ def match_or_deduplicate_fact(
         candidate_quotes=candidate_quotes,
         subject=subject,
         thread_id=thread_id,
+        target_agent=target_agent,
         api_key=api_key,
         embed_fn=embed_fn,
     )
@@ -365,7 +384,7 @@ def match_or_deduplicate_fact(
     state_lines = [
         "NEW CANDIDATE FACT PROPOSAL:",
         f"- Summary: {candidate_summary.strip()}",
-        f"- Category: {category} | Sphere: {sphere_id or 'General'} | Thread: {thread_id or 'N/A'}",
+        f"- Category: {category} | Sphere: {sphere_id or 'General'} | Target: {target_agent or 'N/A'} | Thread: {thread_id or 'N/A'}",
     ]
     if candidate_quotes:
         state_lines.append("- Evidence Quotes:")
@@ -375,26 +394,29 @@ def match_or_deduplicate_fact(
             state_lines.append(f"  * [#{q_id}] {q_text[:180]}")
 
     state_lines.append("\nEXISTING CANDIDATE FACTS (THREAD OVERLAP + TOP VECTOR MATCHES ACROSS ARCHIVE):")
-    for f_id, f_sum, f_cat, f_sph, _ in existing_facts:
+    cand_meta: Dict[int, Tuple[str, str]] = {}
+    for f_id, f_sum, f_cat, f_sph, _, f_ta in existing_facts:
         opt_key = f"fact_{f_id}"
+        cand_meta[f_id] = (f_cat or "", f_ta or "")
         criteria[opt_key] = f"Fact #{f_id} [{f_cat}/{f_sph or 'Gen'}]: {f_sum.strip()[:130]}"
-        state_lines.append(f"- [{opt_key}] ({f_cat}, Sphere {f_sph or 'General'}): {f_sum.strip()[:200]}")
+        state_lines.append(f"- [{opt_key}] ({f_cat}, Sphere {f_sph or 'General'}, Target {f_ta or 'N/A'}): {f_sum.strip()[:200]}")
 
     questions = {
         "matched_fact": {
             "type": "choice",
             "instructions": (
-                "Evaluate whether the new candidate fact describes the EXACT same underlying psychological trait, "
-                "biographical milestone, or conflict pattern as one of the existing facts (meaning it should merely "
-                "corroborate it with new quotes), or if it constitutes a separate distinct fact."
+                "Evaluate whether the new candidate fact asserts the EXACT same underlying analytical claim, "
+                "biographical milestone, or behavioral pattern as one of the existing facts (meaning it should merely "
+                "corroborate it with new quotes). Do NOT merge if a different Category frames a distinct analytical "
+                "dimension (e.g. relational_dynamics vs attachment_style) even when sharing overlapping statistics, dates, or quotes."
             ),
             "criteria": criteria,
         },
         "is_exact_corroboration": {
             "type": "noul",
             "instructions": (
-                "Is the candidate proposal a direct substantive corroboration/repetition of the selected existing fact, "
-                "such that attaching new quotes to that existing fact preserves epistemic accuracy without losing a distinct insight?"
+                "Is the candidate proposal a direct substantive repetition of the selected existing fact—NOT a distinct "
+                "analytical angle or different category—such that attaching quotes preserves epistemic accuracy without losing a distinct insight?"
             ),
         },
     }
@@ -412,10 +434,17 @@ def match_or_deduplicate_fact(
     choice_val = answers.get("matched_fact", {}).get("choice", "none_new")
     noul_prob = float(answers.get("is_exact_corroboration", {}).get("noul", 0.0))
 
-    if choice_val != "none_new" and choice_val.startswith("fact_") and noul_prob >= 0.5:
+    if choice_val != "none_new" and choice_val.startswith("fact_"):
         try:
             matched_id = int(choice_val.replace("fact_", ""))
-            return _ret("corroborates_existing", matched_id, f"System-1 matched Fact #{matched_id} (p_corroboration={noul_prob:.3f})")
+            m_cat, m_ta = cand_meta.get(matched_id, ("", ""))
+            if not _target_agents_compatible(ta_val, m_ta):
+                return _ret("new_fact", None, f"target_agent_mismatch_preserved_new (cand={ta_val}, existing={m_ta})")
+            same_cat = (m_cat or "").strip().lower() == (category or "").strip().lower()
+            req_threshold = SAME_CATEGORY_NOUL_THRESHOLD if same_cat else CROSS_CATEGORY_NOUL_THRESHOLD
+            if noul_prob >= req_threshold:
+                return _ret("corroborates_existing", matched_id, f"System-1 matched Fact #{matched_id} (p_corroboration={noul_prob:.3f}, threshold={req_threshold:.2f})")
+            return _ret("new_fact", None, f"System-1 rejected merge below threshold (choice={choice_val}, p_corroboration={noul_prob:.3f}, threshold={req_threshold:.2f})")
         except ValueError:
             pass
 

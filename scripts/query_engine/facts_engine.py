@@ -228,7 +228,7 @@ def record_discovered_fact(
         verdict, matched_id, rationale, cand_embedding = match_or_deduplicate_fact(
             conn=conn, chat_id=chat_id, candidate_summary=fact_summary,
             category=canon_cat, sphere_id=canon_sph, candidate_quotes=norm_quotes,
-            subject=subj_val, thread_id=thread_id, return_embedding=True,
+            subject=subj_val, thread_id=thread_id, target_agent=agent, return_embedding=True,
         )
         if verdict == "corroborates_existing" and matched_id:
             target_fact_id = matched_id
