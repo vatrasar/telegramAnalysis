@@ -15,6 +15,7 @@ tools: [read_file, run_command]
 ## 1. Decision Rules
 - [DEDUP: cross-reference all `--pending-entities` against `query_chat.py -C <chat_id> --entities`; consolidate aliases (e.g. "Dr. Sarah" / "pediatrician") into one canonical entity; preserve aliases in `--desc`]
 - [CARDINALITY: distinct people sharing a role (`K>=2`) => separate entities with distinguishing anchors (`Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
+- [NAMELESS-DISAMBIGUATION: pending proposal without a proper personal name (descriptive label e.g. `French_Friend`, `Aggressive_Suitor`, `Son_of_Diplomat`) that has a `suspected_neighbors` entry sharing role/thread/anchor/±2d window => !FORBID approving as distinct without investigation; REQUIRE routing pair + `thread_ids` to `disambiguation_needed`]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Director"`; casual teasing/slurs (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
 - [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) only (never include in third-party batches); !FORBID deep profiling for third parties exclusive to Interlocutor's private circle (exception: mutual acquaintances substantively tied to BOTH Subject & Interlocutor)]
 - [PHASE-B-SALIENCE-GATE: qualify entity for `entity-deep-profiler` ONLY if >=1 holds:
@@ -45,6 +46,7 @@ tools: [read_file, run_command]
    ```
    - If `HIGH_RISK` pairs exist: run `python3 .agents/scripts/query_chat.py -C <chat_id> --auto-triage-conflation`, or if clearly distinct from anchors run `--record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"`.
    - If a `HIGH_RISK` pair genuinely requires raw thread disambiguation, leave it in `disambiguation_needed` in your return payload so the workflow dispatches `entity-investigator`.
+   - In `post_phase_b_dedup` mode (resolving `suspected_duplicates` from `entity-deep-profiler`): merge confirmed duplicate registered entities via `python3 .agents/scripts/query_chat.py -C <chat_id> --merge-registered-entity "<Source>" --into-entity "<Target>" --reason "<evidence>"`, or record distinct pair if refuted.
 4. Build Phase B profiling queue:
    - Full Stage 2 mode: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue`
    - Late-Discovery Mode (Stage 5): run `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.

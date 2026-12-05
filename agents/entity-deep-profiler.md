@@ -27,6 +27,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
   - Instruct workers: snippet-first protocol + negative STOP criterion -> report via `send_message`.
   - [WAIT-PROTOCOL: wait for `send_message` and synthesize from worker reports !FORBID ad-hoc Python (`python3 -c "import json..."`) or `tail` on `.jsonl` transcripts]
 - [ANCHORS: REQUIRE `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"` on every claim/observation !FORBID paraphrasing inside quotes]
+- [DUPLICATE-REPORTING: if full-thread inspection reveals an assigned entity is the SAME physical person as another registered entity in `chat_entities` => !FORBID silently copying identical quotes to both; REQUIRE reporting `{"entity_a": "<src>", "entity_b": "<tgt>", "evidence_anchors": ["[#ID]"], "reason": "<proof>"}` in `suspected_duplicates` receipt field]
 
 ## 2. Operational Execution Workflow
 
@@ -60,4 +61,4 @@ Do NOT write `.md` files to disk. For every entity in the batch:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --update-entity-notes "<entity_id>" --notes "<2-4 sentence concise synthesis with [#ID]>"
    ```
-3. Return compact receipt (≤5 lines) listing persisted entity IDs and fact counts.
+3. Return compact receipt (≤5 lines) listing persisted entity IDs and fact counts, plus `suspected_duplicates` array if any duplicate entities were detected.

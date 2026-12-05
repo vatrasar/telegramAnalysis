@@ -14,6 +14,7 @@ from .staging_entities import (
     record_distinct_pair,
 )
 from .staging_batch import resolve_entities_batch
+from .staging_neighbors import merge_registered_entity
 
 
 def handle_staging_cli_actions(
@@ -28,6 +29,7 @@ def handle_staging_cli_actions(
         getattr(args, "pending_entities", False),
         getattr(args, "approve_entity", None) is not None,
         getattr(args, "merge_entity", None),
+        getattr(args, "merge_registered_entity", None),
         getattr(args, "reject_entity", None) is not None,
         getattr(args, "record_distinct_pair", None),
         getattr(args, "resolve_entities_batch", None),
@@ -92,11 +94,17 @@ def handle_staging_cli_actions(
                 print("   (No pending candidate entities in staging. All proposals reviewed.)")
             for p in pending:
                 t_str = f" [Thread: {p['source_thread_id']}]" if p['source_thread_id'] else ""
-                print(f"  [#{p['staging_id']}] {p['proposed_name']} | Role: {p['proposed_role'] or 'N/A'}{t_str}")
+                dr = p.get("date_range")
+                d_str = f" [Dates: {dr['min']}..{dr['max']}]" if dr else ""
+                print(f"  [#{p['staging_id']}] {p['proposed_name']} | Role: {p['proposed_role'] or 'N/A'}{t_str}{d_str}")
+                if p.get("extracted_anchors"):
+                    print(f"      Extracted #IDs: {', '.join(f'#{m}' for m in p['extracted_anchors'])}")
                 if p['context_notes']:
                     print(f"      Notes: {p['context_notes']}")
                 if p['anchors']:
                     print(f"      Anchors: {p['anchors']}")
+                for nb in p.get("suspected_neighbors", []):
+                    print(f"      ⚠️ Suspected Neighbor ({nb['kind']}): {nb['name']} ({nb['ref']}) -> {', '.join(nb['reasons'])}")
             print("=" * 80 + "\n")
         return True
 
@@ -138,6 +146,27 @@ def handle_staging_cli_actions(
                 print(f"[!] Error: {res['error']}")
             else:
                 print(f"[✓] {res.get('resolution')}")
+        return True
+
+    if getattr(args, "merge_registered_entity", None):
+        if not getattr(args, "into_entity", None):
+            print("[!] Error: --merge-registered-entity requires --into-entity '<Target_Name_Or_ID>'")
+            sys.exit(1)
+        res = merge_registered_entity(
+            db_path=args.db,
+            chat_id=resolved_chat_id,
+            source_entity=args.merge_registered_entity,
+            target_entity=args.into_entity,
+            reason=getattr(args, "reason", None),
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif "error" in res:
+            print(f"[!] Error: {res['error']}")
+        else:
+            print(f"[✓] {res.get('resolution')}")
+        if "error" in res:
+            sys.exit(1)
         return True
 
     if getattr(args, "reject_entity", None) is not None:

@@ -59,6 +59,25 @@ RECEIPT_SCHEMA = {
     "required": ["status", "blockers"],
 }
 
+PROFILER_RECEIPT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": STR,
+        "items_persisted": INT,
+        "files_written": STR_ARR,
+        "blockers": STR,
+        "suspected_duplicates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"entity_a": STR, "entity_b": STR, "evidence_anchors": STR_ARR, "reason": STR},
+                "required": ["entity_a", "entity_b", "reason"],
+            },
+        },
+    },
+    "required": ["status", "blockers"],
+}
+
 RECONCILER_SCHEMA = {
     "type": "object",
     "properties": {
@@ -438,14 +457,32 @@ if MODE != "atena":
             f"Deep-profile assigned entity batch `{bname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
             f"ENTITIES & PRE-MAPPED THREADS:\n{json.dumps(batch['entities'], ensure_ascii=False, indent=1)}\n"
             "Persist Module A & B facts to `discovered_facts` and concise synthesis via `--update-entity-notes` "
-            "(SQLite-only; do NOT write `.md` files), and return JSON receipt."
+            "(SQLite-only; do NOT write `.md` files). If threads show an entity is the SAME person as another "
+            "registered entity, report it in `suspected_duplicates` instead of duplicating quotes, and return JSON receipt."
         )
-        return tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
+        return tracked_agent("stage2", prompt, PROFILER_RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
 
 
     wave2_tasks = [dyad_task] + [make_profiler_agent(b) for b in rec_stage2.get("batches", [])]
     log(f"▸ Wave 2: profiling Interlocutor Dyad + {len(bnames)} third-party batch(es) {bnames if bnames else ''}")
-    await run_batched(wave2_tasks, lambda t: t)
+    wave2_results = await run_batched(wave2_tasks, lambda t: t)
+
+    suspected_dups: List[Dict[str, Any]] = []
+    for res in wave2_results[1:]:
+        if isinstance(res, dict) and res.get("suspected_duplicates"):
+            suspected_dups.extend(res["suspected_duplicates"])
+
+    if suspected_dups:
+        log(f"⚠️ Phase B reported {len(suspected_dups)} suspected duplicate pair(s) — invoking Entity Reconciler (post_phase_b_dedup)...")
+        dedup_prompt = (
+            f"Execute Post-Phase-B Duplicate Reconciliation (`post_phase_b_dedup`) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            f"SUSPECTED DUPLICATES REPORTED BY ENTITY-DEEP-PROFILER:\n{json.dumps(suspected_dups, ensure_ascii=False, indent=1)}\n"
+            "1. Inspect `--entities` and `--conflation-audit`.\n"
+            "2. For confirmed duplicate pairs, merge them via `--merge-registered-entity \"<Source>\" --into-entity \"<Target>\" --reason \"<evidence>\"`.\n"
+            "3. For refuted pairs, record `--record-distinct-pair \"<A>\" \"<B>\" --reason \"<evidence>\"`.\n"
+            "4. Return structured JSON receipt."
+        )
+        await tracked_agent("stage2_dedup", dedup_prompt, RECONCILER_SCHEMA, role="Entity Reconciler (Post-Phase-B Dedup)", type_name="entity-reconciler")
 
     gate1 = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
     if gate1.returncode != 0:
