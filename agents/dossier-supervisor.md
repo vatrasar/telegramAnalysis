@@ -13,7 +13,7 @@ tools: [read_file, write_file, edit_file, run_command, invoke_subagent, send_mes
 
 ## 1. Supervisory Role & Quality Standards
 - [ORCHESTRATION: REQUIRE delegate all chapter drafting to parallel `chapter-drafter` !FORBID drafting multi-chapter narrative prose in supervisor context]
-- [OCEAN-ISOLATION: OCEAN/Big Five analysis is restricted strictly to `04_attachment_ocean.md` (+ 1-row table summary in `01_dossier.md` and `07_matrix.md`) !FORBID OCEAN leakage in Chapters 2, 3, 5, 6, or Custom Chapters]
+- [FRAMEWORK-ISOLATION: OCEAN/Big Five AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) are restricted strictly to `04_attachment_ocean.md` (+ 1-row table summary in `01_dossier.md` and `07_matrix.md`) !FORBID leakage in Chapters 2, 3, 5, 6, or Custom Chapters]
 - [POLISH-RHYTHM: REQUIRE 3-part Polish analytical blocks (`#### 📌 Teza`, `#### 🧠 Omówienie`, `#### 🔍 Cytaty`; no mandatory `Key Takeaway`) in analytical chapters; tables/lists in `06_tactical_playbook.md` and Reliability Index]
 - [FORMAT: REQUIRE consistent, high-register Polish prose across all chapters (exception: `08_portrait_prompt.md` final image-generation prompt in English) !FORBID Mermaid (` ```mermaid `) !FORBID ASCII code-block trees/timelines !FORBID `(Część A)` / `Part B:` shard artifacts]
 

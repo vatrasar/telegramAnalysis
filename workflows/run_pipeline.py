@@ -869,9 +869,9 @@ else:
                 )
 
         ocean_rule = (
-            "- OCEAN ALLOWED HERE ONLY: analyze Attachment Style + all 5 Big Five (OCEAN) dimensions cleanly (1 subsection per trait)."
+            "- OCEAN & ATTACHMENT ALLOWED HERE ONLY: analyze Attachment Style + all 5 Big Five (OCEAN) dimensions cleanly (1 subsection per trait)."
             if fname == "04_attachment_ocean.md"
-            else "- HARD OCEAN ISOLATION: !FORBID Big Five / OCEAN terminology (`OCEAN`, `Big Five`, `Wielka Piątka`, `Neurotyczność`, `Sumienność`, `Ugodowość`, `Ekstrawersja`, `Otwartość na doświadczenia`) except a 1-row summary inside the Case File Header table in `01_dossier.md`."
+            else "- HARD OCEAN & ATTACHMENT ISOLATION: !FORBID Big Five / OCEAN terminology AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) except a 1-row summary inside the Case File Header table in `01_dossier.md`. Describe concrete behaviors instead."
         )
 
         drafter_role = f"Chapter Drafter - {fname}"

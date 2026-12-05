@@ -39,6 +39,13 @@ OCEAN_LEAK_RE = re.compile(
     r"\b(?:OCEAN|Big\s+Five|Wielk[aąę]\s+Piątk[aąę]|neurotyczn\w*|ekstrawersj\w*|sumiennoś\w*|ugodowoś\w*|otwartoś[ćc]\w*\s+na\s+doświadczeni\w*)\b",
     re.IGNORECASE,
 )
+ATTACHMENT_LEAK_RE = re.compile(
+    r"\b(?:styl\w*\s+przywiązani\w*|teori\w*\s+przywiązani\w*|attachment\s+(?:style|theory)|"
+    r"lękowo-unikając\w*|lękowo-zaabsorbowan\w*|unikająco-zbywając\w*|unikająco-oddalając\w*|"
+    r"odrzucająco-unikając\w*|fearful-avoidant|dismissive-avoidant|anxious-preoccupied|"
+    r"Bowlby\w*|Ainsworth\w*)\b",
+    re.IGNORECASE,
+)
 SHARD_ARTIFACT_RE = re.compile(
     r"(?:\((?:Część|Part)\s+[A-Z]\b[^)]*\)|\([a-z0-9_/]+,\s*[a-z0-9_/]+,\s*[a-z0-9_/]+\))",
     re.IGNORECASE,
@@ -111,6 +118,14 @@ def audit_markdown_file(path: Path) -> List[Dict[str, Any]]:
                         "line": idx,
                         "rule": "ocean_leakage",
                         "detail": f"OCEAN/Big Five terminology ('{m_oc.group(0)}') is restricted to 04_attachment_ocean.md.",
+                    })
+                m_att = ATTACHMENT_LEAK_RE.search(line)
+                if m_att:
+                    issues.append({
+                        "file": fname,
+                        "line": idx,
+                        "rule": "attachment_leakage",
+                        "detail": f"Attachment Theory clinical label ('{m_att.group(0)}') is restricted to 04_attachment_ocean.md.",
                     })
 
         m_head = HEADING_RE.match(line)

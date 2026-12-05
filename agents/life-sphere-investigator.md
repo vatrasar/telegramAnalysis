@@ -136,7 +136,7 @@ Draft to `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`.
 
 **Drafting Standards:**
 - [LANGUAGE: REQUIRE Polish default; concrete, behavior-focused analytical prose]
-- [OCEAN-ISOLATION: !FORBID Big Five / OCEAN terminology (`OCEAN`, `Big Five`, `Wielka Piątka`, `Neurotyczność`, `Sumienność`, `Ugodowość`, `Ekstrawersja`, `Otwartość na doświadczenia`) in `03_<letter>_*.md` — OCEAN belongs exclusively in Chapter 4]
+- [FRAMEWORK-ISOLATION: !FORBID Big Five / OCEAN terminology (`OCEAN`, `Big Five`, `Wielka Piątka`, `Neurotyczność`, `Sumienność`, `Ugodowość`, `Ekstrawersja`, `Otwartość na doświadczenia`) AND !FORBID clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) in `03_<letter>_*.md` — both belong exclusively in Chapter 4; in Sphere E describe concrete romantic behaviors instead]
 - [PRUNING: synthesize ONLY `completed` dimensions; omit `no_data` !FORBID placeholders (*"Brak danych"*, *"Brak informacji"*, *"Temat ten nie był poruszany"*, *"No information available"*)]
 - [EXPOSED-STIMULUS: interlocutor introduces topic + subject ignores/deflects/evades => record as boundary/low-engagement observation, NOT `no_data`]
 - [STRUCTURE: every substantive subsection uses the 3-part Polish rhythm (NO mandatory `Key Takeaway`, NO English boilerplate headings):

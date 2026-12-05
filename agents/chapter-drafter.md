@@ -27,9 +27,9 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
 
 ## 2. Anti-Fluff, OCEAN Isolation & Polish Structure
 
-### 2.1 Hard OCEAN (Big Five) Isolation
-- **ONLY `04_attachment_ocean.md`** may analyze Big Five / OCEAN traits (`O`, `C`, `E`, `A`, `N`).
-- **ALL OTHER CHAPTERS:** `!FORBID` OCEAN / Big Five terminology (`OCEAN`, `Big Five`, `Wielka Piątka`, `Neurotyczność`, `Sumienność`, `Ugodowość`, `Ekstrawersja`, `Otwartość na doświadczenia`) — the ONLY exception is a single summary row inside the Case File Header table in `01_dossier.md` and the Concluding Matrix table in `07_matrix.md`.
+### 2.1 Hard OCEAN (Big Five) & Attachment Style Isolation
+- **ONLY `04_attachment_ocean.md`** may analyze Big Five / OCEAN traits (`O`, `C`, `E`, `A`, `N`) or use clinical Attachment Theory labels (`styl przywiązania`, `teoria przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `Anxious-Preoccupied`, `lękowo-unikający`, `odrzucająco-unikający`, `Bowlby`, `Ainsworth`).
+- **ALL OTHER CHAPTERS:** `!FORBID` OCEAN / Big Five terminology and clinical Attachment Theory labels — the ONLY exception is a single 1-row summary inside the Case File Header table in `01_dossier.md` and the Concluding Matrix table in `07_matrix.md`. In all other chapters (including Sphere E and Playbook), describe concrete observed behaviors (e.g., withdrawing, cutting off contact, fear of vulnerability) rather than repeating academic classification labels.
 
 ### 2.2 Polish 3-Part Analytical Rhythm vs. Tables
 - **Analytical Chapters (`03_*`, `03_custom_*`, `04_attachment_ocean.md`, `05_reliability_and_defenses.md` prose subsections):**

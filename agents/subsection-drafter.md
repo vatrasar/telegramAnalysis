@@ -18,7 +18,7 @@ Every analytical subsection uses this exact 3-part Polish structure (NO `Key Tak
 2. `#### 🧠 Omówienie` (focused mechanisms, developmental roots, contradictions; new paragraph = new substance)
 3. `#### 🔍 Cytaty` (`> [#<msg_id> | YYYY-MM-DD] "<verbatim quote>"` + brief context; 2–4 strongest quotes)
 
-- [OCEAN-ISOLATION: !FORBID OCEAN / Big Five terminology outside `04_attachment_ocean` subsections!]
+- [FRAMEWORK-ISOLATION: !FORBID OCEAN / Big Five terminology AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) outside `04_attachment_ocean` subsections!]
 - [PROPORTIONAL-DEPTH: 1–2 isolated observations = 2–3 sentences inside a broader section !FORBID standalone subsection/table]
 - [FORMAT: REQUIRE Markdown tables & bulleted lists !FORBID Mermaid blocks (````mermaid```) or ASCII tree/timeline pipes (`│`, `├──`, `└──`)]
 - [QUOTES: REQUIRE 100% verbatim quotes with `[#ID | YYYY-MM-DD]`; repeated `#ID` quotes are ALLOWED when substantively relevant]

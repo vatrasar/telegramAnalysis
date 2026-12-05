@@ -74,11 +74,11 @@ Instructions:
    ```
 2. Verify all 6 section files listed in Step 2 exist and pass QA:
    - [LANGUAGE: REQUIRE high-register, analytical Polish by default]
-   - [STRUCTURE: REQUIRE 4-part Thesis-First per thematic subsection:]
-     1. `### 📌 The Core Thesis` (2–3 bold, definitive sentences)
-     2. `### 🧠 In-Depth Psychological Analysis` (mechanisms, developmental roots, ego defenses)
-     3. `### 🔍 Verbatim Evidence & Case Studies` (anchored verbatim quotes `[#ID | YYYY-MM-DD]`)
-     4. `### 💡 Key Takeaway` (1–2 punchy practical diagnostic sentences)
+   - [FRAMEWORK-ISOLATION: !FORBID OCEAN/Big Five terminology AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) in `03_*` sphere sections — reserve both for Ch. 4]
+   - [STRUCTURE: REQUIRE 3-part Polish analytical rhythm per substantive subsection (NO `Key Takeaway`, NO English boilerplate headings):]
+     1. `#### 📌 Teza` (1–2 bold, definitive sentences)
+     2. `#### 🧠 Omówienie` (focused behavioral mechanisms, contradictions, and relational dynamics)
+     3. `#### 🔍 Cytaty` (2–4 strongest verbatim quotes `[#ID | YYYY-MM-DD]`)
    - [CLEANLINESS: REQUIRE omit `no_data`, 100% verbatim quotes + `[#ID | YYYY-MM-DD]` (no unanchored biographical/geographic descriptors) !FORBID placeholders (*"Brak danych"*, *"Brak informacji"*, *"Brak wzmianek"*), Mermaid (`` ```mermaid``` ``), ASCII trees (`│`, `├──`, `└──` — use Markdown tables or bulleted hierarchies)]
 3. Return concise, structured completion report to Main Coordinator:
    - 50 criteria status breakdown (`completed`, `no_data`, `not_applicable`),

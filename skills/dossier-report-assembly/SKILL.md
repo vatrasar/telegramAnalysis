@@ -27,7 +27,7 @@ description: >-
 - **Custom Chapters (`03_custom_<slug>.md`):** AI-proposed special chapters for cross-cutting themes requiring dedicated focus (`## Rozdział Specjalny: <Tytuł>`).
 
 ### Chapter 4 (`04_attachment_ocean.md`): Profil Psychologiczny — Styl Przywiązania i Wielka Piątka (OCEAN)
-- **ONLY chapter in the report analyzing Big Five / OCEAN.**
+- **ONLY chapter in the report analyzing Big Five / OCEAN or using clinical Attachment Theory labels** (`styl przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `lękowo-unikający`, `Bowlby/Ainsworth`). All other chapters must describe concrete behaviors without repeating these labels (except 1-row table summaries in `01_dossier.md` and `07_matrix.md`).
 - Clean logical subsections: `### 4.1. Styl Przywiązania` (`Secure`, `Anxious-Preoccupied`, `Dismissive-Avoidant`, `Fearful-Avoidant`), `### 4.2. Otwartość (O)`, `### 4.3. Sumienność (C)`, `### 4.4. Ekstrawersja (E)`, `### 4.5. Ugodowość (A)`, `### 4.6. Neurotyczność (N)` (each with `Low/Moderate/High` + subscale table where helpful), `### 4.7. Triangulacja i Archetypy Relacyjne`.
 
 ### Chapter 5 (`05_reliability_and_defenses.md`): Mechanizmy Obronne, Ślepe Plamki i Wiarygodność Deklaracji
