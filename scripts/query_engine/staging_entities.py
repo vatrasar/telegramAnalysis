@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 
 from .entities import ensure_entities_tables, register_entity, get_chat_entities
+from .staging_neighbors import enrich_pending_entities
 from .thread_locks import release_thread_read_lock
 
 
@@ -206,7 +207,7 @@ def get_pending_staging_entities(db_path: str, chat_id: str) -> List[Dict[str, A
             "status": r[8],
             "created_at": r[9]
         })
-    return results
+    return enrich_pending_entities(db_path, chat_id, results)
 
 
 def approve_staging_entity(

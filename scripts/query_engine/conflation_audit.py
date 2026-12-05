@@ -8,6 +8,12 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Set, Tuple
 
 from .entities import get_chat_entities
+from .conflation_signals import (
+    strip_boundary_sections,
+    collect_entity_anchors,
+    compute_rare_idf_tokens,
+    compute_entity_semantic_matrix,
+)
 
 # Critical kinship and social role keywords prone to conflation
 ROLE_KEYWORDS = {
@@ -114,7 +120,13 @@ def _matches_keyword(text: str, kws: List[str]) -> bool:
     return False
 
 
-def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
+def run_conflation_audit(
+    db_path: str,
+    chat_id: str,
+    semantic_threshold: float = 0.72,
+    use_semantic: bool = True,
+    precomputed_vectors: Optional[List[List[float]]] = None,
+) -> Dict[str, Any]:
     """Run anti-conflation and collision risk audit on registered entities with cluster grouping."""
     entities = get_chat_entities(db_path, chat_id=chat_id)
     if len(entities) < 2:
@@ -128,6 +140,14 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
         }
 
     exclude_tokens = _get_chat_participant_tokens(db_path, chat_id)
+    entity_anchors = collect_entity_anchors(db_path, chat_id, entities)
+    rare_tokens_by_eid = compute_rare_idf_tokens(entities, exclude_tokens)
+    semantic_matrix: Optional[List[List[float]]] = None
+    semantic_fallback_reason: Optional[str] = None
+    if use_semantic:
+        semantic_matrix, semantic_fallback_reason = compute_entity_semantic_matrix(
+            entities, precomputed_vectors=precomputed_vectors
+        )
 
     # Load verified distinct pairs from SQLite
     verified_pairs: Set[Tuple[str, str]] = set()
@@ -175,19 +195,38 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
                 if _matches_keyword(role_text1, kws) and _matches_keyword(role_text2, kws):
                     shared_roles.append(role_group)
 
-            # Match demographics on name + verified_role
+            # Match demographics on name + verified_role + boundary-stripped descriptors/notes
+            stripped_1 = strip_boundary_sections(f"{e1.get('associated_descriptors') or ''} {e1.get('notes') or ''}")
+            stripped_2 = strip_boundary_sections(f"{e2.get('associated_descriptors') or ''} {e2.get('notes') or ''}")
+            demo_text1 = f"{role_text1} {stripped_1}".lower()
+            demo_text2 = f"{role_text2} {stripped_2}".lower()
+
             shared_demographics = []
             for demo_group, kws in DEMOGRAPHIC_KEYWORDS.items():
-                if _matches_keyword(role_text1, kws) and _matches_keyword(role_text2, kws):
+                if _matches_keyword(demo_text1, kws) and _matches_keyword(demo_text2, kws):
                     shared_demographics.append(demo_group)
 
+            shared_anchors = sorted(
+                entity_anchors.get(e1["entity_id"], set()) & entity_anchors.get(e2["entity_id"], set())
+            )
+            shared_rare = sorted(
+                rare_tokens_by_eid.get(e1["entity_id"], set()) & rare_tokens_by_eid.get(e2["entity_id"], set())
+            )
+            sem_sim = semantic_matrix[i][j] if semantic_matrix is not None else None
+
             reasons = []
+            if shared_anchors:
+                reasons.append(f"HARD_ANCHOR_OVERLAP: Shared message ID(s): [{', '.join(f'#{m}' for m in shared_anchors)}]")
             if shared_name_tokens:
                 reasons.append(f"Shared name token(s): [{', '.join(sorted(shared_name_tokens))}]")
             if shared_roles:
                 reasons.append(f"Shared role category: [{', '.join(sorted(shared_roles))}]")
             if shared_demographics:
                 reasons.append(f"Shared demographic/trait: [{', '.join(sorted(shared_demographics))}]")
+            if len(shared_rare) >= 2:
+                reasons.append(f"Shared rare descriptor token(s): [{', '.join(shared_rare)}]")
+            if sem_sim is not None and sem_sim >= semantic_threshold:
+                reasons.append(f"SEMANTIC_OVERLAP (cos={sem_sim:.2f})")
 
             if reasons:
                 e1_guarded = _check_negative_boundary(e1, e2, verified_pairs)
@@ -197,7 +236,7 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
 
                 risk_level = "GUARDED" if is_fully_guarded else "HIGH_RISK"
 
-                collision_pairs.append({
+                pair_entry: Dict[str, Any] = {
                     "entity_1": {
                         "id": e1["entity_id"],
                         "name": e1["name_or_alias"],
@@ -216,7 +255,13 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
                     "shared_roles": shared_roles,
                     "risk_level": risk_level,
                     "status": "GUARDED" if is_fully_guarded else "UNRESOLVED_CONFLATION_RISK"
-                })
+                }
+                if shared_anchors:
+                    pair_entry["hard_anchor_overlap"] = True
+                    pair_entry["shared_anchors"] = shared_anchors
+                if sem_sim is not None and sem_sim >= semantic_threshold:
+                    pair_entry["semantic_similarity"] = round(sem_sim, 3)
+                collision_pairs.append(pair_entry)
 
     # Group unresolved collision pairs into coherent thematic clusters
     cluster_buckets: Dict[str, Set[str]] = {}
@@ -256,7 +301,7 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
     high_risk_count = len(unresolved_pairs)
     overall_status = "WARNING_CONFLATION_DETECTED" if high_risk_count > 0 else "OK"
 
-    return {
+    result: Dict[str, Any] = {
         "chat_id": chat_id,
         "total_entities": len(entities),
         "total_potential_collisions": len(collision_pairs),
@@ -266,6 +311,9 @@ def run_conflation_audit(db_path: str, chat_id: str) -> Dict[str, Any]:
         "status": overall_status,
         "collision_pairs": collision_pairs
     }
+    if semantic_fallback_reason:
+        result["semantic_fallback_reason"] = semantic_fallback_reason
+    return result
 
 
 def print_conflation_audit(report: Dict[str, Any]) -> None:
@@ -277,6 +325,8 @@ def print_conflation_audit(report: Dict[str, Any]) -> None:
     print(f"   Potential Collision Pairs:    {report.get('total_potential_collisions', 0)}")
     print(f"   High Risk Unresolved:         {report.get('high_risk_unresolved', 0)}")
     print(f"   Unresolved Thematic Clusters: {report.get('clusters_count', 0)}")
+    if report.get("semantic_fallback_reason"):
+        print(f"   [!] Semantic fallback:        {report['semantic_fallback_reason']} (deterministic signals only)")
     print("=" * 80)
 
     clusters = report.get("clusters", [])
