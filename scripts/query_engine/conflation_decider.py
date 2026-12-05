@@ -7,7 +7,9 @@ import time
 import sqlite3
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from itertools import combinations
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 try:
@@ -17,6 +19,13 @@ except ImportError:
 
 from .entities import get_chat_entities
 from .conflation_audit import run_conflation_audit, resolve_entity_cluster
+from .conflation_formatting import (
+    format_entity_context_for_system1,
+    is_anonymous_descriptive_entity,
+)
+
+STANDARD_DISTINCT_NOUL_THRESHOLD = 0.50
+ANONYMOUS_DISTINCT_NOUL_THRESHOLD = 0.15
 
 
 def _is_decision_model(model: str) -> bool:
@@ -117,12 +126,20 @@ def evaluate_cohort_system1(
 ) -> Dict[str, Any]:
     """Evaluate an entire cohort of entities with System-1 to detect duplicates or confirm distinctness."""
     lines = [f"Cohort '{cohort_title}' candidate entities:\n"]
+    anon_count = 0
     for idx, m in enumerate(members, 1):
         name = m.get("name_or_alias") or m.get("name", "Unknown")
         role = m.get("verified_role") or m.get("role", "unspecified")
-        desc = (m.get("associated_descriptors") or m.get("descriptors") or "")[:200]
-        lines.append(f"{idx}. '{name}': Role: {role} | Context: {desc}")
+        if is_anonymous_descriptive_entity(str(name), str(role)):
+            anon_count += 1
+        ctx = format_entity_context_for_system1(m)
+        lines.append(f"{idx}. '{name}': Role: {role} | Context: {ctx}")
 
+    noul_threshold = (
+        ANONYMOUS_DISTINCT_NOUL_THRESHOLD
+        if anon_count >= 2
+        else STANDARD_DISTINCT_NOUL_THRESHOLD
+    )
     state_text = "\n".join(lines)
 
     if _is_decision_model(model):
@@ -143,17 +160,21 @@ def evaluate_cohort_system1(
         answers = _call_openrouter_decisions(state_text, questions, api_key, model=model)
         noul_prob = float(answers.get("are_duplicates_present", {}).get("noul", 0.0))
         choice_val = answers.get("cohort_status", {}).get("choice", "all_distinct")
-        if choice_val == "all_distinct" and noul_prob < 0.5:
+        if choice_val == "all_distinct" and noul_prob < noul_threshold:
             return {
                 "cohort_status": "all_distinct",
                 "duplicates_to_merge": [],
-                "distinct_reason": f"System-1 Decider confirmed all distinct (noul={noul_prob:.3f})"
+                "noul": round(noul_prob, 3),
+                "threshold_used": noul_threshold,
+                "distinct_reason": f"System-1 Decider confirmed all distinct (noul={noul_prob:.3f}, threshold={noul_threshold:.2f})"
             }
         else:
             return {
                 "cohort_status": "duplicates_detected",
                 "duplicates_to_merge": [],
-                "distinct_reason": f"System-1 Decider flagged duplicate risk (noul={noul_prob:.3f})"
+                "noul": round(noul_prob, 3),
+                "threshold_used": noul_threshold,
+                "distinct_reason": f"System-1 Decider flagged duplicate risk (noul={noul_prob:.3f}, threshold={noul_threshold:.2f})"
             }
 
     lines.append(
@@ -188,11 +209,19 @@ def evaluate_pair_system1(
     """Evaluate an isolated pair of entities with System-1."""
     name1 = e1.get('name') or e1.get('name_or_alias')
     role1 = e1.get('role') or e1.get('verified_role')
-    desc1 = (e1.get('descriptors') or e1.get('associated_descriptors') or '')[:250]
+    desc1 = format_entity_context_for_system1(e1)
 
     name2 = e2.get('name') or e2.get('name_or_alias')
     role2 = e2.get('role') or e2.get('verified_role')
-    desc2 = (e2.get('descriptors') or e2.get('associated_descriptors') or '')[:250]
+    desc2 = format_entity_context_for_system1(e2)
+
+    is_anon = (
+        is_anonymous_descriptive_entity(str(name1 or ""), str(role1 or ""))
+        or is_anonymous_descriptive_entity(str(name2 or ""), str(role2 or ""))
+    )
+    noul_threshold = (
+        ANONYMOUS_DISTINCT_NOUL_THRESHOLD if is_anon else STANDARD_DISTINCT_NOUL_THRESHOLD
+    )
 
     state_text = (
         f"Entity 1:\nName: '{name1}'\nRole: {role1}\nContext: {desc1}\n\n"
@@ -220,19 +249,23 @@ def evaluate_pair_system1(
         verdict = choice_obj.get("choice", "obviously_distinct")
         confidence = float(choice_obj.get("confidence", 1.0 - noul_prob))
 
-        if verdict == "obviously_distinct" and noul_prob < 0.5:
+        if verdict == "obviously_distinct" and noul_prob < noul_threshold:
             return {
                 "is_duplicate": False,
                 "verdict": "obviously_distinct",
                 "confidence": confidence,
-                "reason": f"System-1 Decider verified distinct identities (noul={noul_prob:.3f})"
+                "noul": round(noul_prob, 3),
+                "threshold_used": noul_threshold,
+                "reason": f"System-1 Decider verified distinct identities (noul={noul_prob:.3f}, threshold={noul_threshold:.2f})"
             }
         else:
             return {
                 "is_duplicate": noul_prob >= 0.8,
                 "verdict": "genuine_ambiguity",
                 "confidence": confidence,
-                "reason": f"System-1 Decider flagged genuine ambiguity (noul={noul_prob:.3f})"
+                "noul": round(noul_prob, 3),
+                "threshold_used": noul_threshold,
+                "reason": f"System-1 Decider flagged genuine ambiguity (noul={noul_prob:.3f}, threshold={noul_threshold:.2f})"
             }
 
     prompt = (
@@ -255,6 +288,30 @@ def evaluate_pair_system1(
     ]
 
     return _call_openrouter_json(messages, api_key, model=model)
+
+
+def _record_distinct_pair_sqlite(
+    db_path: str,
+    chat_id: str,
+    name_a: str,
+    name_b: str,
+    now_iso: str,
+    reason: str,
+) -> None:
+    """Persist a verified_distinct entity pair in SQLite."""
+    p1, p2 = sorted([name_a, name_b])
+    conn = sqlite3.connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+        INSERT INTO entity_disambiguation_pairs (chat_id, entity_a, entity_b, status, audited_at, reason)
+        VALUES (?, ?, ?, 'verified_distinct', ?, ?)
+        ON CONFLICT(chat_id, entity_a, entity_b) DO UPDATE SET
+            status = 'verified_distinct', audited_at = ?, reason = ?;
+        """, (chat_id, p1, p2, now_iso, reason, now_iso, reason))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def auto_triage_conflations(
@@ -283,10 +340,12 @@ def auto_triage_conflations(
     entities_by_name = {e["name_or_alias"].lower(): e for e in all_entities}
 
     resolved_clusters = []
+    drilled_down_clusters = []
     flagged_merges = []
     resolved_pairs_count = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
 
-    # 1. Process clusters
+    # 1. Process clusters (cohort check -> pairwise drill-down on duplicate risk)
     for cl in clusters:
         cid = cl["cluster_id"]
         members_names = cl["members"]
@@ -312,8 +371,70 @@ def auto_triage_conflations(
             })
             resolved_pairs_count += prs
         else:
-            merges = res.get("duplicates_to_merge", [])
-            flagged_merges.extend(merges)
+            raw_pairs = cl.get("pairs", [])
+            pair_items: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]] = []
+            if raw_pairs:
+                for p in raw_pairs:
+                    e1_raw = p["entity_1"]
+                    e2_raw = p["entity_2"]
+                    n1 = e1_raw["name"]
+                    n2 = e2_raw["name"]
+                    pair_items.append((
+                        n1,
+                        n2,
+                        entities_by_name.get(n1.lower(), e1_raw),
+                        entities_by_name.get(n2.lower(), e2_raw),
+                    ))
+            else:
+                for n1, n2 in combinations(members_names, 2):
+                    pair_items.append((
+                        n1,
+                        n2,
+                        entities_by_name.get(n1.lower(), {"name_or_alias": n1}),
+                        entities_by_name.get(n2.lower(), {"name_or_alias": n2}),
+                    ))
+
+            if len(pair_items) <= 1:
+                pair_results = [
+                    evaluate_pair_system1(e1_obj, e2_obj, api_key, model=chosen_model)
+                    for _, _, e1_obj, e2_obj in pair_items
+                ]
+            else:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    pair_results = list(pool.map(
+                        lambda item: evaluate_pair_system1(item[2], item[3], api_key, model=chosen_model),
+                        pair_items,
+                    ))
+
+            cluster_resolved_pairs = 0
+            cluster_flagged_pairs = 0
+            for (n1, n2, _, _), pair_res in zip(pair_items, pair_results):
+                verdict = pair_res.get("verdict", "obviously_distinct")
+                pair_reason = pair_res.get("reason", "System-1 pairwise evaluation.")
+                if verdict == "obviously_distinct" and not pair_res.get("is_duplicate", False):
+                    if not dry_run:
+                        _record_distinct_pair_sqlite(db_path, chat_id, n1, n2, now_iso, pair_reason)
+                    cluster_resolved_pairs += 1
+                    resolved_pairs_count += 1
+                else:
+                    flagged_merges.append({
+                        "source": n1,
+                        "target": n2,
+                        "reason": pair_reason,
+                        "cluster": cid,
+                        "noul": pair_res.get("noul"),
+                    })
+                    cluster_flagged_pairs += 1
+
+            drilled_down_clusters.append({
+                "cluster_id": cid,
+                "title": cl["title"],
+                "member_count": len(members_names),
+                "cohort_reason": distinct_reason,
+                "pairs_evaluated": len(pair_items),
+                "pairs_resolved": cluster_resolved_pairs,
+                "pairs_flagged": cluster_flagged_pairs,
+            })
 
     # 2. Process isolated high-risk pairs
     isolated_pairs = [
@@ -322,28 +443,19 @@ def auto_triage_conflations(
     ]
 
     resolved_isolated = []
-    now_iso = datetime.now(timezone.utc).isoformat()
 
     for p in isolated_pairs:
         e1 = p["entity_1"]
         e2 = p["entity_2"]
-        res = evaluate_pair_system1(e1, e2, api_key, model=chosen_model)
+        e1_full = entities_by_name.get(e1["name"].lower(), e1)
+        e2_full = entities_by_name.get(e2["name"].lower(), e2)
+        res = evaluate_pair_system1(e1_full, e2_full, api_key, model=chosen_model)
         verdict = res.get("verdict", "obviously_distinct")
         reason = res.get("reason", "System-1 verified distinct.")
 
         if verdict == "obviously_distinct" and not res.get("is_duplicate", False):
             if not dry_run:
-                p1, p2 = sorted([e1["name"], e2["name"]])
-                conn = sqlite3.connect(db_path)
-                cur = conn.cursor()
-                cur.execute("""
-                INSERT INTO entity_disambiguation_pairs (chat_id, entity_a, entity_b, status, audited_at, reason)
-                VALUES (?, ?, ?, 'verified_distinct', ?, ?)
-                ON CONFLICT(chat_id, entity_a, entity_b) DO UPDATE SET
-                    status = 'verified_distinct', audited_at = ?, reason = ?;
-                """, (chat_id, p1, p2, now_iso, reason, now_iso, reason))
-                conn.commit()
-                conn.close()
+                _record_distinct_pair_sqlite(db_path, chat_id, e1["name"], e2["name"], now_iso, reason)
 
             resolved_isolated.append({
                 "entity_1": e1["name"],
@@ -367,6 +479,8 @@ def auto_triage_conflations(
         "elapsed_seconds": elapsed,
         "resolved_clusters_count": len(resolved_clusters),
         "resolved_clusters": resolved_clusters,
+        "drilled_down_clusters_count": len(drilled_down_clusters),
+        "drilled_down_clusters": drilled_down_clusters,
         "resolved_isolated_pairs_count": len(resolved_isolated),
         "resolved_isolated_pairs": resolved_isolated,
         "total_pairs_recorded": resolved_pairs_count,
