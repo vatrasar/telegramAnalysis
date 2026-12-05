@@ -36,7 +36,7 @@ tools: [read_file, run_command, send_message]
   6. Family Background (domestic context, parental relations)
 
 ### 1.3 Guided Dyad Episode Navigation
-- [DYAD-NAV: REQUIRE inspect 3–4 episodes from `--dyad-episodes` via `query_chat.py -t <thread_id>` or `--around <msg_id> -n 5` for turn-by-turn context !FORBID blind archive-wide keyword searches (`-s`)]
+- [DYAD-NAV: REQUIRE inspect 3–4 episodes from `--dyad-episodes` via `query_chat.py -t <thread_id>` or `--around <msg_id> -n 5 --in-thread` (plus `-c <msg_id>` when `[Reply to #X]` needs full chain) for turn-by-turn context !FORBID blind archive-wide keyword searches (`-s`)]
 - Target episode types:
   1. *Genesis Episode:* initial contact -> intimate 1-on-1 dialogue.
   2. *Emotional Vulnerability:* academic/family crisis confessions.
@@ -55,7 +55,7 @@ tools: [read_file, run_command, send_message]
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes
    ```
-2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
+2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5 --in-thread`, plus `-c <msg_id>` for `[Reply to #X]`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
 3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing (every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
    - **Attachment Style / Separation Anxiety:**
      ```bash

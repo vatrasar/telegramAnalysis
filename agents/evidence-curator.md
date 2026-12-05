@@ -75,7 +75,7 @@ Classify each high-value item into Decision A, B, or C:
   ```
 - **Step 3 — Mandatory Subagent Verification:** dispatch `forensic-thread-investigator` (`Model: "inherit"`) per proposed section:
   - [BOUNDARY: REQUIRE confine strictly to `associated_threads` + adjacent seams `T_{n-1} <-> T_n <-> T_{n+1}` !FORBID global `--semantic` or unconstrained keyword digging]
-  - Audit via `query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>"` or `--around <id> -n 5` (rule 01 3-point audit) -> commit verified facts only via `query_chat.py -C <chat_id> --record-fact ...` (`discovered_facts`).
+  - Audit via `query_chat.py -C <chat_id> -ts <threads...> --semantic "<theme>"` or `--around <id> -n 5 --in-thread` (plus `-c <id>` / `-t <tid>` when `[Reply to #X]` needs full chain/thread context; rule 01 3-point audit) -> commit verified facts only via `query_chat.py -C <chat_id> --record-fact ...` (`discovered_facts`).
 
 ## 3. Operational Execution Workflow
 

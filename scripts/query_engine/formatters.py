@@ -62,7 +62,8 @@ def format_snippet_messages(messages: List[Dict[str, Any]]) -> str:
     for m in messages:
         raw_date = str(m.get("date", ""))
         date_str = raw_date[11:16] if len(raw_date) >= 16 else raw_date
+        reply_prefix = f"[Reply to #{m['reply_to_id']}] " if m.get("reply_to_id") else ""
         txt = str(m.get("text", "")).strip() if m.get("text") else "<empty>"
-        lines.append(f"[#{m['id']} | {date_str}] {m.get('sender', 'Unknown')}: {txt}")
+        lines.append(f"[#{m['id']} | {date_str}] {m.get('sender', 'Unknown')}: {reply_prefix}{txt}")
     return "\n".join(lines)
 

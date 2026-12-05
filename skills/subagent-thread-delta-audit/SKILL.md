@@ -39,8 +39,8 @@ Launch in parallel via `invoke_subagent`:
 
   PER THREAD:
   1. Sniper recon & escalation:
-     - If Spotter Epicenter Anchor (#<anchor_id>) present:
-       python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_id> -n 5
+     - If Spotter Epicenter Anchor (#<anchor_id>) present (auto-attaches missing `[Reply to #X]` parents; use `-c <anchor_id>` for full vertical reply chains):
+       python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_id> -n 5 --in-thread
      - Topical/cohort snippets:
        python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --anomaly
        python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_ids...> --semantic "<theme/topic>"

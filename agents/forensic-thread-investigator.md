@@ -22,9 +22,9 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
   python3 .agents/scripts/query_chat.py -C <chat_id> --subject-brief
   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
   ```
-- When Thread Supervisor supplies a Spotter Epicenter Anchor (`#<anchor_msg_id>`) + candidate quote from System-1 delta triage, start with surgical reconnaissance:
+- When Thread Supervisor supplies a Spotter Epicenter Anchor (`#<anchor_msg_id>`) + candidate quote from System-1 delta triage, start with surgical thread-scoped reconnaissance (auto-attaches missing `[Reply to #X]` parents; use `-c <anchor_msg_id>` for full vertical reply chains):
   ```bash
-  python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_msg_id> -n 5
+  python3 .agents/scripts/query_chat.py -C <chat_id> --around <anchor_msg_id> -n 5 --in-thread
   ```
   Verify N-5..N+5 context and genuine psychological disclosure; if sufficient -> 1.2.
 - [ESCALATION: autonomous when snippet reveals ongoing conflict, emotional breakdown, turning point, or ambiguous subtext; REQUIRE full 50-message partition or directional trace !FORBID fragmented micro-queries]:
