@@ -282,3 +282,15 @@ def compute_entity_semantic_matrix(
         return build_cosine_similarity_matrix(vectors), None
     except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
         return None, f"OpenRouter embeddings request failed ({exc})"
+
+
+def is_synthetic_dyad_entity(entity: Dict[str, Any]) -> bool:
+    """Return True if entity is a synthetic dyadic relationship construct (never an individual person)."""
+    name = (entity.get("name_or_alias") or "").strip().lower()
+    role = (entity.get("verified_role") or "").strip().lower()
+    return (
+        name == "interlocutor_dyad"
+        or name.endswith("_dyad")
+        or "interlocutor dyad" in role
+        or "relationship dyad" in role
+    )

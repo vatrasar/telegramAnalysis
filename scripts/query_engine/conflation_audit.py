@@ -13,6 +13,7 @@ from .conflation_signals import (
     collect_entity_anchors,
     compute_rare_idf_tokens,
     compute_entity_semantic_matrix,
+    is_synthetic_dyad_entity,
 )
 
 # Critical kinship and social role keywords prone to conflation
@@ -173,6 +174,10 @@ def run_conflation_audit(
 
             n1_low = e1["name_or_alias"].lower()
             n2_low = e2["name_or_alias"].lower()
+
+            # Synthetic dyad constructs (e.g. Interlocutor_Dyad) are never the same entity as an individual person
+            if is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2):
+                continue
 
             # Separate interlocutor kinship from subject kinship
             is_szymon_1 = "szymon's" in n1_low or "szymona" in n1_low
@@ -453,11 +458,7 @@ def resolve_entity_cluster(
     }
 
 
-def resolve_distinct_pairs_batch(
-    db_path: str,
-    chat_id: str,
-    batch_input: str
-) -> Dict[str, Any]:
+def resolve_distinct_pairs_batch(db_path: str, chat_id: str, batch_input: str) -> Dict[str, Any]:
     """Batch record verified distinct entity pairs from a JSON file or JSON string."""
     if os.path.isfile(batch_input):
         with open(batch_input, "r", encoding="utf-8") as f:
@@ -493,8 +494,4 @@ def resolve_distinct_pairs_batch(
     conn.commit()
     conn.close()
 
-    return {
-        "status": "batch_pairs_recorded",
-        "chat_id": chat_id,
-        "total_pairs_recorded": len(records)
-    }
+    return {"status": "batch_pairs_recorded", "chat_id": chat_id, "total_pairs_recorded": len(records)}
