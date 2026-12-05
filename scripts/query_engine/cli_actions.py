@@ -265,6 +265,10 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
                 for cl in res.get("resolved_clusters", []):
                     print(f"      • Cluster '{cl['title']}': {cl['member_count']} members -> {cl['pairs_resolved']} pairs recorded")
                     print(f"        Reason: {cl['reason']}")
+                if res.get("drilled_down_clusters"):
+                    print(f"    Drilled-Down Clusters: {res.get('drilled_down_clusters_count', len(res['drilled_down_clusters']))}")
+                    for dc in res.get("drilled_down_clusters", []):
+                        print(f"      • Drilled-Down '{dc['title']}' ({dc['member_count']} members): {dc['pairs_resolved']} distinct, {dc['pairs_flagged']} flagged ({dc['cohort_reason']})")
                 if res.get("resolved_isolated_pairs"):
                     print(f"    Resolved Isolated Pairs: {res.get('resolved_isolated_pairs_count')}")
                     for ip in res.get("resolved_isolated_pairs", []):
