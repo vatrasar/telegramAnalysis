@@ -15,6 +15,11 @@ import sqlite3
 from common.config import load_config, get_api_key
 from .formatters import format_snippet_messages
 from .thread_resolver import resolve_canonical_thread_id
+from .reply_context import (
+    fetch_missing_reply_parents,
+    resolve_in_memory_reply_parents,
+    format_missing_reply_parents_block,
+)
 
 SHORT_THREAD_THRESHOLD: int = 15
 DEFAULT_WINDOW_RADIUS: int = 4
@@ -62,7 +67,7 @@ def get_thread_messages(conn: sqlite3.Connection, thread_id: str) -> List[Dict[s
     """Retrieve chronologically ordered messages for a thread."""
     cur = conn.cursor()
     cur.execute("""
-        SELECT id, date, sender, text
+        SELECT id, date, sender, text, reply_to_id, chat_id
         FROM messages
         WHERE thread_id = ?
         ORDER BY id ASC;
@@ -74,6 +79,8 @@ def get_thread_messages(conn: sqlite3.Connection, thread_id: str) -> List[Dict[s
             "date": r[1] or "",
             "sender": r[2] or "Unknown",
             "text": r[3] or "",
+            "reply_to_id": r[4],
+            "chat_id": r[5],
         }
         for r in rows
     ]
@@ -175,11 +182,33 @@ def call_scaledown_extraction(
     return []
 
 
+def _attach_extraction_parents(
+    result: Dict[str, Any],
+    all_messages: List[Dict[str, Any]],
+    selected_msgs: List[Dict[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    chat_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve missing reply parents and prepend them to formatted_snippet when present."""
+    if conn is not None:
+        parents = fetch_missing_reply_parents(conn, chat_id, selected_msgs)
+    else:
+        parents = resolve_in_memory_reply_parents(all_messages, selected_msgs)
+
+    result["referenced_parents"] = parents
+    if parents:
+        header = format_missing_reply_parents_block(parents, indent="  ")
+        result["formatted_snippet"] = f"{header}\n{result['formatted_snippet']}"
+    return result
+
+
 def build_extraction_snippet_from_quotes(
     messages: List[Dict[str, Any]],
     extracted_quotes: List[Dict[str, Any]],
     window_radius: int = DEFAULT_WINDOW_RADIUS,
-    max_coverage_ratio: float = MAX_COVERAGE_RATIO
+    max_coverage_ratio: float = MAX_COVERAGE_RATIO,
+    conn: Optional[sqlite3.Connection] = None,
+    chat_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Anchor extracted quotes in messages and construct windowed snippet clusters."""
     total_msgs = len(messages)
@@ -190,19 +219,20 @@ def build_extraction_snippet_from_quotes(
             "selected_messages": 0,
             "reduction_pct": 0,
             "formatted_snippet": "No messages found.",
-            "verified_quotes": []
+            "verified_quotes": [],
+            "referenced_parents": [],
         }
 
     # If thread is short, return continuous dialogue
     if total_msgs <= SHORT_THREAD_THRESHOLD:
-        return {
+        return _attach_extraction_parents({
             "is_full_thread": True,
             "total_messages": total_msgs,
             "selected_messages": total_msgs,
             "reduction_pct": 0,
             "formatted_snippet": format_snippet_messages(messages),
-            "verified_quotes": []
-        }
+            "verified_quotes": [],
+        }, messages, messages, conn=conn, chat_id=chat_id)
 
     # Match quotes to exact message indices in SQLite messages
     matched_indices: List[int] = []
@@ -232,14 +262,14 @@ def build_extraction_snippet_from_quotes(
         s = max(0, mid - window_radius)
         e = min(total_msgs - 1, mid + window_radius)
         sel_msgs = messages[s:e+1]
-        return {
+        return _attach_extraction_parents({
             "is_full_thread": False,
             "total_messages": total_msgs,
             "selected_messages": len(sel_msgs),
             "reduction_pct": round(100.0 * (1.0 - (len(sel_msgs) / total_msgs))),
             "formatted_snippet": format_snippet_messages(sel_msgs),
-            "verified_quotes": []
-        }
+            "verified_quotes": [],
+        }, messages, sel_msgs, conn=conn, chat_id=chat_id)
 
     # Build and merge clusters around matched indices
     matched_indices = sorted(set(matched_indices))
@@ -256,32 +286,35 @@ def build_extraction_snippet_from_quotes(
 
     # If clusters cover >= 70% of the thread, provide full thread
     if total_selected >= max_coverage_ratio * total_msgs:
-        return {
+        return _attach_extraction_parents({
             "is_full_thread": True,
             "total_messages": total_msgs,
             "selected_messages": total_msgs,
             "reduction_pct": 0,
             "formatted_snippet": format_snippet_messages(messages),
-            "verified_quotes": verified_quotes
-        }
+            "verified_quotes": verified_quotes,
+        }, messages, messages, conn=conn, chat_id=chat_id)
 
     out_parts: List[str] = []
+    selected_msgs: List[Dict[str, Any]] = []
     for i, (s, e) in enumerate(clusters):
         if i > 0:
             omitted = s - clusters[i-1][1] - 1
             if omitted > 0:
                 out_parts.append(f"   ... [{omitted} messages omitted] ...")
-        out_parts.append(format_snippet_messages(messages[s:e+1]))
+        chunk = messages[s:e+1]
+        selected_msgs.extend(chunk)
+        out_parts.append(format_snippet_messages(chunk))
 
     reduction = round(100.0 * (1.0 - (total_selected / total_msgs)))
-    return {
+    return _attach_extraction_parents({
         "is_full_thread": False,
         "total_messages": total_msgs,
         "selected_messages": total_selected,
         "reduction_pct": reduction,
         "formatted_snippet": "\n".join(out_parts),
-        "verified_quotes": verified_quotes
-    }
+        "verified_quotes": verified_quotes,
+    }, messages, selected_msgs, conn=conn, chat_id=chat_id)
 
 
 def resolve_single_thread_extraction_snippet(
@@ -302,8 +335,11 @@ def resolve_single_thread_extraction_snippet(
             "formatted_snippet": f"[!] Thread '{thread_id}' not found or has no messages."
         }
 
+    msg_chat_id = messages[0].get("chat_id")
     if len(messages) <= SHORT_THREAD_THRESHOLD:
-        res = build_extraction_snippet_from_quotes(messages, [], window_radius=window_radius)
+        res = build_extraction_snippet_from_quotes(
+            messages, [], window_radius=window_radius, conn=conn, chat_id=msg_chat_id
+        )
         res["thread_id"] = thread_id
         return res
 
@@ -313,7 +349,9 @@ def resolve_single_thread_extraction_snippet(
     ])
 
     extracted_quotes = call_scaledown_extraction(dialogue_text, focus_prompt, config)
-    res = build_extraction_snippet_from_quotes(messages, extracted_quotes, window_radius=window_radius)
+    res = build_extraction_snippet_from_quotes(
+        messages, extracted_quotes, window_radius=window_radius, conn=conn, chat_id=msg_chat_id
+    )
     res["thread_id"] = thread_id
     return res
 

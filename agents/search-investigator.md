@@ -41,7 +41,11 @@ tools: [read_file, run_command]
   python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id> --forward
   python3 .agents/scripts/query_chat.py -C <chat_id> -t <thread_id> --backward
   ```
-- **Cross-Boundary Local Context (`N-5..N+5`):**
+- **Thread-Scoped Local Context (`N-5..N+5`, auto-attaches missing `[Reply to #X]` parents):**
+  ```bash
+  python3 .agents/scripts/query_chat.py -C <chat_id> --around <msg_id> -n 5 --in-thread
+  ```
+- **Cross-Boundary Chronological Context (ONLY for thread-split checks):**
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> --around <msg_id> -n 5
   ```
@@ -49,7 +53,7 @@ tools: [read_file, run_command]
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> -m <msg_id> --part 1
   ```
-- **Vertical Reply Tree:**
+- **Vertical Reply Tree (REQUIRED when `[Reply to #X]` needs full multi-hop/thread context):**
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> -c <msg_id>
   ```

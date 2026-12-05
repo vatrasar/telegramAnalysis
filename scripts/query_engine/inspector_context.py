@@ -3,11 +3,12 @@
 import re
 import json
 import sqlite3
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
 from .snippets import get_thread_snippets, print_thread_snippets
+from .reply_context import fetch_missing_reply_parents, format_missing_reply_parents_block
 
 
 def get_quote_chain(db_path: str, msg_id: int, chat_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -128,90 +129,123 @@ def get_chronological_around(
     db_path: str,
     msg_id: int,
     window: int = 5,
-    chat_id: Optional[str] = None
+    chat_id: Optional[str] = None,
+    in_thread: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Retrieve chronological messages surrounding msg_id strictly by timestamp/id,
+    """Retrieve messages surrounding msg_id by timestamp/id, optionally scoped to its thread,
 
-    crossing thread boundaries to enforce the N-5 ... N+5 audit protocol.
+    and auto-attach any missing reply-to parent messages referenced by the window.
     """
     conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
+    try:
+        cur = conn.cursor()
 
-    sql = """
-    SELECT m.id, m.chat_id, coalesce(c.chat_name, m.chat_id), m.date, m.timestamp,
-           m.sender, m.reply_to_id, m.thread_id, m.text
-    FROM messages m
-    LEFT JOIN chats c ON m.chat_id = c.chat_id
-    WHERE m.id = ?
-    """
-    p: List[Any] = [msg_id]
-    if chat_id:
-        sql += " AND m.chat_id = ?"
-        p.append(chat_id)
+        sql = """
+        SELECT m.id, m.chat_id, coalesce(c.chat_name, m.chat_id), m.date, m.timestamp,
+               m.sender, m.reply_to_id, m.thread_id, m.text
+        FROM messages m
+        LEFT JOIN chats c ON m.chat_id = c.chat_id
+        WHERE m.id = ?
+        """
+        p: List[Any] = [msg_id]
+        if chat_id:
+            sql += " AND m.chat_id = ?"
+            p.append(chat_id)
 
-    cur.execute(sql, p)
-    row = cur.fetchone()
-    if not row:
-        conn.close()
-        return None
+        cur.execute(sql, p)
+        row = cur.fetchone()
+        if not row:
+            return None
 
-    t_id, c_id, chat_name, t_date, t_ts, t_sender, t_reply, t_thread, t_text = row
+        t_id, c_id, chat_name, t_date, t_ts, t_sender, t_reply, t_thread, t_text = row
 
-    # Fetch preceding messages in the same chat
-    cur.execute("""
-    SELECT id, date, timestamp, sender, reply_to_id, thread_id, text
-    FROM messages
-    WHERE chat_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?))
-    ORDER BY timestamp DESC, id DESC
-    LIMIT ?;
-    """, (c_id, t_ts, t_ts, t_id, window))
-    before_rows = cur.fetchall()
-    before_rows.reverse()
+        fallback_notice: Optional[str] = None
+        if in_thread and t_thread:
+            effective_in_thread = True
+            thread_clause = " AND thread_id = ?"
+            thread_params: Tuple[Any, ...] = (t_thread,)
+        elif in_thread and not t_thread:
+            effective_in_thread = False
+            fallback_notice = "Target message has no thread_id; falling back to chronological chat window."
+            thread_clause = ""
+            thread_params = ()
+        else:
+            effective_in_thread = False
+            thread_clause = ""
+            thread_params = ()
 
-    # Fetch subsequent messages in the same chat
-    cur.execute("""
-    SELECT id, date, timestamp, sender, reply_to_id, thread_id, text
-    FROM messages
-    WHERE chat_id = ? AND (timestamp > ? OR (timestamp = ? AND id > ?))
-    ORDER BY timestamp ASC, id ASC
-    LIMIT ?;
-    """, (c_id, t_ts, t_ts, t_id, window))
-    after_rows = cur.fetchall()
-    conn.close()
+        # Fetch preceding messages in the same chat (or same thread when effective_in_thread)
+        cur.execute(f"""
+        SELECT id, date, timestamp, sender, reply_to_id, thread_id, text
+        FROM messages
+        WHERE chat_id = ?{thread_clause} AND (timestamp < ? OR (timestamp = ? AND id < ?))
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?;
+        """, (c_id, *thread_params, t_ts, t_ts, t_id, window))
+        before_rows = cur.fetchall()
+        before_rows.reverse()
 
-    def format_m(r, is_target=False):
-        return {
-            "id": r[0],
-            "date": r[1],
-            "timestamp": r[2],
-            "sender": r[3],
-            "reply_to_id": r[4],
-            "thread_id": r[5],
-            "text": r[6],
-            "is_target": is_target
-        }
+        # Fetch subsequent messages in the same chat (or same thread when effective_in_thread)
+        cur.execute(f"""
+        SELECT id, date, timestamp, sender, reply_to_id, thread_id, text
+        FROM messages
+        WHERE chat_id = ?{thread_clause} AND (timestamp > ? OR (timestamp = ? AND id > ?))
+        ORDER BY timestamp ASC, id ASC
+        LIMIT ?;
+        """, (c_id, *thread_params, t_ts, t_ts, t_id, window))
+        after_rows = cur.fetchall()
 
-    return {
-        "chat_id": c_id,
-        "chat_name": chat_name,
-        "target_id": msg_id,
-        "window": window,
-        "preceding_count": len(before_rows),
-        "subsequent_count": len(after_rows),
-        "messages": (
+        def format_m(r, is_target=False):
+            return {
+                "id": r[0],
+                "date": r[1],
+                "timestamp": r[2],
+                "sender": r[3],
+                "reply_to_id": r[4],
+                "thread_id": r[5],
+                "text": r[6],
+                "is_target": is_target
+            }
+
+        all_messages = (
             [format_m(r) for r in before_rows] +
             [format_m((t_id, t_date, t_ts, t_sender, t_reply, t_thread, t_text), is_target=True)] +
             [format_m(r) for r in after_rows]
         )
+        referenced_parents = fetch_missing_reply_parents(conn, c_id, all_messages)
+    finally:
+        conn.close()
+
+    res: Dict[str, Any] = {
+        "chat_id": c_id,
+        "chat_name": chat_name,
+        "target_id": msg_id,
+        "target_thread_id": t_thread,
+        "in_thread": effective_in_thread,
+        "window": window,
+        "preceding_count": len(before_rows),
+        "subsequent_count": len(after_rows),
+        "referenced_parents": referenced_parents,
+        "messages": all_messages,
     }
+    if fallback_notice:
+        res["in_thread_fallback_notice"] = fallback_notice
+    return res
 
 
 def print_chronological_around(c: Dict[str, Any]) -> None:
-    """Print ASCII view of chronological audit window."""
+    """Print ASCII view of chronological or thread-scoped audit window."""
     print("\n" + "=" * 70)
     c_label = f" [Chat: {c.get('chat_name', c.get('chat_id'))}]" if c.get("chat_name") else ""
-    print(f"⏱️  CHRONOLOGICAL AUDIT WINDOW: Message #{c['target_id']}{c_label} (±{c['window']} msgs)")
+    if c.get("in_thread"):
+        print(f"🧵 THREAD-SCOPED AUDIT WINDOW: Message #{c['target_id']} (Thread: {c.get('target_thread_id')}){c_label} (±{c['window']} msgs)")
+    else:
+        print(f"⏱️  CHRONOLOGICAL AUDIT WINDOW: Message #{c['target_id']}{c_label} (±{c['window']} msgs)")
+    if c.get("in_thread_fallback_notice"):
+        print(f"   [!] Notice: {c['in_thread_fallback_notice']}")
     print("=" * 70)
+    if c.get("referenced_parents"):
+        print(format_missing_reply_parents_block(c["referenced_parents"]))
     for m in c["messages"]:
         is_target = m.get("is_target", False)
         prefix = f"[Reply to #{m['reply_to_id']}] " if m.get("reply_to_id") else ""
@@ -225,3 +259,15 @@ def print_chronological_around(c: Dict[str, Any]) -> None:
         else:
             print(f"   [#{m['id']} | {dt_str}{thread_tag}] {m['sender']}: {prefix}{fmt_text}")
     print("=" * 70)
+    distinct_threads = {m.get("thread_id") for m in c["messages"] if m.get("thread_id")}
+    if not c.get("in_thread") and len(distinct_threads) > 1:
+        tid_hint = c.get("target_thread_id") or "<thread_id>"
+        print(
+            f"💡 Tip: Multiple threads interleaved here. Use --around {c['target_id']} -n {c['window']} --in-thread "
+            f"for thread-only context, or -t {tid_hint} for the full thread."
+        )
+    if c.get("referenced_parents"):
+        print(
+            f"💡 Tip: Missing reply parent(s) auto-attached above. For the full vertical reply tree, run: "
+            f"python3 .agents/scripts/query_chat.py -C {c.get('chat_id')} -c {c['target_id']}"
+        )

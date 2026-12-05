@@ -27,7 +27,7 @@ tools: [read_file, run_command]
 - [INSPECTION-HIERARCHY:
   1. Primary: `query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<NameA>, <NameB>"`
   2. Escalation (ONLY if snippet genuinely ambiguous): `query_chat.py -C <chat_id> -t <assigned_tid>`
-  3. Split continuity (ONLY if discussion cuts off at partition boundary): `query_chat.py --around <anchor_msg_id> -n 8` or immediate neighbor ($T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$)]
+  3. Thread-scoped context or split continuity: `query_chat.py --around <anchor_msg_id> -n 8 --in-thread` (or bare `--around <anchor_msg_id> -n 8` / neighbor $T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$ if discussion cuts off at partition boundary; use `-c <msg_id>` / `-t <thread_id>` whenever `[Reply to #X]` antecedent is unclear)]
 - [RAPID-CLOSURE: target 2–3 turns; identity resolution ONLY (canonical name, role, quote anchor) -> `--stage-entity` -> `--record-thread-audit` -> EXIT IMMEDIATELY (homonym collision -> `--conflation-audit`)]
 - [SPARSE-MENTIONS: fleeting/anonymous uncontinued mention (e.g. *"someone told me"*, *"rozmawiałem z jednym typem"*) !FORBID fabricating/guessing -> report `status: "insufficient_data"`, `reason: "Fleeting mention not continued in thread; no further identifying information available."`]
 - [INCIDENTAL-ENTITY: unrequested relationally salient third party found in assigned threads (e.g. unnamed marriage prospect, interlocutor's ex, newly mentioned relative) => REQUIRE immediate `--stage-entity` in same turn !FORBID mentioning only in `notes` or `--record-thread-audit`]

@@ -439,9 +439,12 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
     # 11. Retrieve Chronological Window Across Thread Boundaries (N-5 ... N+5 Audit)
     if around_msgs:
         around_window = window if window > 0 else (limit if limit != 10 else 5)
+        in_thread_flag = bool(getattr(args, "in_thread", False) or batch_config.get("in_thread", False))
         around_results: Dict[str, Any] = {}
         for a_id in around_msgs:
-            a_obj = get_chronological_around(args.db, a_id, window=around_window, chat_id=resolved_chat_id)
+            a_obj = get_chronological_around(
+                args.db, a_id, window=around_window, chat_id=resolved_chat_id, in_thread=in_thread_flag
+            )
             if a_obj:
                 if args.json:
                     around_results[str(a_id)] = a_obj

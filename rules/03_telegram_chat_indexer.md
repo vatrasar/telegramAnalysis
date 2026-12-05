@@ -26,8 +26,10 @@ python3 .agents/scripts/query_chat.py -C "<chat_id>" -st "topic1 OR topic2*"
 # Multi-thread snippet reconnaissance (Scaledown extraction + windowed turns):
 python3 .agents/scripts/query_chat.py -C "<chat_id>" -ts <tid1> <tid2> <tid3> --mentions "<Key_Terms>"
 
-# Context verification (N-5 ... N+5 & directional thread navigation):
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5
+# Context verification (thread-scoped N-5..N+5 with auto-attached reply parents, cross-thread boundary audit, & reply chain):
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5 --in-thread  # Recommended: same-thread window + auto-attached reply parents
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --around <msg_id> -n 5              # Cross-thread chronological audit (ONLY for boundary splits)
+python3 .agents/scripts/query_chat.py -C "<chat_id>" -c <msg_id>                         # Required for multi-hop/ambiguous [Reply to #X] chains
 python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id>          # Partition (respects cache)
 python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --forward  # Forward to resolution
 python3 .agents/scripts/query_chat.py -C "<chat_id>" -t <thread_id> --backward # Backward to origin

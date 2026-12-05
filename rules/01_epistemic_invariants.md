@@ -8,6 +8,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. `N` = cited message; `N
 
 ## 1. Context & Evidence Admissibility
 - [CONTEXT-AUDIT: REQUIRE N-5..N antecedent(stimulus/anchor, pasted-or-forwarded lead-in "look what he wrote", sarcasm/banter) + N+1..N+5 reception(validation/mockery/challenge) !FORBID conclusions from isolated message]
+- [REPLY-CHAIN: message shows [Reply to #X] (especially if #X outside window or antecedent unclear) => REQUIRE reading parent message & thread context via query_chat.py -c <msg_id> and/or -t <thread_id>; prefer --around <msg_id> -n 5 --in-thread over bare --around (bare --around crosses thread boundaries) !FORBID interpreting replies without verifying the replied-to message]
 - [REBUTTAL: proposition at N contradicted in N+1..N+5 ("No", "Who said that") => disqualified as fact]
 - [SNIPPETS: CLI previews/search teasers = discovery pointers ONLY !FORBID quoting/extracting claims without dialogue context]
 - [SYSTEM-1/SLM: Decider (`noul`/`choice`/`score`; `locate` unsupported) = thread-level pointers; SLM spans, `-ts` snippets, regex hits = candidate spotters REQUIRE System-2 audit(N-5..N+5, sender-vs-author, tone, actuation) before `discovered_facts` !FORBID committing/citing unverified spans]
