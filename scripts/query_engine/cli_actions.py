@@ -196,7 +196,7 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
             candidates=cdata.get("candidates", []),
             chat_id=resolved_chat_id,
             target_cluster_size=getattr(args, "cluster_size", 15),
-            max_threads_per_cluster=getattr(args, "max_cluster_threads", 15),
+            max_threads_per_cluster=getattr(args, "max_cluster_threads", 50),
             synonym_threshold=getattr(args, "synonym_threshold", 0.85),
             use_embeddings=not getattr(args, "no_cluster_embeddings", False),
         )

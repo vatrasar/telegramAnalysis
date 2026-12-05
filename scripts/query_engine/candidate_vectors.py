@@ -150,7 +150,7 @@ def pack_seed_and_pull(
     candidates: List[Dict[str, Any]],
     sim: Optional[List[List[float]]] = None,
     max_slots: int = 15,
-    max_threads: int = 15,
+    max_threads: int = 50,
     category_fn: Optional[Callable[[str, List[str]], str]] = None,
 ) -> List[List[List[int]]]:
     """Pack synonym groups into investigator clusters via seed-and-pull affinity.

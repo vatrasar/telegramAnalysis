@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--add-noise-word", "--add-noise-words", type=str, help="Permanently register custom noise/stop words for the chat in database")
     parser.add_argument("--suggest-clusters", "--cluster-candidates", action="store_true", help="Generate vector complete-linkage + seed-and-pull clusters for candidates with conflation alerts")
     parser.add_argument("--cluster-size", type=int, default=15, help="Max semantic slots (synonym groups) per cluster for --suggest-clusters (default: 15)")
-    parser.add_argument("--max-cluster-threads", type=int, default=15, help="Max unique threads per cluster for --suggest-clusters (default: 15)")
+    parser.add_argument("--max-cluster-threads", type=int, default=50, help="Max unique threads per cluster for --suggest-clusters (default: 50)")
     parser.add_argument("--synonym-threshold", type=float, default=0.85, help="Complete-linkage cosine similarity threshold for grouping synonyms into 1 slot (default: 0.85)")
     parser.add_argument("--no-cluster-embeddings", action="store_true", help="Disable vector embeddings in --suggest-clusters and use heuristic co-occurrence fallback")
     parser.add_argument("--triage-candidates-system1", action="store_true", help="Run automated high-throughput System-1 triage to classify candidates into legitimate persons vs noise")

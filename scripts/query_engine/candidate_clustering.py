@@ -68,7 +68,7 @@ def generate_candidate_clusters(
     candidates: List[Dict[str, Any]],
     chat_id: str,
     target_cluster_size: int = 15,
-    max_threads_per_cluster: int = 15,
+    max_threads_per_cluster: int = 50,
     synonym_threshold: float = 0.85,
     use_embeddings: bool = True,
     precomputed_vectors: Optional[List[List[float]]] = None,
