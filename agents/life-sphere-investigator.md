@@ -107,12 +107,14 @@ python3 .agents/scripts/checklist.py -C <chat_id> --batch-update <item_id_1> <it
 ### Step 6.5: Mandatory Atomic Batch Fact Persistence (1:N Quote Relations)
 Before drafting, persist >=1 atomic fact per distinct finding backing `completed` criteria (0 facts if all `no_data`) in-flight per thread via batched call:
 ```bash
-python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '<json_facts_array>' --fact-thread <thread_id>
+python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch \
+  '[{"summary":"<1-2 sentence atomic claim>","category":"<category>","sphere":"<sphere_letter>","quotes":["[#ID1 | YYYY-MM-DD] \"<verbatim quote 1>\"","[#ID2 | YYYY-MM-DD] \"<verbatim quote 2>\""]}]' \
+  --fact-thread <thread_id>
 ```
 (or single standalone fact):
 ```bash
 python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
-  --findings "<1-2 sentence core atomic psychological claim/fact>" \
+  --fact-summary "<1-2 sentence core atomic psychological claim/fact>" \
   --category "<category>" --sphere "<sphere_letter>" \
   --fact-thread <thread_id> \
   --quote "[#ID1 | YYYY-MM-DD] \"<verbatim quote 1>\"" \

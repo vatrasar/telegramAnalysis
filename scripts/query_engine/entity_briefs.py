@@ -1,9 +1,12 @@
 """SQLite-backed concise entity briefs, full entity detail retrieval, and notes persistence."""
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+from .quote_grounding import normalize_anchor_dates
 
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
@@ -125,11 +128,16 @@ def get_entity_briefs_detail(
                     "SELECT msg_id, evidence_role, verbatim_quote FROM fact_quotes WHERE fact_id = ? ORDER BY rowid ASC;",
                     (f_row["fact_id"],),
                 )
-                quotes = [dict(q) for q in cur.fetchall()]
+                quotes = []
+                for q in cur.fetchall():
+                    q_dict = dict(q)
+                    q_dict["verbatim_quote"] = normalize_anchor_dates(conn, chat_id, q_dict.get("verbatim_quote"))[0]
+                    quotes.append(q_dict)
                 f_dict = dict(f_row)
                 f_dict["quotes"] = quotes
                 facts.append(f_dict)
 
+        normalized_notes = normalize_anchor_dates(conn, chat_id, ent["notes"])[0]
         item_dict: Dict[str, Any] = {
             "entity_id": eid,
             "name_or_alias": alias,
@@ -138,7 +146,7 @@ def get_entity_briefs_detail(
             "is_ex_partner": bool(ent["is_ex_partner"]),
             "confidence": ent["confidence"],
             "first_msg_id": ent["first_msg_id"],
-            "notes": ent["notes"],
+            "notes": normalized_notes,
             "associated_descriptors": ent["associated_descriptors"],
             "descriptors": descs,
             "facts": facts,
@@ -162,29 +170,54 @@ def update_entity_notes(
     """Persist concise clinical synthesis into chat_entities.notes (and optionally verified_role)."""
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
+    target = entity_id.strip()
     cur.execute(
         "SELECT entity_id, name_or_alias FROM chat_entities WHERE chat_id = ? AND LOWER(entity_id) = LOWER(?);",
-        (chat_id, entity_id.strip()),
+        (chat_id, target),
     )
     row = cur.fetchone()
     if not row:
+        cur.execute(
+            "SELECT entity_id, name_or_alias FROM chat_entities WHERE chat_id = ? AND LOWER(name_or_alias) = LOWER(?);",
+            (chat_id, target),
+        )
+        row = cur.fetchone()
+    if not row:
+        slug = re.sub(r"[^a-z0-9_]+", "_", target.lower()).strip("_")
+        if slug:
+            cur.execute(
+                "SELECT entity_id, name_or_alias FROM chat_entities WHERE chat_id = ? AND LOWER(entity_id) = LOWER(?);",
+                (chat_id, slug),
+            )
+            row = cur.fetchone()
+    if not row:
         conn.close()
-        raise ValueError(f"Entity '{entity_id}' not found in chat_entities for chat '{chat_id}'.")
+        raise ValueError(
+            f"Entity '{entity_id}' not found in chat_entities for chat '{chat_id}'. "
+            "Use --entities or --entity-briefs to list valid entity_ids."
+        )
 
+    clean_notes, date_corrections = normalize_anchor_dates(conn, chat_id, notes.strip())
     now = datetime.now(timezone.utc).isoformat()
     if verified_role:
         cur.execute(
             "UPDATE chat_entities SET notes = ?, verified_role = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
-            (notes.strip(), verified_role.strip(), now, chat_id, row[0]),
+            (clean_notes, verified_role.strip(), now, chat_id, row[0]),
         )
     else:
         cur.execute(
             "UPDATE chat_entities SET notes = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
-            (notes.strip(), now, chat_id, row[0]),
+            (clean_notes, now, chat_id, row[0]),
         )
     conn.commit()
     conn.close()
-    return {"chat_id": chat_id, "entity_id": row[0], "name_or_alias": row[1], "updated_at": now}
+    return {
+        "chat_id": chat_id,
+        "entity_id": row[0],
+        "name_or_alias": row[1],
+        "updated_at": now,
+        "date_corrections": date_corrections,
+    }
 
 
 def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None:
@@ -294,6 +327,8 @@ def handle_entity_briefs_action(args: Any, resolved_chat_id: Optional[str]) -> b
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(f"[✓] Updated chat_entities.notes for '{res['entity_id']}' ({res['name_or_alias']}).")
+            for msg in res.get("date_corrections", []):
+                print(f"  [i] {msg}")
         return True
 
     return False

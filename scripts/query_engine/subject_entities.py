@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from common.scope import discover_chats_for_subject, normalize_subject_slug
+from .quote_grounding import normalize_anchor_dates
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
 
@@ -213,7 +214,9 @@ def get_subject_entity_briefs_detail(
             copies = [ent] + merged_into.get(key, [])
             source_chats = sorted({c["chat_id"] for c in copies})
             combined_notes = "\n".join(
-                f"[{c['chat_id']}] {c['notes'].strip()}" for c in copies if (c.get("notes") or "").strip()
+                f"[{c['chat_id']}] {normalize_anchor_dates(conn, c['chat_id'], c['notes'].strip())[0]}"
+                for c in copies
+                if (c.get("notes") or "").strip()
             )
             results.append({
                 "chat_id": ent["chat_id"],

@@ -214,7 +214,7 @@ def handle_facts_and_inspection_actions(
         elif facts_list and res["recorded_count"] == 0:
             print(
                 f"[!] Error: Recorded 0 of {len(facts_list)} facts into evidence repository for chat {resolved_chat_id}. "
-                "Each item requires 'summary' (or 'fact_summary') and 'quote' (or 'quotes').",
+                "Each item requires 'summary' (or 'fact_summary'/'findings') and 'quote' (or 'quotes').",
                 file=sys.stderr,
             )
             for s in res.get("skipped", []):

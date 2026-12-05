@@ -1,9 +1,39 @@
 """Grounding helpers for resolving authoritative message senders and timestamps from chat.db."""
 
+import re
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.scope import is_all_chats_token
+
+
+_ANCHOR_DATE_RE = re.compile(r"\[([^\]|#]*?)#(\d+)\s*\|\s*(\d{4}-\d{2}-\d{2})([^\]]*)\]")
+
+
+def normalize_anchor_dates(
+    conn: sqlite3.Connection,
+    chat_id: Optional[str],
+    text: Optional[str],
+) -> Tuple[Optional[str], List[str]]:
+    """Verify [#ID | YYYY-MM-DD] anchor dates against messages table and auto-correct mismatches."""
+    if not text:
+        return text, []
+    corrections: List[str] = []
+
+    def _replace(match: re.Match) -> str:
+        prefix, msg_id_str, claimed_date, suffix = match.groups()
+        meta = lookup_message_metadata(conn, chat_id, int(msg_id_str))
+        if meta:
+            db_date = (meta.get("timestamp") or "")[:10]
+            if len(db_date) == 10 and db_date != claimed_date:
+                corrections.append(
+                    f"Auto-corrected anchor #{msg_id_str} date from {claimed_date} to {db_date} (from messages table)"
+                )
+                return f"[{prefix}#{msg_id_str} | {db_date}{suffix}]"
+        return match.group(0)
+
+    updated = _ANCHOR_DATE_RE.sub(_replace, text)
+    return updated, corrections
 
 
 def lookup_message_metadata(

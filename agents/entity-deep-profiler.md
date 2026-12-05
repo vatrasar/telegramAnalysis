@@ -51,7 +51,7 @@ Do NOT write `.md` files to disk. For every entity in the batch:
 1. Persist 2–4 core biographical (Module A) and relational/psychodynamic (Module B) facts to SQLite with anchored verbatim quotes (prefer `--record-facts-batch` for multiple facts in one thread; auto-populates `inspected_threads` + `fact_quotes`), plus any serendipitous Subject/cross-entity discoveries:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
-     --findings "<Biographical marker or core relational conflict summary>" \
+     --fact-summary "<Biographical marker or core relational conflict summary>" \
      --category "sphere_d_family" (or "sphere_e_romantic", "sphere_b_career") \
      --fact-thread <thread_id> \
      --quote "[#ID | YYYY-MM-DD] \"<verbatim quote>\""

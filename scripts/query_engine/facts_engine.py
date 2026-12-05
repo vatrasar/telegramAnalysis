@@ -334,7 +334,7 @@ def record_facts_batch(
         if not isinstance(item, dict):
             skipped.append({"index": idx, "reason": "item is not a JSON object", "keys": []})
             continue
-        summary = item.get("summary") or item.get("fact_summary") or item.get("fact") or ""
+        summary = item.get("summary") or item.get("fact_summary") or item.get("findings") or item.get("fact") or ""
         q_list = item.get("quotes") or item.get("evidence") or item.get("quotes_json")
         single_quote = item.get("quote") or item.get("verbatim_quote")
         if not summary or (not q_list and not single_quote):

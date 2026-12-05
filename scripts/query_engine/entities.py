@@ -135,19 +135,20 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
 
 def print_chat_entities(entities: List[Dict[str, Any]], chat_name: Optional[str] = None) -> None:
     """Print ASCII table of registered third-party entities."""
-    print("\n" + "=" * 80)
+    print("\n" + "=" * 102)
     c_label = f" [Chat: {chat_name}]" if chat_name else ""
     print(f"👥 REGISTERED THIRD-PARTY ENTITIES (CHARACTERS & SUITORS){c_label}")
-    print("=" * 80)
+    print("=" * 102)
     if not entities:
         print("No third-party entities currently registered for this chat.")
         print("Use --register-entity '<name>' --role '<role>' --desc '<descriptors>' to register.")
-        print("=" * 80)
+        print("=" * 102)
         return
 
-    print(f"{'Name / Alias':<18} {'Role':<22} {'Ex?':<5} {'Rom?':<5} {'Descriptors / Notes':<28}")
-    print("-" * 80)
+    print(f"{'Entity ID':<22} {'Name / Alias':<18} {'Role':<22} {'Ex?':<5} {'Rom?':<5} {'Descriptors / Notes':<28}")
+    print("-" * 102)
     for e in entities:
+        eid_str = (e.get("entity_id") or "")[:21]
         ex_str = "YES" if e["is_ex_partner"] else "no"
         rom_str = "YES" if e["is_romantic"] else "no"
         role_str = e["verified_role"][:20]
@@ -155,8 +156,8 @@ def print_chat_entities(entities: List[Dict[str, Any]], chat_name: Optional[str]
         if e["notes"]:
             desc_notes = f"{desc_notes} ({e['notes']})" if desc_notes else e["notes"]
         desc_notes = desc_notes[:27]
-        print(f"{e['name_or_alias']:<18} {role_str:<22} {ex_str:<5} {rom_str:<5} {desc_notes:<28}")
-    print("=" * 80)
+        print(f"{eid_str:<22} {e['name_or_alias']:<18} {role_str:<22} {ex_str:<5} {rom_str:<5} {desc_notes:<28}")
+    print("=" * 102)
 
 
 def register_entity(
@@ -178,6 +179,10 @@ def register_entity(
 
     entity_id = re.sub(r'[^a-z0-9_]+', '_', name_or_alias.strip().lower()).strip('_')
     now_iso = dt_module.datetime.now(dt_module.timezone.utc).isoformat()
+    date_corrections: List[str] = []
+    if notes:
+        from .quote_grounding import normalize_anchor_dates
+        notes, date_corrections = normalize_anchor_dates(conn, chat_id, notes)
 
     cur.execute("""
     INSERT INTO chat_entities
@@ -213,7 +218,8 @@ def register_entity(
         "is_romantic": is_romantic,
         "confidence": confidence,
         "first_msg_id": first_msg_id,
-        "notes": notes
+        "notes": notes,
+        "date_corrections": date_corrections,
     }
 
 
