@@ -446,7 +446,7 @@ if MODE != "atena":
     if not skip_stage2 and not reconcile_only_stage2:
         log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
         run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
-        cl_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "15", "--json"], check=False)
+        cl_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "50", "--json"], check=False)
         clusters: List[Dict[str, Any]] = []
         high_risks: List[Any] = []
         if cl_res.returncode == 0 and cl_res.stdout.strip():
