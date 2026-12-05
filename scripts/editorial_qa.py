@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Deterministic Editorial QA Checker for Modular Dossier Sections.
 
-Replaces expensive LLM full-report reading in Stage 6 with instant, zero-token
-mechanical checks across `reports/<chat_id>_sections/*.md` or a single file:
+Instant, zero-token mechanical checks across `reports/<chat_id>_sections/*.md`
+or a single file:
 - Unclosed Markdown code fences
 - Forbidden Mermaid diagrams (```mermaid)
 - Forbidden ASCII tree / box-drawing diagrams
 - Forbidden pop-psychology typologies (MBTI, Enneagram, Zodiac, Socionics)
 - Forbidden placeholder disclaimers ("Brak danych", "No information available", etc.)
+- OCEAN / Big Five leakage outside `04_attachment_ocean.md` (except 1-row table
+  summaries in `01_dossier.md` and `07_matrix.md`)
+- Shard heading artifacts (`(Część A)`, `(Part B: ...)`, raw English cluster tags)
+- English boilerplate headings (`The Core Thesis`, `In-Depth Psychological Analysis`, etc.)
+
+Note: Repeated `> [#ID]` quotes and chapter length are intentionally NOT restricted.
 """
 
 import argparse
@@ -19,6 +25,7 @@ from typing import Any, Dict, List
 
 MERMAID_RE = re.compile(r"^\s*```\s*mermaid\b", re.IGNORECASE)
 FENCE_RE = re.compile(r"^\s*```")
+HEADING_RE = re.compile(r"^\s*#{1,6}\s+(.+)$")
 ASCII_TREE_RE = re.compile(r"(?:├──|└──|┌──|│\s{2,})")
 POP_PSYCH_RE = re.compile(
     r"\b(?:MBTI|Enneagram|Enneagramu|Zodiac|Zodiak|Zodiaku|Socionics|Socjonika|Socjoniki)\b",
@@ -26,6 +33,18 @@ POP_PSYCH_RE = re.compile(
 )
 PLACEHOLDER_RE = re.compile(
     r"(?:\bBrak\s+danych\b|\bBrak\s+informacji\b|\bTemat\s+ten\s+nie\s+był\s+poruszany\b|\bNo\s+information\s+available\b)",
+    re.IGNORECASE,
+)
+OCEAN_LEAK_RE = re.compile(
+    r"\b(?:OCEAN|Big\s+Five|Wielk[aąę]\s+Piątk[aąę]|neurotyczn\w*|ekstrawersj\w*|sumiennoś\w*|ugodowoś\w*|otwartoś[ćc]\w*\s+na\s+doświadczeni\w*)\b",
+    re.IGNORECASE,
+)
+SHARD_ARTIFACT_RE = re.compile(
+    r"(?:\((?:Część|Part)\s+[A-Z]\b[^)]*\)|\([a-z0-9_/]+,\s*[a-z0-9_/]+,\s*[a-z0-9_/]+\))",
+    re.IGNORECASE,
+)
+ENGLISH_BOILERPLATE_RE = re.compile(
+    r"(?:\bThe\s+Core\s+Thesis\b|\bIn-Depth\s+Psychological\s+Analysis\b|\bVerbatim\s+Evidence\b|\bKey\s+Takeaway\b|\bStatement\s+Reliability\s+Index\b|\bTable\s+of\s+Contents\b)",
     re.IGNORECASE,
 )
 
@@ -36,13 +55,18 @@ def audit_markdown_file(path: Path) -> List[Dict[str, Any]]:
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     fname = path.name
+    fname_lower = fname.lower()
+    is_ocean_chapter = fname_lower == "04_attachment_ocean.md"
+    allows_table_ocean = fname_lower in {"01_dossier.md", "07_matrix.md"}
 
     fence_count = 0
     last_fence_line = 0
+    in_fence = False
     for idx, line in enumerate(lines, start=1):
         if FENCE_RE.match(line):
             fence_count += 1
             last_fence_line = idx
+            in_fence = not in_fence
         if MERMAID_RE.match(line):
             issues.append({
                 "file": fname,
@@ -50,6 +74,9 @@ def audit_markdown_file(path: Path) -> List[Dict[str, Any]]:
                 "rule": "mermaid_diagram",
                 "detail": "Forbidden Mermaid code block detected.",
             })
+        if in_fence:
+            continue
+
         if ASCII_TREE_RE.search(line):
             issues.append({
                 "file": fname,
@@ -73,6 +100,38 @@ def audit_markdown_file(path: Path) -> List[Dict[str, Any]]:
                 "rule": "placeholder_disclaimer",
                 "detail": f"Forbidden placeholder disclaimer: '{m_ph.group(0)}'.",
             })
+
+        if not is_ocean_chapter:
+            is_table_row = line.lstrip().startswith("|")
+            if not (allows_table_ocean and is_table_row):
+                m_oc = OCEAN_LEAK_RE.search(line)
+                if m_oc:
+                    issues.append({
+                        "file": fname,
+                        "line": idx,
+                        "rule": "ocean_leakage",
+                        "detail": f"OCEAN/Big Five terminology ('{m_oc.group(0)}') is restricted to 04_attachment_ocean.md.",
+                    })
+
+        m_head = HEADING_RE.match(line)
+        if m_head:
+            h_text = m_head.group(1)
+            m_shard = SHARD_ARTIFACT_RE.search(h_text)
+            if m_shard:
+                issues.append({
+                    "file": fname,
+                    "line": idx,
+                    "rule": "shard_heading_artifact",
+                    "detail": f"Technical shard/keyword artifact in heading: '{m_shard.group(0)}'.",
+                })
+            m_eng = ENGLISH_BOILERPLATE_RE.search(h_text)
+            if m_eng:
+                issues.append({
+                    "file": fname,
+                    "line": idx,
+                    "rule": "english_boilerplate_heading",
+                    "detail": f"English boilerplate heading in Polish report: '{m_eng.group(0)}'.",
+                })
 
     if fence_count % 2 != 0:
         issues.append({

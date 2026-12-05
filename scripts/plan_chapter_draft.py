@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Lightweight Chapter Drafting & Subsection Delegation Planner.
+"""Lightweight Chapter Drafting & Scalable Knowledge Planner.
 
-Evaluates fact volume `F` for a target chapter WITHOUT dumping full quotes or
-fact bodies into the parent `chapter-drafter`'s context. Tells the drafter
-deterministically:
-  - `mode`: SINGLE_PASS (0 subagents), GROUPED_SUBSECTIONS (2-3), or FULL_FANOUT
-  - `recommended_subagents`: exact number of `subsection-drafter` workers to spawn
-  - `bundles`: disjoint/scoped `fact_ids`, `spheres`, `output_files`, and exact
-    `--export-facts --fact-ids ...` commands so each worker loads ONLY its slice.
-
-Heavy subsections (>20 facts by default) are automatically split semantically via
-`cluster_facts.cluster_facts_hierarchical` into <=15-fact sub-parts.
+Replaces prose sharding (`_a/_b/_c`) with deterministic Pre-Reduce + 2-tier
+knowledge scaling:
+  - `INDEX_SINGLE_PASS` (G <= 80 deduplicated groups): writes a compact 1-line
+    group index (`_pattern_cards/<chapter>_index.txt`) so a single
+    `chapter-drafter` sees 100% of chapter knowledge (~1-3k tokens) and zooms
+    into verbatim quotes on demand via `--export-facts --fact-ids ...`.
+  - `TREE_REDUCE` (G > 80 deduplicated groups): partitions groups into balanced
+    batches (~35-45 groups) for 1-2 rounds of `fact-reducer` Pattern Cards
+    before a single `chapter-drafter` writes the unified chapter.
 """
 
 import argparse
@@ -25,15 +24,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from cluster_facts import (
-    cluster_facts_hierarchical,
-    extract_keywords_from_cluster,
-    fetch_facts_and_vectors,
-    find_medoid_fact,
-    resolve_db_path,
-)
-from common.scope import build_report_dir, build_scoped_chat_key, discover_chats_for_subject, is_all_chats_token
 from chapter_blueprints import CHAPTER_BLUEPRINTS, SPHERE_CHAPTER_MAP
+from cluster_facts import fetch_facts_and_vectors, resolve_db_path
+from common.scope import build_report_dir, build_scoped_chat_key, discover_chats_for_subject, is_all_chats_token
+from fact_reduce import build_reduce_batches, format_compact_group_index, pre_reduce_facts
 
 
 def normalize_chapter_key(raw: str) -> str:
@@ -56,311 +50,192 @@ def _score_fact_for_subsection(fact: Dict[str, Any], spheres: List[str], keyword
     return score
 
 
-def _partition_facts_by_blueprint(
-    facts: List[Dict[str, Any]],
-    blueprint: List[Tuple[str, str, List[str], List[str]]],
-) -> List[Dict[str, Any]]:
-    """Assign each fact exclusively to its best-matching subsection (zero duplication)."""
-    buckets: List[List[Dict[str, Any]]] = [[] for _ in blueprint]
-    for f in facts:
-        best_idx = 0
-        best_score = -1.0
-        for idx, (_, _, spheres, keywords) in enumerate(blueprint):
-            sc = _score_fact_for_subsection(f, spheres, keywords)
-            # Tie-break toward smaller bucket for balanced load
-            if sc > best_score or (sc == best_score and len(buckets[idx]) < len(buckets[best_idx])):
-                best_score = sc
-                best_idx = idx
-        buckets[best_idx].append(f)
-
-    sections: List[Dict[str, Any]] = []
-    for (slug, title, spheres, _), b_facts in zip(blueprint, buckets):
-        used_spheres = sorted({(f.get("sphere_id") or "").upper() for f in b_facts if f.get("sphere_id")})
-        sections.append(
-            {
-                "slug": slug,
-                "title": title,
-                "spheres": used_spheres or spheres,
-                "facts": b_facts,
-            }
-        )
-    return sections
-
-
-def _partition_custom_chapter(
+def _filter_facts_for_chapter(
     conn: sqlite3.Connection,
     chat_id: str,
     chapter_key: str,
-    facts: List[Dict[str, Any]],
-    max_cluster_size: int,
+    all_facts: List[Dict[str, Any]],
+    subject: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Filter facts for a custom section (if registered) and cluster into 2-4 subsections."""
-    filtered = facts
+    """Select chapter-relevant facts and canonical subsection outline."""
+    if chapter_key in SPHERE_CHAPTER_MAP:
+        sph_letter, sph_title = SPHERE_CHAPTER_MAP[chapter_key]
+        sph_facts = [f for f in all_facts if (f.get("sphere_id") or "").upper() == sph_letter]
+        outline = [{"slug": f"01_sphere_{sph_letter.lower()}", "title": f"Sfera {sph_letter}: {sph_title}", "spheres": [sph_letter]}]
+        return sph_facts, outline
+
+    if chapter_key in CHAPTER_BLUEPRINTS:
+        bp = CHAPTER_BLUEPRINTS[chapter_key]
+        # For timeline & reliability/playbook/ocean, keep all subject facts so cross-sphere patterns aren't lost,
+        # while tagging subsection relevance in outline.
+        outline = [{"slug": slug, "title": title, "spheres": spheres} for slug, title, spheres, _ in bp]
+        return all_facts, outline
+
+    # Custom chapter (03_custom_*)
+    filtered = all_facts
+    if is_all_chats_token(chat_id) and subject:
+        cids = discover_chats_for_subject(conn, subject)
+        scoped_cid = build_scoped_chat_key(cids[0], subject) if cids else build_scoped_chat_key(chat_id, subject)
+    else:
+        scoped_cid = build_scoped_chat_key(chat_id, subject)
+
     cur = conn.cursor()
     cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='custom_report_sections';")
+    custom_title = chapter_key.replace("_", " ").title()
     if cur.fetchone()[0] > 0:
         cur.execute(
             "SELECT section_title, rationale, associated_threads FROM custom_report_sections "
             "WHERE chat_id = ? AND lower(replace(target_filename, '.md', '')) = ?;",
-            (chat_id, chapter_key),
+            (scoped_cid, chapter_key),
         )
         row = cur.fetchone()
         if row:
+            custom_title = row[0] or custom_title
             tids = {t.strip() for t in re.split(r"[,\s]+", row[2] or "") if t.strip()}
-            kws = [w for w in re.findall(r"[a-zA-Z]{4,}", f"{row[0] or ''} {row[1] or ''}".lower())]
+            kws = [w for w in re.findall(r"[a-zA-Z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{4,}", f"{row[0] or ''} {row[1] or ''}".lower())]
             matched = [
-                f for f in facts
+                f for f in all_facts
                 if (f.get("thread_id") in tids)
                 or any(k in f"{f.get('category', '')} {f.get('fact_summary', '')}".lower() for k in kws)
             ]
             if matched:
                 filtered = matched
 
-    if len(filtered) <= max_cluster_size:
-        return filtered, [
-            {
-                "slug": f"01_{chapter_key}",
-                "title": chapter_key.replace("_", " ").title(),
-                "spheres": sorted({(f.get("sphere_id") or "").upper() for f in filtered if f.get("sphere_id")}),
-                "facts": filtered,
-            }
-        ]
-
-    k = max(2, min(4, (len(filtered) + max_cluster_size - 1) // max_cluster_size))
-    clusters = cluster_facts_hierarchical(filtered, k)
-    sections = []
-    for idx, c_facts in enumerate(clusters, 1):
-        med = find_medoid_fact(c_facts)
-        kws = extract_keywords_from_cluster(c_facts)[:3]
-        slug_tail = "_".join(kws) if kws else f"part_{idx}"
-        sections.append(
-            {
-                "slug": f"{idx:02d}_{slug_tail}",
-                "title": (med.get("fact_summary") or f"Part {idx}")[:70],
-                "spheres": sorted({(f.get("sphere_id") or "").upper() for f in c_facts if f.get("sphere_id")}),
-                "facts": c_facts,
-            }
-        )
-    return filtered, sections
-
-
-def _split_heavy_subsections(
-    sections: List[Dict[str, Any]],
-    subsection_threshold: int,
-    max_cluster_size: int,
-) -> List[Dict[str, Any]]:
-    """Split any single subsection exceeding `subsection_threshold` into <=max_cluster_size sub-parts."""
-    expanded: List[Dict[str, Any]] = []
-    for sec in sections:
-        s_facts = sec["facts"]
-        if len(s_facts) <= subsection_threshold:
-            expanded.append(sec)
-            continue
-        k = max(2, (len(s_facts) + max_cluster_size - 1) // max_cluster_size)
-        sub_clusters = cluster_facts_hierarchical(s_facts, k)
-        for sub_idx, c_facts in enumerate(sub_clusters):
-            letter = chr(ord("a") + sub_idx)
-            med = find_medoid_fact(c_facts)
-            kws = extract_keywords_from_cluster(c_facts)[:3]
-            used_spheres = sorted({(f.get("sphere_id") or "").upper() for f in c_facts if f.get("sphere_id")})
-            expanded.append(
-                {
-                    "slug": f"{sec['slug']}_{letter}",
-                    "title": f"{sec['title']} (Part {letter.upper()}: {', '.join(kws) or 'sub-cluster'})",
-                    "spheres": used_spheres or sec["spheres"],
-                    "facts": c_facts,
-                    "medoid_hint": (med.get("fact_summary") or "")[:90],
-                }
-            )
-    return expanded
-
-
-def _pack_into_bundles(
-    sections: List[Dict[str, Any]],
-    chapter_key: str,
-    chat_id: str,
-    mode: str,
-    max_bundle_facts: int = 35,
-    max_workers: int = 5,
-    subject: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    """Pack subsections into balanced workers (2-3 in GROUPED_SUBSECTIONS, up to max_workers in FULL_FANOUT)."""
-    non_empty = [s for s in sections if s["facts"]] or sections
-    worker_cap = 3 if mode == "GROUPED_SUBSECTIONS" else max_workers
-
-    # Greedy sequential bin-packing so small subsections (e.g. 8 facts) share a worker instead of spawning micro-agents
-    raw_bundles: List[List[Dict[str, Any]]] = []
-    current: List[Dict[str, Any]] = []
-    current_count = 0
-    for sec in non_empty:
-        cnt = len(sec["facts"])
-        if current and (current_count + cnt > max_bundle_facts):
-            raw_bundles.append(current)
-            current = [sec]
-            current_count = cnt
-        else:
-            current.append(sec)
-            current_count += cnt
-    if current:
-        raw_bundles.append(current)
-
-    # Merge smallest adjacent pair if over worker_cap
-    while len(raw_bundles) > worker_cap:
-        best_i = min(
-            range(len(raw_bundles) - 1),
-            key=lambda i: sum(len(s["facts"]) for s in raw_bundles[i]) + sum(len(s["facts"]) for s in raw_bundles[i + 1]),
-        )
-        raw_bundles[best_i].extend(raw_bundles[best_i + 1])
-        raw_bundles.pop(best_i + 1)
-
-    out_bundles: List[Dict[str, Any]] = []
-    report_dir = build_report_dir(chat_id, subject)
-    sub_dir = f"{report_dir}/{chapter_key}_subsections"
-    subj_flag = f" --subject {subject}" if subject and str(subject).strip() else ""
-    for b_idx, b_secs in enumerate(raw_bundles, 1):
-        fids = sorted({f["fact_id"] for s in b_secs for f in s["facts"]})
-        spheres = sorted({sp for s in b_secs for sp in s["spheres"] if sp})
-        fids_csv = ",".join(str(x) for x in fids)
-        out_bundles.append(
-            {
-                "bundle_id": b_idx,
-                "role": f"{chapter_key} Subsection Bundle {b_idx}",
-                "subsections": [
-                    {
-                        "slug": s["slug"],
-                        "title": s["title"],
-                        "output_file": f"{sub_dir}/{s['slug']}.md",
-                        "fact_count": len(s["facts"]),
-                        "fact_ids": [f["fact_id"] for f in s["facts"]],
-                    }
-                    for s in b_secs
-                ],
-                "fact_count": len(fids),
-                "fact_ids": fids,
-                "spheres": spheres,
-                "fetch_subject_brief_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
-                "fetch_facts_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
-                "fetch_conclusions_cmd": (
-                    f"python3 .agents/scripts/checklist.py -C {chat_id}{subj_flag} --conclusions --sphere {','.join(spheres)}"
-                    if spheres
-                    else ""
-                ),
-            }
-        )
-    return out_bundles
+    outline = [{"slug": chapter_key, "title": custom_title, "spheres": sorted({(f.get("sphere_id") or "").upper() for f in filtered if f.get("sphere_id")})}]
+    return filtered, outline
 
 
 def build_chapter_plan(
     db_path: str,
     chat_id: str,
     chapter_raw: str,
-    single_pass_limit: int = 40,
-    grouped_limit: int = 100,
-    subsection_threshold: int = 35,
-    max_cluster_size: int = 25,
+    index_limit: int = 80,
+    batch_size: int = 40,
+    similarity_threshold: float = 0.82,
     subject: Optional[str] = None,
+    write_index: bool = True,
 ) -> Dict[str, Any]:
-    """Compute lightweight chapter drafting plan without dumping quote bodies."""
+    """Compute scalable Pre-Reduce / Tree-Reduce chapter drafting plan."""
     chapter_key = normalize_chapter_key(chapter_raw)
     subj_flag = f" --subject {subject}" if subject and str(subject).strip() else ""
-    if chapter_key == "02_cast":
+    if chapter_key in {"02_cast", "02_b_cast"}:
         return {
             "chat_id": chat_id,
             "subject": subject,
             "chapter": chapter_key,
             "mode": "CAST_TABLE_SINGLE_AGENT",
             "recommended_subagents": 0,
+            "reduce_rounds": 0,
             "total_facts": 0,
+            "total_groups": 0,
             "parent_must_not_fetch_facts": False,
             "instruction": "Use cast_table.py (--upsert-batch -> --verify -> --render); 0 subagents.",
-            "bundles": [],
+            "reduce_batches": [],
         }
 
     conn = sqlite3.connect(db_path)
     try:
         if chapter_key in SPHERE_CHAPTER_MAP:
-            sph_letter, sph_title = SPHERE_CHAPTER_MAP[chapter_key]
-            chapter_facts = fetch_facts_and_vectors(conn, chat_id, sphere_id=sph_letter, subject=subject)
-            sections = [
-                {
-                    "slug": f"01_sphere_{sph_letter.lower()}",
-                    "title": f"Sphere {sph_letter}: {sph_title}",
-                    "spheres": [sph_letter],
-                    "facts": chapter_facts,
-                }
-            ]
+            sph_letter, _ = SPHERE_CHAPTER_MAP[chapter_key]
+            all_facts = fetch_facts_and_vectors(conn, chat_id, sphere_id=sph_letter, subject=subject)
         else:
             all_facts = fetch_facts_and_vectors(conn, chat_id, subject=subject)
-            if chapter_key in CHAPTER_BLUEPRINTS:
-                chapter_facts = all_facts
-                sections = _partition_facts_by_blueprint(chapter_facts, CHAPTER_BLUEPRINTS[chapter_key])
-            else:
-                if is_all_chats_token(chat_id) and subject:
-                    cids = discover_chats_for_subject(conn, subject)
-                    scoped_cid = build_scoped_chat_key(cids[0], subject) if cids else build_scoped_chat_key(chat_id, subject)
-                else:
-                    scoped_cid = build_scoped_chat_key(chat_id, subject)
-                chapter_facts, sections = _partition_custom_chapter(conn, scoped_cid, chapter_key, all_facts, max_cluster_size)
+        chapter_facts, outline = _filter_facts_for_chapter(conn, chat_id, chapter_key, all_facts, subject=subject)
     finally:
         conn.close()
 
+    groups, fallback_notice = pre_reduce_facts(chapter_facts, similarity_threshold=similarity_threshold)
     total_facts = len(chapter_facts)
-    max_raw_sub = max((len(s["facts"]) for s in sections), default=0)
+    total_groups = len(groups)
+    fids = sorted(int(f["fact_id"]) for f in chapter_facts)
+    fids_csv = ",".join(str(x) for x in fids)
 
-    if total_facts <= single_pass_limit and max_raw_sub <= subsection_threshold + 5:
-        fids = sorted(f["fact_id"] for f in chapter_facts)
-        fids_csv = ",".join(str(x) for x in fids)
+    report_dir = build_report_dir(chat_id, subject)
+    cards_dir = f"{report_dir}/_pattern_cards"
+    fetch_subject_brief_cmd = f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief"
+    fetch_facts_cmd_template = f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids <fact_ids>"
+
+    if total_groups <= index_limit:
+        index_text = format_compact_group_index(groups)
+        index_file = f"{cards_dir}/{chapter_key}_index.txt"
+        if write_index:
+            os.makedirs(cards_dir, exist_ok=True)
+            with open(index_file, "w", encoding="utf-8") as fh:
+                fh.write(index_text + ("\n" if index_text else ""))
         return {
             "chat_id": chat_id,
             "subject": subject,
             "chapter": chapter_key,
-            "mode": "SINGLE_PASS",
+            "mode": "INDEX_SINGLE_PASS",
             "recommended_subagents": 0,
+            "reduce_rounds": 0,
             "total_facts": total_facts,
-            "max_subsection_facts": max_raw_sub,
+            "total_groups": total_groups,
             "parent_must_not_fetch_facts": False,
+            "index_file": index_file,
+            "compact_index": index_text,
             "fact_ids": fids,
-            "fetch_subject_brief_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --subject-brief",
+            "subsection_outline": outline,
+            "fetch_subject_brief_cmd": fetch_subject_brief_cmd,
+            "fetch_facts_cmd_template": fetch_facts_cmd_template,
             "fetch_facts_cmd": f"python3 .agents/scripts/query_chat.py -C {chat_id}{subj_flag} --export-facts --fact-ids {fids_csv}" if fids else "",
-            "subsection_counts": [{"slug": s["slug"], "fact_count": len(s["facts"])} for s in sections],
-            "bundles": [],
+            "reduce_batches": [],
+            "fallback_notice": fallback_notice,
         }
 
-    expanded = _split_heavy_subsections(sections, subsection_threshold, max_cluster_size)
-    mode = "FULL_FANOUT" if total_facts > grouped_limit else "GROUPED_SUBSECTIONS"
-    bundles = _pack_into_bundles(expanded, chapter_key, chat_id, mode, subject=subject)
-    report_dir = build_report_dir(chat_id, subject)
-    stitch_cmd = (
-        f"python3 .agents/scripts/stitch_chapter.py -C {chat_id} "
-        f"-d {report_dir}/{chapter_key}_subsections "
-        f"-o {report_dir}/{chapter_key}.md "
-        f"--audit-epistemic --strict-epistemic"
-    )
+    raw_batches = build_reduce_batches(groups, batch_size=batch_size)
+    reduce_rounds = 1 if len(raw_batches) <= 5 else 2
+    reduce_batches: List[Dict[str, Any]] = []
+    for b_idx, b_groups in enumerate(raw_batches, 1):
+        b_fids = sorted({fid for g in b_groups for fid in g["all_fact_ids"]})
+        batch_index = format_compact_group_index(b_groups)
+        batch_index_file = f"{cards_dir}/{chapter_key}_r1_b{b_idx}_index.txt"
+        if write_index:
+            os.makedirs(cards_dir, exist_ok=True)
+            with open(batch_index_file, "w", encoding="utf-8") as fh:
+                fh.write(batch_index + "\n")
+        reduce_batches.append(
+            {
+                "batch_id": b_idx,
+                "group_count": len(b_groups),
+                "fact_count": len(b_fids),
+                "fact_ids": b_fids,
+                "index_file": batch_index_file,
+                "index_text": batch_index,
+                "output_file": f"{cards_dir}/{chapter_key}_r1_b{b_idx}.json",
+            }
+        )
+
     return {
         "chat_id": chat_id,
         "subject": subject,
         "chapter": chapter_key,
-        "mode": mode,
-        "recommended_subagents": len(bundles),
+        "mode": "TREE_REDUCE",
+        "recommended_subagents": len(reduce_batches),
+        "reduce_rounds": reduce_rounds,
         "total_facts": total_facts,
-        "max_subsection_facts_before_split": max_raw_sub,
-        "heavy_subsections_split": len(expanded) > len(sections),
-        "parent_must_not_fetch_facts": True,
-        "stitch_cmd": stitch_cmd,
-        "bundles": bundles,
+        "total_groups": total_groups,
+        "parent_must_not_fetch_facts": False,
+        "pattern_cards_dir": cards_dir,
+        "final_cards_file": f"{cards_dir}/{chapter_key}_final.json",
+        "subsection_outline": outline,
+        "fetch_subject_brief_cmd": fetch_subject_brief_cmd,
+        "fetch_facts_cmd_template": fetch_facts_cmd_template,
+        "reduce_batches": reduce_batches,
+        "fallback_notice": fallback_notice,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Lightweight Stage 6 chapter drafting & subagent planner")
+    parser = argparse.ArgumentParser(description="Scalable Stage 6 Pre-Reduce & Chapter Drafting Planner")
     parser.add_argument("-C", "--chat-id", required=True, help="Target chat ID")
     parser.add_argument("--subject", default=None, help="Target subject alias for subject-scoped plan")
     parser.add_argument("--chapter", required=True, help="Chapter key or filename (e.g. 04_attachment_ocean)")
     parser.add_argument("--db-path", default=None, help="Path to SQLite chat.db")
-    parser.add_argument("--single-pass-limit", type=int, default=40, help="Max facts for 0-subagent SINGLE_PASS (default: 40)")
-    parser.add_argument("--grouped-limit", type=int, default=100, help="Max facts for GROUPED_SUBSECTIONS before FULL_FANOUT (default: 100)")
-    parser.add_argument("--subsection-threshold", type=int, default=35, help="Auto-split single subsection above this fact count (default: 35)")
-    parser.add_argument("--max-cluster-size", type=int, default=25, help="Target max facts per split sub-part (default: 25)")
+    parser.add_argument("--index-limit", type=int, default=80, help="Max deduplicated groups for INDEX_SINGLE_PASS (default: 80)")
+    parser.add_argument("--batch-size", type=int, default=40, help="Groups per fact-reducer batch in TREE_REDUCE (default: 40)")
+    parser.add_argument("--similarity-threshold", type=float, default=0.82, help="Cosine similarity threshold for pre-reduce (default: 0.82)")
+    parser.add_argument("--no-write-index", action="store_true", help="Do not write _pattern_cards index files to disk")
     parser.add_argument("--json", action="store_true", help="Output compact JSON plan")
     args = parser.parse_args()
 
@@ -373,27 +248,24 @@ def main() -> None:
         db_path=db_path,
         chat_id=args.chat_id,
         chapter_raw=args.chapter,
-        single_pass_limit=args.single_pass_limit,
-        grouped_limit=args.grouped_limit,
-        subsection_threshold=args.subsection_threshold,
-        max_cluster_size=args.max_cluster_size,
+        index_limit=args.index_limit,
+        batch_size=args.batch_size,
+        similarity_threshold=args.similarity_threshold,
         subject=args.subject,
+        write_index=not args.no_write_index,
     )
     if args.json:
         print(json.dumps(plan, indent=2, ensure_ascii=False))
         return
 
     print(f"\n📐 CHAPTER DRAFTING PLAN: {plan['chapter']} (Chat: {plan['chat_id']})")
-    print(f"   Mode: {plan['mode']} | Total Facts (F): {plan['total_facts']} | Recommended Subagents: {plan['recommended_subagents']}")
-    if plan.get("parent_must_not_fetch_facts"):
-        print("   🚫 PARENT ISOLATION: Do NOT fetch facts/conclusions in chapter-drafter! Dispatch bundles below.")
-        for b in plan["bundles"]:
-            files = ", ".join(s["output_file"] for s in b["subsections"])
-            print(f"   • Bundle {b['bundle_id']} ({b['fact_count']} facts, spheres={b['spheres']}): {files}")
-            print(f"     Fetch: {b['fetch_facts_cmd']}")
-        print(f"   Stitch: {plan['stitch_cmd']}\n")
-    elif plan.get("fetch_facts_cmd"):
-        print(f"   ✅ SINGLE PASS: Draft directly using -> {plan['fetch_facts_cmd']}\n")
+    print(f"   Mode: {plan['mode']} | Facts: {plan['total_facts']} -> Groups: {plan['total_groups']} | Reduce Rounds: {plan['reduce_rounds']}")
+    if plan.get("fallback_notice"):
+        print(f"   ⚠️ {plan['fallback_notice']}")
+    if plan["mode"] == "INDEX_SINGLE_PASS":
+        print(f"   ✅ Index File: {plan['index_file']}")
+    elif plan["mode"] == "TREE_REDUCE":
+        print(f"   🌳 Reduce Batches: {len(plan['reduce_batches'])} -> Final Cards: {plan['final_cards_file']}")
 
 
 if __name__ == "__main__":

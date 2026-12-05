@@ -248,7 +248,7 @@ def build_portrait_context(
         raise RuntimeError("Missing OpenRouter API key in config/embeddings_config.json.")
     summary_model = str(config.get("summary_model", "scaledown/summarize")).strip()
 
-    skip_files = {"07_matrix.md", "08_portrait_prompt.md", "02_cast.md"}
+    skip_files = {"07_matrix.md", "08_portrait_prompt.md", "02_cast.md", "02_b_cast.md"}
     section_files = find_section_files(sections_dir)
     out.append(f"--- CHAPTER SUMMARIES (model={summary_model}, max_tokens={max_tokens}) ---")
     for path in section_files:

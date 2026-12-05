@@ -42,7 +42,7 @@ def main() -> None:
     action.add_argument("--list", action="store_true", help="List staged cast table rows")
     action.add_argument("--missing", action="store_true", help="List chat_entities missing from cast_table_drafts")
     action.add_argument("--verify", action="store_true", help="Verify staged rows (SQLite + System-1 Decisions API)")
-    action.add_argument("--render", action="store_true", help="Render verified rows to 02_cast.md")
+    action.add_argument("--render", action="store_true", help="Render verified rows to 02_b_cast.md")
 
     # Upsert fields
     parser.add_argument("--entity-id", help="Required for --upsert (and optional filter for --verify)")
@@ -57,7 +57,7 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=0.5, help="System-1 breach threshold (default: 0.5)")
     parser.add_argument("--model", default=None, help="Override System-1 Decider model")
     parser.add_argument("--strict-coverage", action="store_true", help="Fail render if verified chat_entities are missing")
-    parser.add_argument("-o", "--output", default=None, help="Output path for --render (default: reports/<chat_id>_sections/02_cast.md)")
+    parser.add_argument("-o", "--output", default=None, help="Output path for --render (default: reports/<chat_id>_sections/02_b_cast.md)")
 
     args = parser.parse_args()
     conn = connect_db(args.db)

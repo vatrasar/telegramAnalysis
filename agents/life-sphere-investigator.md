@@ -133,17 +133,16 @@ Draft to `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`.
 - Sphere F (Leisure & Animals): `reports/<chat_id>_sections/03_f_leisure_and_animals.md`
 
 **Drafting Standards:**
-- [LANGUAGE: REQUIRE Polish default; precise clinical phrasing]
+- [LANGUAGE: REQUIRE Polish default; concrete, behavior-focused analytical prose]
+- [OCEAN-ISOLATION: !FORBID Big Five / OCEAN terminology (`OCEAN`, `Big Five`, `Wielka Piątka`, `Neurotyczność`, `Sumienność`, `Ugodowość`, `Ekstrawersja`, `Otwartość na doświadczenia`) in `03_<letter>_*.md` — OCEAN belongs exclusively in Chapter 4]
 - [PRUNING: synthesize ONLY `completed` dimensions; omit `no_data` !FORBID placeholders (*"Brak danych"*, *"Brak informacji"*, *"Temat ten nie był poruszany"*, *"No information available"*)]
 - [EXPOSED-STIMULUS: interlocutor introduces topic + subject ignores/deflects/evades => record as boundary/low-engagement observation, NOT `no_data`]
-- [STRUCTURE: every thematic subsection REQUIRE 4-part thesis-first layout:
-  - `### 📌 The Core Thesis`: 2–3 bold definitive sentences stating psychological insight upfront.
-  - `### 🧠 In-Depth Psychological Analysis`: forensic mechanisms, developmental roots, ego defenses, cognitive distortions, relational dynamics.
-  - `### 🔍 Verbatim Evidence & Case Studies`: blockquoted verbatim anchors:
-    > `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"`
-  - `### 💡 Key Takeaway`: 1–2 punchy sentences summarizing practical diagnostic conclusion.]
+- [STRUCTURE: every substantive subsection uses the 3-part Polish rhythm (NO mandatory `Key Takeaway`, NO English boilerplate headings):
+  - `#### 📌 Teza`: 1–2 bold definitive sentences stating the concrete behavioral pattern upfront.
+  - `#### 🧠 Omówienie`: focused behavioral mechanisms, contradictions, and relational dynamics (new paragraph = new substance; 1–2 isolated facts = 2–3 sentences inside a broader subsection, never a standalone subsection).
+  - `#### 🔍 Cytaty`: 2–4 strongest verbatim anchors `> [#<msg_id> | YYYY-MM-DD] "<verbatim quote>"` with brief context.]
 - [WORDS-VS-ACTIONS: !FORBID taking self-descriptions at face value; expose fractures between conscious persona/declarations and recorded behavior]
-- [MODELS: REQUIRE empirical models ONLY — Big Five (OCEAN) & Attachment Theory !FORBID pop-psychology (MBTI, Enneagram, Zodiac, Socionics)]
+- [MODELS: !FORBID pop-psychology (MBTI, Enneagram, Zodiac, Socionics)]
 
 ### Step 8: Return Delivery Receipt to Coordinator
 Report audited `item_id`s, drafted section file path, word count, and key findings established (plus `### Serendipitous Cross-Sphere Findings` if any).

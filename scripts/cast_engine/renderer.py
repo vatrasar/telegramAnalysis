@@ -19,7 +19,7 @@ def render_cast_markdown(
     conn: sqlite3.Connection,
     chat_id: str,
     strict_coverage: bool = False,
-    section_title: str = "## 2. Obsada Postaci (Cast of Characters)",
+    section_title: str = "### 2.2. Obsada Postaci",
     subject: Optional[str] = None,
 ) -> str:
     """Render verified cast_table_drafts rows into a 3-column Markdown table."""
@@ -70,9 +70,9 @@ def write_cast_markdown(
     strict_coverage: bool = False,
     subject: Optional[str] = None,
 ) -> str:
-    """Render and write verified cast table to reports/<chat_id>[_<subject>]_sections/02_cast.md."""
+    """Render and write verified cast table to reports/<chat_id>[_<subject>]_sections/02_b_cast.md."""
     md = render_cast_markdown(conn, chat_id, strict_coverage=strict_coverage, subject=subject)
-    out = output_path or os.path.join(build_report_dir(chat_id, subject), "02_cast.md")
+    out = output_path or os.path.join(build_report_dir(chat_id, subject), "02_b_cast.md")
     out_dir = os.path.dirname(out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
