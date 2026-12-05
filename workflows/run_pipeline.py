@@ -833,40 +833,12 @@ else:
         except ValueError:
             plan_obj = {}
 
-        if plan_obj.get("mode") == "TREE_REDUCE" and plan_obj.get("reduce_batches"):
-            batches = plan_obj["reduce_batches"]
-            final_cards_file = plan_obj.get("final_cards_file") or f"{SECTIONS_DIR}/_pattern_cards/{fname[:-3]}_final.json"
-            log(f"🌳 `{fname}`: {plan_obj.get('total_groups', 0)} groups -> running Tree Reduce ({len(batches)} batch(es))...")
-
-            async def run_reduce_batch(b: Dict[str, Any]) -> str:
-                out_json = b["output_file"]
-                await tracked_agent(
-                    "stage6_reduce",
-                    f"Compress fact-group batch {b['batch_id']} for `{fname}` (Subject: `{SUBJECT}`).\n"
-                    f"1. Read `{b['index_file']}`.\n"
-                    f"2. Synthesize 10–18 Pattern Cards JSON (preserving all `milestone` events, `contradictions_and_exceptions`, `top_fact_ids`, and `all_fact_ids` — NEVER summarize verbatim quotes).\n"
-                    f"3. Write JSON array to `{out_json}` and return compact JSON receipt.",
-                    RECEIPT_SCHEMA,
-                    role=f"Fact Reducer R1 - {fname} B{b['batch_id']}",
-                    type_name="fact-reducer",
-                )
-                return out_json
-
-            r1_files = await parallel(batches, run_reduce_batch)
-            if len(r1_files) == 1 and Path(r1_files[0]).exists():
-                Path(final_cards_file).write_text(Path(r1_files[0]).read_text(encoding="utf-8"), encoding="utf-8")
-            else:
-                r1_list_str = ", ".join(f"`{p}`" for p in r1_files)
-                await tracked_agent(
-                    "stage6_reduce",
-                    f"Merge Round-1 Pattern Cards for `{fname}` (Subject: `{SUBJECT}`) into 10–18 final Pattern Cards.\n"
-                    f"1. Read Round-1 JSON files: {r1_list_str}.\n"
-                    f"2. Merge overlapping patterns while preserving every `milestone`, `contradictions_and_exceptions`, `top_fact_ids`, and `all_fact_ids`.\n"
-                    f"3. Write final JSON array to `{final_cards_file}` and return compact JSON receipt.",
-                    RECEIPT_SCHEMA,
-                    role=f"Fact Reducer R2 - {fname}",
-                    type_name="fact-reducer",
-                )
+        if plan_obj.get("mode") == "TARGETED_INDEX_WITH_TOC":
+            log(
+                f"📚 `{fname}`: {plan_obj.get('total_groups', 0)} groups -> "
+                f"Targeted Top-{plan_obj.get('selected_groups_count', 0)} + Global TOC "
+                f"({plan_obj.get('toc_clusters_count', 0)} clusters, 0 reducers)"
+            )
 
         ocean_rule = (
             "- OCEAN & ATTACHMENT ALLOWED HERE ONLY: analyze Attachment Style + all 5 Big Five (OCEAN) dimensions cleanly (1 subsection per trait)."
@@ -882,8 +854,8 @@ else:
                 f"SCOPE: {desc}\n"
                 f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
                 "STRICT RULES:\n"
-                "- If `mode == INDEX_SINGLE_PASS`: read `index_file` + `--subject-brief` + `--entity-briefs` (and `checklist.py --conclusions --sphere ...` for `03_*`), then zoom in on needed `fact_id`s via `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
-                "- If `mode == TREE_REDUCE`: read `final_cards_file` + `--subject-brief` + `--entity-briefs`, then zoom in on `top_fact_ids` / `all_fact_ids` via `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
+                "- If `mode == INDEX_SINGLE_PASS`: read `index_file` (100% of groups, ranked for this chapter) + `--subject-brief` + `--entity-briefs` (and `checklist.py --conclusions` for sphere/cross-sphere baseline), then zoom in on needed `fact_id`s via `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
+                "- If `mode == TARGETED_INDEX_WITH_TOC`: read `index_file` (Top-K chapter-targeted groups) + `toc_file` (Global Cluster TOC of all remaining groups) + `--subject-brief` + `--entity-briefs` + `checklist.py --conclusions`; drill down on demand into any cluster or cross-sphere topic via `--search-facts \"<query>\" --limit 25` or `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
                 f"{anchor_rule}\n"
                 f"{ocean_rule}\n"
                 "- Polish 3-part rhythm (`#### 📌 Teza` -> `#### 🧠 Omówienie` -> `#### 🔍 Cytaty`, NO `Key Takeaway`) for analytical chapters; tables/lists for `06_tactical_playbook.md` and Reliability Index. Zero shard artifacts (`(Część A)`, `Part B:`), zero English boilerplate headings, zero pop-psychology, zero placeholders. Repeated `#ID` quotes are allowed when substantively relevant. Return JSON receipt."

@@ -32,11 +32,11 @@ Input from Main Coordinator: `chat_id`, subject identifier, approved custom sect
 - `07_matrix.md`: Ch 7 — Zbiorcza Macierz Podsumowująca
 - `08_portrait_prompt.md`: Dodatek — Portret Symboliczny (`portrait-prompter`)
 
-### Step 2: Parallel Chapter Drafting (Pre-Reduce / Tree-Reduce)
+### Step 2: Parallel Chapter Drafting (Pre-Reduce / Progressive Disclosure)
 Before dispatching `chapter-drafter`, refresh the Master Brief (`python3 .agents/scripts/query_chat.py -C <chat_id> --refresh-subject-brief --stage pre_stage6 --brief-mode profiling`).
-For each target chapter, run `plan_chapter_draft.py -C <chat_id> --chapter <name> --json`:
-- `INDEX_SINGLE_PASS` (`G <= 80` groups): dispatch one `chapter-drafter` with `index_file`.
-- `TREE_REDUCE` (`G > 80` groups): run 1–2 rounds of parallel `fact-reducer` workers on `reduce_batches` until `<= 18` Pattern Cards remain in `_pattern_cards/<chapter>_final.json`, then dispatch one `chapter-drafter`.
+For each target chapter, run `plan_chapter_draft.py -C <chat_id> --chapter <name> --json` (0 reducer subagents in all modes):
+- `INDEX_SINGLE_PASS` (`G <= 350` groups): dispatch one `chapter-drafter` with `index_file` (100% of groups, ranked for the chapter).
+- `TARGETED_INDEX_WITH_TOC` (`G > 350` groups): dispatch one `chapter-drafter` with `index_file` (Top-K balanced per subsection) + `toc_file` (Global Cluster TOC of all remaining groups) + live `--search-facts` drill-down.
 - `CAST_TABLE_SINGLE_AGENT` (`02_b_cast.md`): deterministic `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md`.
 
 ### Step 3: Concluding Summary Matrix & Deterministic QA

@@ -5,6 +5,7 @@ import sqlite3
 from typing import List, Dict, Any, Optional
 
 from common.config import load_config
+from common.scope import is_all_chats_token
 from .client import (
     DEFAULT_LOCAL_MODEL,
     DEFAULT_OPENROUTER_ENDPOINT,
@@ -303,6 +304,7 @@ def search_semantic_facts(
     min_score: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Search discovered facts semantically using vector similarity or keyword fallback."""
+    effective_chat = None if (not chat_filter or is_all_chats_token(chat_filter)) else chat_filter
     config = load_config()
     provider = config.get("provider", "openrouter").lower()
     effective_min_score = min_score if min_score is not None else float(config.get("min_semantic_score", DEFAULT_MIN_SCORE))
@@ -330,15 +332,15 @@ def search_semantic_facts(
             "WHERE fe.fact_id IS NULL"
         )
         missing_params: List[Any] = []
-        if chat_filter:
+        if effective_chat:
             missing_sql += " AND f.chat_id = ?"
-            missing_params.append(chat_filter)
+            missing_params.append(effective_chat)
         cur.execute(missing_sql, missing_params)
         missing_count = int(cur.fetchone()[0])
         if missing_count > 0:
             conn.close()
             try:
-                index_facts(db_path, chat_filter=chat_filter)
+                index_facts(db_path, chat_filter=effective_chat)
             except (RuntimeError, ValueError, OSError) as exc:
                 print(
                     f"[!] Warning: Auto-indexing {missing_count} missing fact(s) failed ({exc}).",
@@ -378,9 +380,9 @@ def search_semantic_facts(
         WHERE (lower(f.fact_summary) LIKE ? OR lower(f.verbatim_quote) LIKE ?)
         """
         params: List[Any] = [f"%{query.lower()}%", f"%{query.lower()}%"]
-        if chat_filter:
+        if effective_chat:
             sql += " AND f.chat_id = ? "
-            params.append(chat_filter)
+            params.append(effective_chat)
         if subject_filter and str(subject_filter).strip():
             sql += " AND (lower(f.subject) = lower(?) OR f.subject = '' OR f.subject IS NULL) "
             params.append(str(subject_filter).strip())
@@ -405,9 +407,9 @@ def search_semantic_facts(
     WHERE 1=1
     """
     f_params: List[Any] = []
-    if chat_filter:
+    if effective_chat:
         sql += " AND fe.chat_id = ? "
-        f_params.append(chat_filter)
+        f_params.append(effective_chat)
     if subject_filter and str(subject_filter).strip():
         sql += " AND (lower(fe.subject) = lower(?) OR fe.subject = '' OR fe.subject IS NULL) "
         f_params.append(str(subject_filter).strip())

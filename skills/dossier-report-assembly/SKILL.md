@@ -42,8 +42,8 @@ description: >-
 - `08_portrait_prompt.md`: `## Dodatek: Portret Symboliczny (Prompt Obrazu)` (`portrait-prompter`).
 
 ## 2. Scalable Knowledge Flow & Assembly (Stage 6)
-1. **Plan (`plan_chapter_draft.py -C <chat_id> --chapter <name> --json`):**
-   - `INDEX_SINGLE_PASS` (`G <= 80` groups): writes compact 1-line group index -> single `chapter-drafter` zooms in via `--export-facts --fact-ids ...`.
-   - `TREE_REDUCE` (`G > 80` groups): 1–2 rounds of `fact-reducer` Pattern Cards -> single `chapter-drafter` zooms in via `--export-facts --fact-ids ...`.
+1. **Plan (`plan_chapter_draft.py -C <chat_id> --chapter <name> --json`, 0 reducer subagents):**
+   - `INDEX_SINGLE_PASS` (`G <= 350` groups): writes chapter-ranked 1-line group index -> single `chapter-drafter` zooms in via `--export-facts --fact-ids ...`.
+   - `TARGETED_INDEX_WITH_TOC` (`G > 350` groups): writes per-subsection balanced Top-K index + Global Cluster TOC of all remaining groups -> single `chapter-drafter` drills down via `--search-facts` and `--export-facts --fact-ids ...`.
 2. **Audit (`audit_epistemic.py` + `editorial_qa.py --strict`):** enforces epistemic invariants, OCEAN isolation, clean Polish headings (no word-count caps, repeated `#ID` quotes allowed).
 3. **Assemble (`assemble_report.py --sections-dir ... -o ... --check-gates`):** normalizes `#` / `##` / `###` / `####`, generates 2-level Polish `## Spis treści`.
