@@ -3,14 +3,36 @@
 import re
 from typing import Dict, Any, List, Set
 
-# Regex matching various ways threads are referenced in query_chat commands
+# Regex matching thread-reading flags and their argument tail up to shell/quote boundaries
 THREAD_ARG_REGEX = re.compile(
-    r'(?:-ts|-t|--thread|--thread-snippets|--watchdog-check|--skip-thread|--inspect-thread|--mark-inspected)\s+([a-zA-Z0-9_,\-]+)'
+    r'(?:^|\s)(-ts|--thread-snippets|-t|--thread|--watchdog-check|--skip-thread|--inspect-thread|--mark-inspected)\s+([^\n;|&>"\']+)'
 )
+_FULL_THREAD_FLAG_RE = re.compile(r'(?:^|\s)(?:-t|--thread)(?:\s|$)')
 
 
-def classify_read_type(cmd: str) -> str:
-    """Classify inspection depth into FULL (entire transcript), PARTIAL (snippets/windows), or METADATA (summaries/status)."""
+def _extract_thread_ids(cmd: str) -> List[str]:
+    """Extract thread IDs from query_chat thread-reading flags (supporting multi-ID -ts)."""
+    matches: List[str] = []
+    for flag, tail in THREAD_ARG_REGEX.findall(cmd):
+        tokens = tail.split()
+        if flag in ("-ts", "--thread-snippets"):
+            for tok in tokens:
+                if tok.startswith("-"):
+                    break
+                for tid in tok.split(","):
+                    tid = tid.strip()
+                    if tid and not tid.startswith("-") and len(tid) >= 3:
+                        matches.append(tid)
+        elif tokens:
+            for tid in tokens[0].split(","):
+                tid = tid.strip()
+                if tid and not tid.startswith("-") and len(tid) >= 3:
+                    matches.append(tid)
+    return matches
+
+
+def classify_read_type(cmd: str, cache_hit: bool = False) -> str:
+    """Classify inspection depth into FULL, CACHE_HIT, PARTIAL, or METADATA."""
     cmd_lower = cmd.lower()
 
     # Metadata / summary queries (zero or minimal transcript dialogue)
@@ -21,9 +43,9 @@ def classify_read_type(cmd: str) -> str:
     if any(k in cmd_lower for k in ["--thread-snippets", " -ts ", "--inspect-context", "-w ", "--window "]):
         return "PARTIAL"
 
-    # Full dialogue text dump (-t or --thread)
-    if " -t " in cmd or " --thread " in cmd or " -t\n" in cmd:
-        return "FULL"
+    # Full dialogue text dump (-t or --thread), or SQLite cache interception
+    if _FULL_THREAD_FLAG_RE.search(cmd):
+        return "CACHE_HIT" if cache_hit else "FULL"
 
     return "PARTIAL"
 
@@ -34,13 +56,31 @@ def extract_all_commands(tree: Dict[str, Any]) -> List[Dict[str, Any]]:
     conv_id = tree.get("conversation_id", "")
     role = tree.get("role") or tree.get("type_name") or ("Root Agent" if tree.get("depth", 0) == 0 else "Subagent")
 
-    for cmd in tree.get("commands", []):
-        commands.append({
-            "conversation_id": conv_id,
-            "role": role,
-            "depth": tree.get("depth", 0),
-            "command": cmd
-        })
+    executions = tree.get("command_executions")
+    if isinstance(executions, list) and executions:
+        for ex in executions:
+            cmd = ex.get("command", "")
+            if cmd:
+                commands.append({
+                    "conversation_id": conv_id,
+                    "role": role,
+                    "depth": tree.get("depth", 0),
+                    "command": cmd,
+                    "exit_code": ex.get("exit_code"),
+                    "cache_hit": bool(ex.get("cache_hit", False)),
+                    "status": ex.get("status", ""),
+                })
+    else:
+        for cmd in tree.get("commands", []):
+            commands.append({
+                "conversation_id": conv_id,
+                "role": role,
+                "depth": tree.get("depth", 0),
+                "command": cmd,
+                "exit_code": None,
+                "cache_hit": False,
+                "status": "",
+            })
 
     for child in tree.get("children", []):
         commands.extend(extract_all_commands(child))
@@ -49,34 +89,38 @@ def extract_all_commands(tree: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
-    """Analyze thread inspection frequency, categorizing by FULL, PARTIAL, and METADATA tiers."""
+    """Analyze thread inspection frequency, categorizing by FULL, CACHE_HIT, PARTIAL, and METADATA tiers."""
     commands = extract_all_commands(tree)
 
     thread_accesses: Dict[str, List[Dict[str, Any]]] = {}
     agent_thread_map: Dict[str, Set[str]] = {}
 
     total_full = 0
+    total_cache_hits = 0
     total_partial = 0
     total_metadata = 0
+    total_failed_reads = 0
 
     for item in commands:
         cmd = item["command"]
         role = item["role"]
         conv_id = item["conversation_id"]
+        exit_code = item.get("exit_code")
+        cache_hit = bool(item.get("cache_hit", False))
 
-        raw_matches = THREAD_ARG_REGEX.findall(cmd)
-        matches = []
-        for raw_m in raw_matches:
-            for tid in raw_m.split(","):
-                tid = tid.strip()
-                if tid and not tid.startswith("-") and len(tid) >= 3:
-                    matches.append(tid)
+        matches = _extract_thread_ids(cmd)
         if not matches:
             continue
 
-        read_type = classify_read_type(cmd)
+        if exit_code is not None and exit_code != 0:
+            total_failed_reads += len(matches)
+            continue
+
+        read_type = classify_read_type(cmd, cache_hit=cache_hit)
         if read_type == "FULL":
             total_full += len(matches)
+        elif read_type == "CACHE_HIT":
+            total_cache_hits += len(matches)
         elif read_type == "PARTIAL":
             total_partial += len(matches)
         else:
@@ -111,33 +155,37 @@ def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
     for tid, accesses in thread_accesses.items():
         total_acc = len(accesses)
         roles_involved: Dict[str, Dict[str, int]] = {}
-        agents_involved = set()
+        agent_access_counts: Dict[str, int] = {}
 
         n_full = 0
+        n_cache = 0
         n_partial = 0
         n_meta = 0
 
         for a in accesses:
             r = a["role"]
             rt = a["read_type"]
-            agents_involved.add(a["conversation_id"])
+            cid = a["conversation_id"]
+            agent_access_counts[cid] = agent_access_counts.get(cid, 0) + 1
 
             if r not in roles_involved:
-                roles_involved[r] = {"FULL": 0, "PARTIAL": 0, "METADATA": 0}
+                roles_involved[r] = {"FULL": 0, "CACHE_HIT": 0, "PARTIAL": 0, "METADATA": 0}
             roles_involved[r][rt] = roles_involved[r].get(rt, 0) + 1
 
             if rt == "FULL":
                 n_full += 1
+            elif rt == "CACHE_HIT":
+                n_cache += 1
             elif rt == "PARTIAL":
                 n_partial += 1
             else:
                 n_meta += 1
 
         distinct_roles = len(roles_involved)
-        distinct_agents = len(agents_involved)
+        distinct_agents = len(agent_access_counts)
 
-        is_cross_agent = distinct_roles > 1 or distinct_agents > 1
-        is_intra_agent = any(sum(counts.values()) > 1 for counts in roles_involved.values())
+        is_cross_agent = distinct_agents > 1 or distinct_roles > 1
+        is_intra_agent = any(cnt > 1 for cnt in agent_access_counts.values())
 
         if total_acc == 1:
             single_read_count += 1
@@ -152,6 +200,7 @@ def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
             "thread_id": tid,
             "read_count": total_acc,
             "full_reads": n_full,
+            "cache_hit_reads": n_cache,
             "partial_reads": n_partial,
             "metadata_reads": n_meta,
             "distinct_agents_count": distinct_agents,
@@ -186,8 +235,10 @@ def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "total_thread_read_commands": total_reads,
         "total_full_reads": total_full,
+        "total_cache_hits": total_cache_hits,
         "total_partial_reads": total_partial,
         "total_metadata_reads": total_metadata,
+        "total_failed_read_commands": total_failed_reads,
         "unique_threads_accessed": unique_threads,
         "redundancy_ratio": redundancy_ratio,
         "single_read_threads": single_read_count,
@@ -202,24 +253,32 @@ def analyze_thread_redundancy(tree: Dict[str, Any]) -> Dict[str, Any]:
 
 def render_thread_redundancy_table(metrics: Dict[str, Any]) -> str:
     """Format thread redundancy metrics as an ASCII report table with inspection tiers."""
+    failed_reads = metrics.get("total_failed_read_commands", 0)
     lines = [
-        "=" * 92,
+        "=" * 96,
         "🔄 THREAD RE-READ & REDUNDANCY AUDIT REPORT (WITH INSPECTION TIERS)",
-        "=" * 92,
+        "=" * 96,
         f"Total Thread Read Commands:   {metrics.get('total_thread_read_commands', 0)}",
         f"  • FULL_READ (Entire text):   {metrics.get('total_full_reads', 0):>4}  (High token impact: 1.5k-10k tokens each)",
+        f"  • CACHE_HIT (SQLite cache):  {metrics.get('total_cache_hits', 0):>4}  (Low token impact: pre-verified anchors only)",
         f"  • PARTIAL_READ (Snippets):   {metrics.get('total_partial_reads', 0):>4}  (Low token impact: 200-500 tokens each)",
         f"  • METADATA_READ (Summaries): {metrics.get('total_metadata_reads', 0):>4}  (Near-zero token impact: 50-100 tokens each)",
+    ]
+    if failed_reads > 0:
+        lines.append(
+            f"Excluded Failed Commands:     {failed_reads} (exit_code != 0, e.g. CLI usage errors)"
+        )
+    lines.extend([
         f"Unique Threads Accessed:      {metrics.get('unique_threads_accessed', 0)}",
         f"Global Redundancy Ratio:      {metrics.get('redundancy_ratio', 1.0)}x reads per unique thread",
         f"Redundant Operations:         {metrics.get('total_redundant_operations', 0)} avoidable re-reads",
         f"Threads Read Once (Optimal):  {metrics.get('single_read_threads', 0)}",
         f"Threads Re-Read Multiple:     {metrics.get('multi_read_threads', 0)} (Cross-Agent: {metrics.get('cross_agent_re_read_threads', 0)}, Intra-Agent: {metrics.get('intra_agent_re_read_threads', 0)})",
-        "-" * 92,
+        "-" * 96,
         "TOP RE-READ THREADS (CLASSIFIED BY INSPECTION DEPTH):",
-        f"{'Thread ID':<26} {'Total':<6} {'Full':<5} {'Part':<5} {'Meta':<5} {'Accessing Subagents & Details'}",
-        "-" * 92
-    ]
+        f"{'Thread ID':<26} {'Total':<6} {'Full':<5} {'Cache':<6} {'Part':<5} {'Meta':<5} {'Accessing Subagents & Details'}",
+        "-" * 96
+    ])
 
     for t in metrics.get("top_re_read_threads", [])[:15]:
         tid_trunc = t["thread_id"][:24]
@@ -229,6 +288,8 @@ def render_thread_redundancy_table(metrics: Dict[str, Any]) -> str:
             details = []
             if counts.get("FULL", 0) > 0:
                 details.append(f"{counts['FULL']}F")
+            if counts.get("CACHE_HIT", 0) > 0:
+                details.append(f"{counts['CACHE_HIT']}C")
             if counts.get("PARTIAL", 0) > 0:
                 details.append(f"{counts['PARTIAL']}P")
             if counts.get("METADATA", 0) > 0:
@@ -237,19 +298,19 @@ def render_thread_redundancy_table(metrics: Dict[str, Any]) -> str:
 
         agents_display = ", ".join(agent_strs)
         lines.append(
-            f"{tid_trunc:<26} {t['read_count']:<6} {t['full_reads']:<5} {t['partial_reads']:<5} {t['metadata_reads']:<5} {agents_display[:40]}"
+            f"{tid_trunc:<26} {t['read_count']:<6} {t['full_reads']:<5} {t.get('cache_hit_reads', 0):<6} {t['partial_reads']:<5} {t['metadata_reads']:<5} {agents_display[:38]}"
         )
 
     overlaps = metrics.get("agent_overlap_pairs", [])
     if overlaps:
-        lines.append("-" * 92)
+        lines.append("-" * 96)
         lines.append("CROSS-SUBAGENT THREAD CONTENTION / OVERLAP:")
         lines.append(f"{'Subagent A':<30} {'Subagent B':<30} {'Shared Threads'}")
-        lines.append("-" * 92)
+        lines.append("-" * 96)
         for pair in overlaps[:6]:
             r_a = pair["role_a"].split(" - ")[-1][:28]
             r_b = pair["role_b"].split(" - ")[-1][:28]
             lines.append(f"{r_a:<30} {r_b:<30} {pair['shared_threads_count']:>5} threads")
 
-    lines.append("=" * 92)
+    lines.append("=" * 96)
     return "\n".join(lines)
