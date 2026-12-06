@@ -60,7 +60,7 @@ def handle_dyad_and_profile_actions(
 
         if do_dyad_episodes:
             print(f"[*] Extracting System-1 Dyadic Interaction Episodes for chat '{resolved_chat_id}'...")
-            episodes = build_dyad_episodes_map(conn, resolved_chat_id)
+            episodes = build_dyad_episodes_map(conn, resolved_chat_id, subject=getattr(args, "subject", None))
             print_dyad_episodes_report(episodes, resolved_chat_id)
 
         if entity_map_target:

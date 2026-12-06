@@ -24,12 +24,23 @@ from .participant_grounding import (
 )
 
 
-def extract_dyad_episodes(conn: sqlite3.Connection, chat_id: str, interlocutor: str) -> List[Dict[str, Any]]:
+def extract_dyad_episodes(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    interlocutor: str,
+    subject_sender: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """Algorithmic selection of 10-12 key dyad interaction episodes across chat lifetime."""
     cur = conn.cursor()
-    cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
-    row = cur.fetchone()
-    subject = (row[0] or "").strip()
+    if subject_sender and str(subject_sender).strip():
+        sender_filter = "trim(m.sender) = ?"
+        sender_param = str(subject_sender).strip()
+    else:
+        cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
+        row = cur.fetchone()
+        subject_name = (row[0] or "").strip() if row else ""
+        sender_filter = "m.sender LIKE ?"
+        sender_param = f"%{subject_name}%"
 
     episodes: List[Dict[str, Any]] = []
     seen_threads: Set[str] = set()
@@ -42,16 +53,16 @@ def extract_dyad_episodes(conn: sqlite3.Connection, chat_id: str, interlocutor: 
             episodes.append({"thread_id": tid, "category": "genesis", "reason": "Relationship start / initial contact", "start_date": st})
 
     # 2. Emotional Peaks & Intensive engagement (threads with high subject word count)
-    cur.execute("""
+    cur.execute(f"""
     SELECT t.thread_id, t.start_date, count(m.id) as msg_cnt, avg(m.char_count) as avg_len
     FROM threads t
     JOIN messages m ON t.thread_id = m.thread_id AND m.chat_id = t.chat_id
-    WHERE t.chat_id = ? AND m.sender LIKE ? AND length(m.text) >= 15
+    WHERE t.chat_id = ? AND {sender_filter} AND length(m.text) >= 15
     GROUP BY t.thread_id
     HAVING msg_cnt >= 8 AND avg_len >= 120
     ORDER BY avg_len DESC
     LIMIT 4;
-    """, (chat_id, f"%{subject}%"))
+    """, (chat_id, sender_param))
     for tid, st, cnt, avg_len in cur.fetchall():
         if tid not in seen_threads:
             seen_threads.add(tid)
@@ -147,9 +158,15 @@ def classify_dyad_episode_system1(
     }
 
 
-def build_dyad_episodes_map(conn: sqlite3.Connection, chat_id: str) -> List[Dict[str, Any]]:
+def build_dyad_episodes_map(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    subject: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """Execute complete automated System-1 dyadic episode mapping pipeline."""
-    interlocutor = get_primary_interlocutor(conn, chat_id)
+    participants = get_chat_participants(conn, chat_id, subject=subject)
+    interlocutor = participants.get("interlocutor")
+    subject_sender = participants.get("subject")
     if not interlocutor:
         return []
 
@@ -157,7 +174,7 @@ def build_dyad_episodes_map(conn: sqlite3.Connection, chat_id: str) -> List[Dict
     api_key = get_api_key(cfg)
     model = _resolve_decider_model(cfg)
 
-    raw_episodes = extract_dyad_episodes(conn, chat_id, interlocutor)
+    raw_episodes = extract_dyad_episodes(conn, chat_id, interlocutor, subject_sender=subject_sender)
     classified = []
 
     for ep in raw_episodes:
