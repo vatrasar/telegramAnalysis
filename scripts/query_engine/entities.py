@@ -6,6 +6,20 @@ import datetime as dt_module
 from typing import List, Dict, Any, Optional
 
 
+VALID_SOCIAL_CIRCLES = {"subject", "interlocutor", "mutual", "participant", "unknown"}
+PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
+
+
+def normalize_social_circle(value: Optional[str], verified_role: Optional[str] = None) -> str:
+    """Normalize social_circle to one of subject|interlocutor|mutual|participant|unknown."""
+    clean = (value or "").strip().lower()
+    if clean in VALID_SOCIAL_CIRCLES and clean != "unknown":
+        return clean
+    if (verified_role or "").strip().lower() in PARTICIPANT_ROLES:
+        return "participant"
+    return "unknown"
+
+
 def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """Ensure chat_entities and chat_descriptors tables exist in the database."""
     cur = conn.cursor()
@@ -18,6 +32,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         associated_descriptors TEXT,
         is_ex_partner INTEGER DEFAULT 0,
         is_romantic INTEGER DEFAULT 0,
+        social_circle TEXT DEFAULT 'unknown',
         confidence TEXT DEFAULT 'unverified',
         first_msg_id INTEGER,
         notes TEXT,
@@ -26,6 +41,10 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         PRIMARY KEY (chat_id, entity_id)
     );
     """)
+    cur.execute("PRAGMA table_info(chat_entities);")
+    ce_cols = {col[1] for col in cur.fetchall()}
+    if "social_circle" not in ce_cols:
+        cur.execute("ALTER TABLE chat_entities ADD COLUMN social_circle TEXT DEFAULT 'unknown';")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON chat_entities(chat_id, name_or_alias);")
 
@@ -63,6 +82,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         chat_id TEXT NOT NULL,
         proposed_name TEXT NOT NULL,
         proposed_role TEXT,
+        proposed_circle TEXT DEFAULT 'unknown',
         anchors TEXT,
         context_notes TEXT,
         source_thread_id TEXT,
@@ -73,6 +93,9 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         created_at TEXT NOT NULL
     );
     """)
+    cur.execute("PRAGMA table_info(staging_entities);")
+    if "proposed_circle" not in {col[1] for col in cur.fetchall()}:
+        cur.execute("ALTER TABLE staging_entities ADD COLUMN proposed_circle TEXT DEFAULT 'unknown';")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_staging_entities_chat_status ON staging_entities(chat_id, status);")
 
     cur.execute("""
@@ -99,6 +122,7 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
     sql = """
     SELECT e.entity_id, e.chat_id, coalesce(c.chat_name, e.chat_id), e.name_or_alias,
            e.verified_role, e.associated_descriptors, e.is_ex_partner, e.is_romantic,
+           COALESCE(e.social_circle, 'unknown'),
            e.confidence, e.first_msg_id, e.notes, e.created_at, e.updated_at
     FROM chat_entities e
     LEFT JOIN chats c ON e.chat_id = c.chat_id
@@ -123,11 +147,12 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
             "associated_descriptors": r[5] or "",
             "is_ex_partner": bool(r[6]),
             "is_romantic": bool(r[7]),
-            "confidence": r[8] or "verified",
-            "first_msg_id": r[9],
-            "notes": r[10] or "",
-            "created_at": r[11],
-            "updated_at": r[12]
+            "social_circle": r[8] or "unknown",
+            "confidence": r[9] or "verified",
+            "first_msg_id": r[10],
+            "notes": r[11] or "",
+            "created_at": r[12],
+            "updated_at": r[13]
         }
         for r in rows
     ]
@@ -135,29 +160,30 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
 
 def print_chat_entities(entities: List[Dict[str, Any]], chat_name: Optional[str] = None) -> None:
     """Print ASCII table of registered third-party entities."""
-    print("\n" + "=" * 102)
+    print("\n" + "=" * 116)
     c_label = f" [Chat: {chat_name}]" if chat_name else ""
     print(f"👥 REGISTERED THIRD-PARTY ENTITIES (CHARACTERS & SUITORS){c_label}")
-    print("=" * 102)
+    print("=" * 116)
     if not entities:
         print("No third-party entities currently registered for this chat.")
         print("Use --register-entity '<name>' --role '<role>' --desc '<descriptors>' to register.")
-        print("=" * 102)
+        print("=" * 116)
         return
 
-    print(f"{'Entity ID':<22} {'Name / Alias':<18} {'Role':<22} {'Ex?':<5} {'Rom?':<5} {'Descriptors / Notes':<28}")
-    print("-" * 102)
+    print(f"{'Entity ID':<22} {'Name / Alias':<18} {'Role':<22} {'Circle':<13} {'Ex?':<5} {'Rom?':<5} {'Descriptors / Notes':<28}")
+    print("-" * 116)
     for e in entities:
         eid_str = (e.get("entity_id") or "")[:21]
         ex_str = "YES" if e["is_ex_partner"] else "no"
         rom_str = "YES" if e["is_romantic"] else "no"
         role_str = e["verified_role"][:20]
+        circle_str = (e.get("social_circle") or "unknown")[:12]
         desc_notes = e["associated_descriptors"]
         if e["notes"]:
             desc_notes = f"{desc_notes} ({e['notes']})" if desc_notes else e["notes"]
         desc_notes = desc_notes[:27]
-        print(f"{eid_str:<22} {e['name_or_alias']:<18} {role_str:<22} {ex_str:<5} {rom_str:<5} {desc_notes:<28}")
-    print("=" * 102)
+        print(f"{eid_str:<22} {e['name_or_alias']:<18} {role_str:<22} {circle_str:<13} {ex_str:<5} {rom_str:<5} {desc_notes:<28}")
+    print("=" * 116)
 
 
 def register_entity(
@@ -170,7 +196,8 @@ def register_entity(
     is_romantic: bool = False,
     confidence: str = "verified",
     first_msg_id: Optional[int] = None,
-    notes: Optional[str] = None
+    notes: Optional[str] = None,
+    social_circle: Optional[str] = None
 ) -> Dict[str, Any]:
     """Register or update a third-party entity in the database."""
     conn = sqlite3.connect(db_path)
@@ -179,6 +206,7 @@ def register_entity(
 
     entity_id = re.sub(r'[^a-z0-9_]+', '_', name_or_alias.strip().lower()).strip('_')
     now_iso = dt_module.datetime.now(dt_module.timezone.utc).isoformat()
+    circle_val = normalize_social_circle(social_circle, verified_role)
     date_corrections: List[str] = []
     if notes:
         from .quote_grounding import normalize_anchor_dates
@@ -187,14 +215,15 @@ def register_entity(
     cur.execute("""
     INSERT INTO chat_entities
     (entity_id, chat_id, name_or_alias, verified_role, associated_descriptors,
-     is_ex_partner, is_romantic, confidence, first_msg_id, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     is_ex_partner, is_romantic, social_circle, confidence, first_msg_id, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(chat_id, entity_id) DO UPDATE SET
         name_or_alias = excluded.name_or_alias,
         verified_role = coalesce(excluded.verified_role, chat_entities.verified_role),
         associated_descriptors = coalesce(excluded.associated_descriptors, chat_entities.associated_descriptors),
         is_ex_partner = excluded.is_ex_partner,
         is_romantic = excluded.is_romantic,
+        social_circle = CASE WHEN excluded.social_circle != 'unknown' THEN excluded.social_circle ELSE COALESCE(chat_entities.social_circle, 'unknown') END,
         confidence = excluded.confidence,
         first_msg_id = coalesce(excluded.first_msg_id, chat_entities.first_msg_id),
         notes = coalesce(excluded.notes, chat_entities.notes),
@@ -202,7 +231,7 @@ def register_entity(
     """, (
         entity_id, chat_id, name_or_alias.strip(), verified_role,
         associated_descriptors, 1 if is_ex_partner else 0, 1 if is_romantic else 0,
-        confidence, first_msg_id, notes, now_iso, now_iso
+        circle_val, confidence, first_msg_id, notes, now_iso, now_iso
     ))
     conn.commit()
     conn.close()
@@ -216,6 +245,7 @@ def register_entity(
         "associated_descriptors": associated_descriptors,
         "is_ex_partner": is_ex_partner,
         "is_romantic": is_romantic,
+        "social_circle": circle_val,
         "confidence": confidence,
         "first_msg_id": first_msg_id,
         "notes": notes,

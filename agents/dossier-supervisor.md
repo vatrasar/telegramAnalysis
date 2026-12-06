@@ -37,7 +37,7 @@ Before dispatching `chapter-drafter`, refresh the Master Brief (`python3 .agents
 For each target chapter, run `plan_chapter_draft.py -C <chat_id> --chapter <name> --json` (0 reducer subagents in all modes):
 - `INDEX_SINGLE_PASS` (`G <= 350` groups): dispatch one `chapter-drafter` with `index_file` (100% of groups, ranked for the chapter).
 - `TARGETED_INDEX_WITH_TOC` (`G > 350` groups): dispatch one `chapter-drafter` with `index_file` (Top-K balanced per subsection) + `toc_file` (Global Cluster TOC of all remaining groups) + live `--search-facts` drill-down.
-- `CAST_TABLE_SINGLE_AGENT` (`02_b_cast.md`): deterministic `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md`.
+- `CAST_TABLE_SINGLE_AGENT` (`02_b_cast.md`): deterministic `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (Subject's circle + mutual acquaintances ONLY; exclude `[circle:interlocutor]` / interlocutor-only third parties, which stay in `chat_entities` only).
 
 ### Step 3: Concluding Summary Matrix & Deterministic QA
 1. **Chapter 7 (`07_matrix.md`):** Dispatch `dossier-editor` or draft standardized Markdown summary table across: OCEAN, Styl Przywiązania, Postawa Społeczna, Odpowiedzialność / Obrony, Niezaspokojona Potrzeba.

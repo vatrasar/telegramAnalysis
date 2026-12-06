@@ -6,10 +6,12 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from common.scope import discover_chats_for_subject, is_all_chats_token, normalize_subject_slug
+from query_engine.entities import ensure_entities_tables
 
 
 def ensure_cast_table(conn: sqlite3.Connection) -> None:
     """Create or migrate cast_table_drafts table with subject-scoped composite PK."""
+    ensure_entities_tables(conn)
     cur = conn.cursor()
     cur.execute("""
     CREATE TABLE IF NOT EXISTS cast_table_drafts (
@@ -74,6 +76,30 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def is_subject_inverted(conn: sqlite3.Connection, chat_id: str, subject: Optional[str]) -> bool:
+    """Return True when `subject` explicitly targets the Primary Interlocutor instead of Chat Subject."""
+    if not subject or not str(subject).strip():
+        return False
+    subj_clean = str(subject).strip().lower()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT name_or_alias, verified_role
+        FROM chat_entities
+        WHERE chat_id = ? AND LOWER(COALESCE(verified_role, '')) IN ('chat subject', 'primary interlocutor');
+        """,
+        (chat_id,),
+    )
+    rows = cur.fetchall()
+    for name, role in rows:
+        if (role or "").strip().lower() == "chat subject" and (name or "").strip().lower() == subj_clean:
+            return False
+    for name, role in rows:
+        if (role or "").strip().lower() == "primary interlocutor" and (name or "").strip().lower() == subj_clean:
+            return True
+    return False
+
+
 def upsert_cast_row(
     conn: sqlite3.Connection,
     chat_id: str,
@@ -100,7 +126,7 @@ def upsert_cast_row(
         merges = get_subject_entity_merges(conn, str(subject).strip())
         placeholders = ",".join("?" for _ in cids)
         cur.execute(
-            f"SELECT chat_id, name_or_alias, confidence FROM chat_entities WHERE chat_id IN ({placeholders}) AND entity_id = ?;",
+            f"SELECT chat_id, name_or_alias, confidence, COALESCE(social_circle, 'unknown') FROM chat_entities WHERE chat_id IN ({placeholders}) AND entity_id = ?;",
             cids + [entity_id],
         )
         candidates = cur.fetchall()
@@ -111,11 +137,11 @@ def upsert_cast_row(
                 f"Entity '{entity_id}' does not exist in chat_entities for subject '{subject}'."
             )
         chat_id = picked[0]
-        ent = (picked[1], picked[2])
+        ent = (picked[1], picked[2], picked[3])
     else:
         # Validate foreign key explicitly for clear error message
         cur.execute(
-            "SELECT name_or_alias, confidence FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
+            "SELECT name_or_alias, confidence, COALESCE(social_circle, 'unknown') FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
             (chat_id, entity_id),
         )
         ent = cur.fetchone()
@@ -127,6 +153,11 @@ def upsert_cast_row(
     if str(ent[1]).lower() == "rejected":
         raise ValueError(
             f"Entity '{entity_id}' has confidence='rejected' in chat_entities and cannot be added to cast table."
+        )
+    if str(ent[2] or "unknown").lower() == "interlocutor" and not is_subject_inverted(conn, chat_id, subject):
+        raise ValueError(
+            f"Entity '{entity_id}' has social_circle='interlocutor' (belongs exclusively to the interlocutor's private circle) "
+            "and must NOT be included in the Subject's Cast of Characters table. Keep it in chat_entities only for anti-hallucination grounding."
         )
 
     clean_ids = sorted({int(mid) for mid in evidence_msg_ids})
@@ -280,10 +311,20 @@ def delete_cast_row(conn: sqlite3.Connection, chat_id: str, entity_id: str, subj
     ensure_cast_table(conn)
     subj_slug = normalize_subject_slug(subject)
     cur = conn.cursor()
-    cur.execute(
-        "DELETE FROM cast_table_drafts WHERE chat_id = ? AND subject = ? AND entity_id = ?;",
-        (chat_id, subj_slug, entity_id),
-    )
+    if is_all_chats_token(chat_id) and subject and str(subject).strip():
+        cids = discover_chats_for_subject(conn, str(subject).strip())
+        if not cids:
+            return False
+        placeholders = ",".join("?" for _ in cids)
+        cur.execute(
+            f"DELETE FROM cast_table_drafts WHERE chat_id IN ({placeholders}) AND subject = ? AND entity_id = ?;",
+            list(cids) + [subj_slug, entity_id],
+        )
+    else:
+        cur.execute(
+            "DELETE FROM cast_table_drafts WHERE chat_id = ? AND subject = ? AND entity_id = ?;",
+            (chat_id, subj_slug, entity_id),
+        )
     conn.commit()
     return cur.rowcount > 0
 
@@ -302,12 +343,14 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
         placeholders = ",".join("?" for _ in cids)
         cur.execute(
             f"""
-            SELECT e.chat_id, e.entity_id, e.name_or_alias, e.verified_role, e.confidence
+            SELECT e.chat_id, e.entity_id, e.name_or_alias, e.verified_role, e.confidence,
+                   COALESCE(e.social_circle, 'unknown')
             FROM chat_entities e
             LEFT JOIN cast_table_drafts d
               ON e.chat_id = d.chat_id AND d.subject = ? AND e.entity_id = d.entity_id
             WHERE e.chat_id IN ({placeholders})
               AND LOWER(COALESCE(e.confidence, '')) != 'rejected'
+              AND LOWER(COALESCE(e.verified_role, '')) != 'primary interlocutor dyad'
               AND d.entity_id IS NULL
             ORDER BY e.name_or_alias COLLATE NOCASE ASC;
             """,
@@ -320,19 +363,24 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
                 "name_or_alias": r[2],
                 "verified_role": r[3],
                 "confidence": r[4],
+                "social_circle": r[5],
             }
             for r in cur.fetchall()
             if (r[0], r[1]) not in merges
+            and not (str(r[5]).lower() == "interlocutor" and not is_subject_inverted(conn, r[0], subject))
         ]
 
+    inverted = is_subject_inverted(conn, chat_id, subject)
     cur.execute(
         """
-        SELECT e.entity_id, e.name_or_alias, e.verified_role, e.confidence
+        SELECT e.entity_id, e.name_or_alias, e.verified_role, e.confidence,
+               COALESCE(e.social_circle, 'unknown')
         FROM chat_entities e
         LEFT JOIN cast_table_drafts d
           ON e.chat_id = d.chat_id AND d.subject = ? AND e.entity_id = d.entity_id
         WHERE e.chat_id = ?
           AND LOWER(COALESCE(e.confidence, '')) != 'rejected'
+          AND LOWER(COALESCE(e.verified_role, '')) != 'primary interlocutor dyad'
           AND d.entity_id IS NULL
         ORDER BY e.name_or_alias COLLATE NOCASE ASC;
         """,
@@ -344,8 +392,10 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
             "name_or_alias": r[1],
             "verified_role": r[2],
             "confidence": r[3],
+            "social_circle": r[4],
         }
         for r in cur.fetchall()
+        if not (str(r[4]).lower() == "interlocutor" and not inverted)
     ]
 
 

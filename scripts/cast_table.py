@@ -13,6 +13,7 @@ if SCRIPT_DIR not in sys.path:
 
 from common.db import connect_db
 from cast_engine import (
+    delete_cast_row,
     list_cast_rows,
     list_missing_entities,
     upsert_cast_row,
@@ -43,6 +44,7 @@ def main() -> None:
     action.add_argument("--missing", action="store_true", help="List chat_entities missing from cast_table_drafts")
     action.add_argument("--verify", action="store_true", help="Verify staged rows (SQLite + System-1 Decisions API)")
     action.add_argument("--render", action="store_true", help="Render verified rows to 02_b_cast.md")
+    action.add_argument("--delete", action="store_true", help="Delete a staged cast table row by --entity-id (e.g. interlocutor-only entity rejected by --verify)")
 
     # Upsert fields
     parser.add_argument("--entity-id", help="Required for --upsert (and optional filter for --verify)")
@@ -166,6 +168,17 @@ def main() -> None:
                         print(f"      - {err}")
             if failed:
                 sys.exit(1)
+
+        elif args.delete:
+            if not args.entity_id:
+                parser.error("--delete requires --entity-id")
+            deleted = delete_cast_row(conn, args.chat_id, args.entity_id, subject=args.subject)
+            if args.json:
+                print(json.dumps({"deleted": deleted, "entity_id": args.entity_id}, indent=2, ensure_ascii=False))
+            elif deleted:
+                print(f"[✓] Deleted cast row '{args.entity_id}' from cast_table_drafts.")
+            else:
+                print(f"[!] No cast row found for '{args.entity_id}' in chat '{args.chat_id}'.")
 
         elif args.render:
             out_path = write_cast_markdown(

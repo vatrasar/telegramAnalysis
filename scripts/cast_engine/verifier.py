@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from common.config import get_api_key, load_config
-from .store import ensure_cast_table, list_cast_rows
+from query_engine.entities import ensure_entities_tables
+from .store import ensure_cast_table, is_subject_inverted, list_cast_rows
 
 ANCHOR_WITH_DATE_RE = re.compile(r"#(\d+)\s*\|\s*(\d{4}-\d{2}-\d{2})")
 BARE_ID_RE = re.compile(r"#(\d+)")
@@ -59,6 +60,16 @@ def build_cast_verification_questions() -> Dict[str, Any]:
                 "in the SOURCE ENTITY RECORD?"
             ),
         },
+        "interlocutor_circle_only": {
+            "type": "noul",
+            "instructions": (
+                "Based on the TARGET ANALYZED SUBJECT, SOURCE ENTITY RECORD, and SOURCE MESSAGES, does this third-party "
+                "person belong EXCLUSIVELY to the interlocutor's private social circle (for example, the interlocutor's own "
+                "crush, coworker, friend, or family member who has NO direct or substantive personal relationship with the "
+                "TARGET ANALYZED SUBJECT)? Answer NO if the person is the Subject themselves, the Primary Interlocutor, "
+                "part of the Subject's own social circle, or a mutual acquaintance with a substantive connection to the Subject."
+            ),
+        },
         "overall_cast_verdict": {
             "type": "choice",
             "instructions": "Rate the factual alignment of this cast table row with the database ground truth:",
@@ -95,6 +106,7 @@ def verify_row_deterministic(
     subject: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, Any], List[Dict[str, Any]]]:
     """Verify entity existence, message IDs, and dates against SQLite chat.db."""
+    ensure_entities_tables(conn)
     errors: List[str] = []
     chat_id = row["chat_id"]
     entity_id = row["entity_id"]
@@ -103,7 +115,8 @@ def verify_row_deterministic(
     cur.execute(
         """
         SELECT entity_id, name_or_alias, verified_role, associated_descriptors,
-               is_ex_partner, is_romantic, confidence, first_msg_id, notes
+               is_ex_partner, is_romantic, COALESCE(social_circle, 'unknown'),
+               confidence, first_msg_id, notes
         FROM chat_entities
         WHERE chat_id = ? AND entity_id = ?;
         """,
@@ -121,12 +134,18 @@ def verify_row_deterministic(
         "associated_descriptors": ent_row[3],
         "is_ex_partner": bool(ent_row[4]),
         "is_romantic": bool(ent_row[5]),
-        "confidence": ent_row[6],
-        "first_msg_id": ent_row[7],
-        "notes": ent_row[8],
+        "social_circle": ent_row[6] or "unknown",
+        "confidence": ent_row[7],
+        "first_msg_id": ent_row[8],
+        "notes": ent_row[9],
     }
     if str(entity_data["confidence"]).lower() == "rejected":
         errors.append(f"Entity '{entity_id}' is marked 'rejected' in chat_entities.")
+    if str(entity_data["social_circle"]).lower() == "interlocutor" and not is_subject_inverted(conn, chat_id, subject):
+        errors.append(
+            "Entity belongs exclusively to the interlocutor's private circle (social_circle='interlocutor') "
+            "and must be excluded from the Subject's Cast of Characters report table. Remove via cast_table.py --delete --entity-id <id>."
+        )
 
     cited_ids, claimed_dates = _extract_msg_refs(
         row["status_text"], row["motifs_text"], row.get("evidence_msg_ids", [])
@@ -222,6 +241,7 @@ def call_cast_decisions_api(
 
 def _build_state_payload(
     chat_name: str,
+    target_subject: str,
     row: Dict[str, Any],
     entity_data: Dict[str, Any],
     source_messages: List[Dict[str, Any]],
@@ -231,11 +251,13 @@ def _build_state_payload(
         for m in source_messages[:12]
     ]
     return (
+        f"TARGET ANALYZED SUBJECT: {target_subject}\n"
         f"CHAT SUBJECT / ARCHIVE NAME: {chat_name}\n\n"
         f"SOURCE ENTITY RECORD (chat_entities):\n"
         f"- entity_id: {entity_data.get('entity_id')}\n"
         f"- name_or_alias: {entity_data.get('name_or_alias')}\n"
         f"- verified_role: {entity_data.get('verified_role')}\n"
+        f"- social_circle: {entity_data.get('social_circle')}\n"
         f"- is_ex_partner: {entity_data.get('is_ex_partner')}\n"
         f"- is_romantic: {entity_data.get('is_romantic')}\n"
         f"- associated_descriptors: {entity_data.get('associated_descriptors')}\n"
@@ -278,6 +300,16 @@ def verify_cast_rows(
     c_row = cur.fetchone()
     chat_name = c_row[0] if c_row else chat_id
 
+    if subject and str(subject).strip():
+        target_subject = str(subject).strip()
+    else:
+        cur.execute(
+            "SELECT name_or_alias FROM chat_entities WHERE chat_id = ? AND LOWER(COALESCE(verified_role, '')) = 'chat subject' LIMIT 1;",
+            (chat_id,),
+        )
+        subj_row = cur.fetchone()
+        target_subject = subj_row[0] if subj_row and subj_row[0] else chat_name
+
     key = ""
     decider_model = ""
     if use_system1:
@@ -317,7 +349,7 @@ def verify_cast_rows(
                 )
             )
         else:
-            payload = _build_state_payload(chat_name, row, entity_data, source_messages)
+            payload = _build_state_payload(chat_name, target_subject, row, entity_data, source_messages)
             pending_s1.append((row, payload))
 
     if pending_s1:
@@ -329,6 +361,7 @@ def verify_cast_rows(
             p_owner = float(answers.get("owner_or_subject_mismatch", {}).get("noul", 0.0))
             p_fab = float(answers.get("fabricated_context", {}).get("noul", 0.0))
             p_role = float(answers.get("role_distortion", {}).get("noul", 0.0))
+            p_interlocutor = float(answers.get("interlocutor_circle_only", {}).get("noul", 0.0))
             verdict = str(answers.get("overall_cast_verdict", {}).get("choice", "accurate")).lower()
 
             breaches: List[str] = []
@@ -338,6 +371,11 @@ def verify_cast_rows(
                 breaches.append(f"Fabricated Context (p={p_fab:.2f}): claims not supported by DB entity/messages.")
             if p_role >= threshold:
                 breaches.append(f"Role Distortion (p={p_role:.2f}): contradicts verified_role/flags.")
+            if p_interlocutor >= threshold:
+                breaches.append(
+                    f"Interlocutor-Circle-Only (p={p_interlocutor:.2f}): entity belongs exclusively to the "
+                    f"interlocutor's circle, not the analyzed Subject's circle. Remove via cast_table.py --delete --entity-id {r['entity_id']}."
+                )
             if verdict == "hallucination" and not breaches:
                 breaches.append("Overall Cast Verdict flagged as hallucination by System-1.")
 
@@ -351,6 +389,7 @@ def verify_cast_rows(
                     "owner_mismatch": round(p_owner, 3),
                     "fabricated_context": round(p_fab, 3),
                     "role_distortion": round(p_role, 3),
+                    "interlocutor_circle_only": round(p_interlocutor, 3),
                 },
                 verdict=verdict,
                 cost_usd=cost,

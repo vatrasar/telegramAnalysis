@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from .entities import ensure_entities_tables, normalize_social_circle
 from .quote_grounding import normalize_anchor_dates
 
 
@@ -29,11 +30,13 @@ def _first_sentence(text: str, max_len: int = 120) -> str:
 def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
     """Return a lightweight 1-line situational index of all non-rejected entities."""
     conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
     cur.execute(
         """
-        SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, notes
+        SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner,
+               COALESCE(social_circle, 'unknown') AS social_circle, notes
         FROM chat_entities
         WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected'
         ORDER BY name_or_alias COLLATE NOCASE ASC;
@@ -57,6 +60,7 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
             "one_liner": one_liner,
             "is_romantic": bool(r["is_romantic"]),
             "is_ex_partner": bool(r["is_ex_partner"]),
+            "social_circle": r["social_circle"] or "unknown",
         })
     return index
 
@@ -70,6 +74,7 @@ def get_entity_briefs_detail(
     if not entity_ids:
         return []
     conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
@@ -77,7 +82,8 @@ def get_entity_briefs_detail(
     cur.execute(
         """
         SELECT entity_id, name_or_alias, verified_role, associated_descriptors,
-               is_ex_partner, is_romantic, confidence, first_msg_id, notes, updated_at
+               is_ex_partner, is_romantic, COALESCE(social_circle, 'unknown') AS social_circle,
+               confidence, first_msg_id, notes, updated_at
         FROM chat_entities
         WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected';
         """,
@@ -144,6 +150,7 @@ def get_entity_briefs_detail(
             "verified_role": ent["verified_role"],
             "is_romantic": bool(ent["is_romantic"]),
             "is_ex_partner": bool(ent["is_ex_partner"]),
+            "social_circle": ent["social_circle"] or "unknown",
             "confidence": ent["confidence"],
             "first_msg_id": ent["first_msg_id"],
             "notes": normalized_notes,
@@ -166,9 +173,11 @@ def update_entity_notes(
     entity_id: str,
     notes: str,
     verified_role: Optional[str] = None,
+    social_circle: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Persist concise clinical synthesis into chat_entities.notes (and optionally verified_role)."""
+    """Persist concise clinical synthesis into chat_entities.notes (and optionally verified_role/social_circle)."""
     conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
     cur = conn.cursor()
     target = entity_id.strip()
     cur.execute(
@@ -199,16 +208,19 @@ def update_entity_notes(
 
     clean_notes, date_corrections = normalize_anchor_dates(conn, chat_id, notes.strip())
     now = datetime.now(timezone.utc).isoformat()
+    set_parts = ["notes = ?", "updated_at = ?"]
+    params: List[Any] = [clean_notes, now]
     if verified_role:
-        cur.execute(
-            "UPDATE chat_entities SET notes = ?, verified_role = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
-            (clean_notes, verified_role.strip(), now, chat_id, row[0]),
-        )
-    else:
-        cur.execute(
-            "UPDATE chat_entities SET notes = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
-            (clean_notes, now, chat_id, row[0]),
-        )
+        set_parts.append("verified_role = ?")
+        params.append(verified_role.strip())
+    if social_circle:
+        set_parts.append("social_circle = ?")
+        params.append(normalize_social_circle(social_circle, verified_role))
+    params.extend([chat_id, row[0]])
+    cur.execute(
+        f"UPDATE chat_entities SET {', '.join(set_parts)} WHERE chat_id = ? AND entity_id = ?;",
+        params,
+    )
     conn.commit()
     conn.close()
     return {
@@ -229,6 +241,9 @@ def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None
         print("  (No entities registered)")
     for item in index:
         tags = []
+        circle = (item.get("social_circle") or "unknown").lower()
+        if circle != "unknown":
+            tags.append(f"circle:{circle}")
         if item["is_romantic"]:
             tags.append("romantic")
         if item["is_ex_partner"]:
@@ -258,7 +273,7 @@ def print_entity_briefs_detail(details: List[Dict[str, Any]]) -> None:
         chats_list = d.get("source_chats")
         chat_info = f" | Chats: {','.join(chats_list)}" if chats_list else ""
         print(f"\n[{d['entity_id']}] {d['name_or_alias']} | Role: {d['verified_role'] or 'N/A'}{chat_info}")
-        print(f"  Flags: romantic={d['is_romantic']}, ex_partner={d['is_ex_partner']}, confidence={d['confidence']}")
+        print(f"  Flags: circle={d.get('social_circle', 'unknown')}, romantic={d['is_romantic']}, ex_partner={d['is_ex_partner']}, confidence={d['confidence']}")
         if d.get("notes"):
             print(f"  Notes: {d['notes']}")
         if d.get("descriptors"):
@@ -322,6 +337,7 @@ def handle_entity_briefs_action(args: Any, resolved_chat_id: Optional[str]) -> b
             args.update_entity_notes,
             notes_val,
             verified_role=getattr(args, "verified_role", None),
+            social_circle=getattr(args, "circle", None),
         )
         if getattr(args, "json", False):
             print(json.dumps(res, indent=2, ensure_ascii=False))

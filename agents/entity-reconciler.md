@@ -17,7 +17,7 @@ tools: [read_file, run_command]
 - [CARDINALITY: distinct people sharing a role (`K>=2`) => separate entities with distinguishing anchors (`Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
 - [NAMELESS-DISAMBIGUATION: pending proposal without a proper personal name (descriptive label e.g. `French_Friend`, `Aggressive_Suitor`, `Son_of_Diplomat`) that has a `suspected_neighbors` entry sharing role/thread/anchor/±2d window => !FORBID approving as distinct without investigation; REQUIRE routing pair + `thread_ids` to `disambiguation_needed`]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Director"`; casual teasing/slurs (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
-- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) only (never include in third-party batches); !FORBID deep profiling for third parties exclusive to Interlocutor's private circle (exception: mutual acquaintances substantively tied to BOTH Subject & Interlocutor)]
+- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) only (never include in third-party batches); approve interlocutor-only third parties into `chat_entities` with `"circle": "interlocutor"` for anti-hallucination grounding, !FORBID deep profiling AND Stage 6 Cast of Characters for them (exception: mutual acquaintances substantively tied to BOTH Subject & Interlocutor -> `"circle": "mutual"`)]
 - [PHASE-B-SALIENCE-GATE: qualify entity for `entity-deep-profiler` ONLY if >=1 holds:
   1. Core Family / Caregivers with real psychological/behavioral impact on Subject.
   2. Key Romantic Figures (ex-partners, current romantic interests, serious suitors).
@@ -35,7 +35,7 @@ tools: [read_file, run_command]
 2. Resolve every pending proposal in batches `<= 10` (no blind bulk approval; use single `--approve-entity`/`--merge-entity`/`--reject-entity` if 1–2 items):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
-     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
+     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>", "circle": "subject|interlocutor|mutual"},
      {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
      {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
    ]'

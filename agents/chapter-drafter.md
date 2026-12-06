@@ -24,6 +24,7 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
    - Draft the entire chapter coherently in **one pass** directly to `reports/<chat_id>_sections/<chapter_filename>.md`.
 3. **Chapter 2.2 (`02_b_cast.md`) Exception:**
    - ALWAYS deterministic via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing the Markdown table).
+   - [CAST-SUBJECT-CIRCLE-ONLY: include ONLY entities from the analyzed Subject's circle (`subject`/`mutual`, plus key participants if relevant) !FORBID third parties exclusive to the interlocutor's private circle (skip `[circle:interlocutor]` in `--entity-briefs` and any entity whose role/notes show it belongs solely to the interlocutor — e.g. interlocutor's crush, coworkers, friends/family with no substantive bond to Subject; they remain in `chat_entities` only for anti-hallucination grounding). If `--verify` flags `Interlocutor-Circle-Only`, remove via `cast_table.py -C <chat_id> --delete --entity-id <id>` and re-verify before `--render`.]
 
 ## 2. Anti-Fluff, OCEAN Isolation & Polish Structure
 
@@ -53,7 +54,7 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
 - **`02_a_timeline.md` (Ch 2.1 — Chronologiczna Oś Czasu):**
   - `### 2.1. Chronologiczna Oś Czasu` — single unified chronological list grouped by years/phases as nested Markdown bullets with `[#ID | YYYY-MM-DD]` anchors (`!FORBID` splitting timeline into thematic mini-essays).
 - **`02_b_cast.md` (Ch 2.2 — Obsada Postaci):**
-  - `query_chat.py -C <chat_id> --entity-briefs` -> `--entity-briefs --ids ...` -> `cast_table.py -C <chat_id> --upsert-batch ...` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md`.
+  - `query_chat.py -C <chat_id> --entity-briefs` -> `--entity-briefs --ids ...` (Subject's circle + mutual acquaintances ONLY; skip `[circle:interlocutor]` / interlocutor-only figures) -> `cast_table.py -C <chat_id> --upsert-batch ...` -> `--verify` (if `Interlocutor-Circle-Only`, `--delete --entity-id <id>`) -> `--render -o <sections_dir>/02_b_cast.md`.
 - **`04_attachment_ocean.md` (Ch 4 — Styl Przywiązania i Wielka Piątka OCEAN):**
   - `### 4.1. Styl Przywiązania` (primary + secondary, deactivating/protest strategies, intimacy ceiling).
   - `### 4.2. Otwartość na doświadczenia (O)`, `### 4.3. Sumienność (C)`, `### 4.4. Ekstrawersja (E)`, `### 4.5. Ugodowość (A)`, `### 4.6. Neurotyczność (N)` — exactly 1 cohesive subsection per trait (+ concise subscale table where helpful; `!FORBID` splitting one trait into multiple sub-clusters).

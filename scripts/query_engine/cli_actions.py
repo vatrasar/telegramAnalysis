@@ -38,16 +38,11 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         is_ex = bool(args.ex)
         is_rom = True if args.romantic else (False if args.non_romantic else False)
         reg_res = register_entity(
-            db_path=args.db,
-            chat_id=resolved_chat_id,
-            name_or_alias=args.register_entity,
-            verified_role=args.role,
-            associated_descriptors=args.desc,
-            is_ex_partner=is_ex,
-            is_romantic=is_rom,
-            confidence=args.confidence or "verified",
-            first_msg_id=args.first_msg,
-            notes=args.desc
+            db_path=args.db, chat_id=resolved_chat_id, name_or_alias=args.register_entity,
+            verified_role=args.role, associated_descriptors=args.desc,
+            is_ex_partner=is_ex, is_romantic=is_rom,
+            confidence=args.confidence or "verified", first_msg_id=args.first_msg,
+            notes=args.desc, social_circle=getattr(args, "circle", None)
         )
         if args.json:
             print(json.dumps(reg_res, indent=2, ensure_ascii=False))

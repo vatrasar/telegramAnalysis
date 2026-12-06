@@ -687,7 +687,7 @@ if MODE != "atena":
     async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
         prompt = (
             f"Execute Entity Reconciliation in `{mode}` mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            "1. Inspect `--pending-entities` and `--entities`, resolve all pending staging items via `--resolve-entities-batch`.\n"
+            "1. Inspect `--pending-entities` and `--entities`, resolve all pending staging items via `--resolve-entities-batch` (set `\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"` on approvals; `interlocutor`-only third parties stay in `chat_entities` for anti-hallucination grounding only).\n"
             "2. Run `--conflation-audit` and clear HIGH_RISK collisions (`--auto-triage-conflation` or `--record-distinct-pair`).\n"
             "3. Run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery).\n"
             "4. Apply PHASE-B-SALIENCE-GATE and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
@@ -859,7 +859,7 @@ if MODE != "atena":
                         f"CLUSTER DATA:\n{json.dumps(cl, ensure_ascii=False, indent=1)}\n"
                         f"HIGH CONFLATION RISKS:\n{json.dumps(high_risks, ensure_ascii=False)}\n"
                         "Use ONLY assigned canonical thread IDs (`-ts <tids> --mentions ...`). "
-                        "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch`, "
+                        "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch` (tag `--circle subject|interlocutor|mutual`; still stage interlocutor-only third parties with `interlocutor`), "
                         "record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch`). "
                         "Return compact JSON receipt."
                     )
@@ -1338,7 +1338,7 @@ else:
     CHAPTER_SPECS = [
         ("01_dossier.md", "Chapter 1 — Karta Profilu i Synteza Wykonawcza (opening motto, case file header table with 1-row OCEAN summary, 4-5 core theses; NO block quotes, NO OCEAN deep dive)", True),
         ("02_a_timeline.md", "Chapter 2.1 — Chronologiczna Oś Czasu (single unified chronological bullet list grouped by years/phases with [#ID | YYYY-MM-DD] anchors; NO OCEAN)", True),
-        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (MANDATORY: cast_table.py --upsert-batch -> --verify -> --render -o reports/.../02_b_cast.md; never hand-write Markdown table)", False),
+        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (MANDATORY: Subject's circle + mutual acquaintances ONLY; !FORBID interlocutor-only third parties — skip `[circle:interlocutor]` and keep them in `chat_entities` only; cast_table.py --upsert-batch -> --verify [if Interlocutor-Circle-Only: --delete --entity-id <id>] -> --render -o reports/.../02_b_cast.md; never hand-write Markdown table)", False),
         ("04_attachment_ocean.md", "Chapter 4 — Profil Psychologiczny: Styl Przywiązania i Wielka Piątka OCEAN (ONLY chapter analyzing Big Five O/C/E/A/N — 1 cohesive subsection per trait + Attachment + Triangulation)", True),
         ("05_reliability_and_defenses.md", "Chapter 5 — Mechanizmy Obronne, Ślepe Plamki i Wiarygodność Deklaracji (reliability index table, blind spots, unspoken core need, defusing distortions; NO OCEAN)", True),
         ("06_tactical_playbook.md", "Chapter 6 — Praktyczny Playbook Komunikacyjny (tables and actionable lists ONLY: triggers, early warnings, de-escalation, Do's & Don'ts, boundaries; NO long essays, NO OCEAN)", True),

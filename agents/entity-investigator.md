@@ -18,7 +18,7 @@ tools: [read_file, run_command]
 - [CARDINALITY-DELTA: K>=2 sharing role => assign distinguishing anchors e.g. `Sister_Second`, `Sister_Older`, `Ex_PartnerA`, `Ex_PartnerB` !FORBID merging distinct people sharing name/role]
 - [VOCATIVE/LEFT-DISLOCATION: `"[Name], [descriptor/noun phrase], [predicate]"` (e.g. *"Alex, the neurologist, he told me..."*) = `[Vocative: Interlocutor] + [Topic NP: Third Party] + [Comment]` !FORBID parsing as appositive attributing descriptor to named interlocutor; check subsequent turns (3rd-person *"Why did he say that?"* confirms descriptor -> third party)]
 - [ENTITY-FILTER:
-  - Relational (stage): enduring personal, romantic, familial, financial, medical, or professional weight (family, romantic prospects, close friends, landlords, direct employers, personal doctors).
+  - Relational (stage): enduring personal, romantic, familial, financial, medical, or professional weight (family, romantic prospects, close friends, landlords, direct employers, personal doctors). Tag ownership via `--circle subject|interlocutor|mutual` (still stage interlocutor-circle third parties with `--circle interlocutor` so they remain in `chat_entities` for anti-hallucination grounding; they are excluded from deep profiling & Cast of Characters).
   - Episodic Bystander / NPC (flag `episodic_bystander` to skip): waiter, Uber driver, passerby, generic politicians, celebrities, fictional characters.]
 - [FALSE-POSITIVE: verify System-1/Scaledown tokens are not medications/treatments (*Lexapro*, *Xanax*, *Accutane*), places/clinics/companies/universities, or slang/memes/abbreviations -> report `false_positive`]
 - [DESCRIPTOR-RIGOR: REQUIRE explicit `[#ID]` per biographical/geographic (e.g. *"from Oregon"*)/occupational/medical adjective !FORBID cross-entity trait bleed between two third parties of same demographic/geographic category (e.g. two American men, two sisters)]
@@ -83,10 +83,11 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread
 python3 .agents/scripts/query_chat.py -C <chat_id> \
   --stage-entity "<Canonical_Name>" \
   --role "<Verified_Role>" \
+  --circle subject|interlocutor|mutual \
   --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>; Boundaries: <Negative_Boundaries>" \
   --source-thread <thread_id>
 ```
-Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>`.
+Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>` (include `"circle": "subject"|"interlocutor"|"mutual"` per item).
 
 ### Step 5: Disambiguation Scan Mode (Pair Comparison)
 When invoked for suspected conflation/collision (Entity A vs Entity B):

@@ -19,7 +19,7 @@ description: >-
 
 ### Chapter 2 (`02_a_timeline.md` + `02_b_cast.md`): Oś Czasu i Obsada Postaci
 - **`02_a_timeline.md` (`### 2.1. Chronologiczna Oś Czasu`):** single unified chronological list grouped by years/phases as nested Markdown bullets with `[#ID | YYYY-MM-DD]` anchors.
-- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing).
+- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing). Include ONLY Subject's circle (`subject`/`mutual`, plus key participants); exclude third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
 
 ### Chapter 3 (`03_<letter>_<name>.md`): Sfery Życia (Fakty i Zachowania)
 - Domains surfaced in logs (`03_a_social_matrix.md` .. `03_f_leisure_and_animals.md`); omit `no_data` spheres.

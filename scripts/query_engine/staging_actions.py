@@ -49,7 +49,8 @@ def handle_staging_cli_actions(
             role=getattr(args, "role", None),
             desc=getattr(args, "desc", None),
             thread_id=getattr(args, "staging_thread", None),
-            proposed_by=getattr(args, "inspected_by", None) or "entity-investigator"
+            proposed_by=getattr(args, "inspected_by", None) or "entity-investigator",
+            circle=getattr(args, "circle", None)
         )
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -96,7 +97,8 @@ def handle_staging_cli_actions(
                 t_str = f" [Thread: {p['source_thread_id']}]" if p['source_thread_id'] else ""
                 dr = p.get("date_range")
                 d_str = f" [Dates: {dr['min']}..{dr['max']}]" if dr else ""
-                print(f"  [#{p['staging_id']}] {p['proposed_name']} | Role: {p['proposed_role'] or 'N/A'}{t_str}{d_str}")
+                c_str = f" | Circle: {p['proposed_circle']}" if p.get("proposed_circle") and p["proposed_circle"] != "unknown" else ""
+                print(f"  [#{p['staging_id']}] {p['proposed_name']} | Role: {p['proposed_role'] or 'N/A'}{c_str}{t_str}{d_str}")
                 if p.get("extracted_anchors"):
                     print(f"      Extracted #IDs: {', '.join(f'#{m}' for m in p['extracted_anchors'])}")
                 if p['context_notes']:
@@ -117,7 +119,8 @@ def handle_staging_cli_actions(
             role=getattr(args, "role", None),
             desc=getattr(args, "desc", None),
             is_ex=getattr(args, "ex", False),
-            is_romantic=getattr(args, "romantic", False)
+            is_romantic=getattr(args, "romantic", False),
+            social_circle=getattr(args, "circle", None)
         )
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))

@@ -84,6 +84,7 @@ def resolve_entities_batch(
                 desc=item.get("desc"),
                 is_ex=bool(item.get("is_ex", False)),
                 is_romantic=bool(item.get("is_romantic", False)),
+                social_circle=item.get("circle") or item.get("social_circle"),
             )
         elif action == "merge":
             into_entity = item.get("into_entity")

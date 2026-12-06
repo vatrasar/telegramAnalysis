@@ -20,7 +20,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
 - [CARDINALITY: distinct individuals sharing a role (`K>=2`) => separate entities with disambiguating anchors (e.g. `Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Dyrektor"`; casual psychiatric slurs/teasing (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
 - [TRUNCATION-GUARD (dialogue inspection; note: conflicts with `-m`/`-c` ban above): anchor msg > 1,500 chars => `query_chat.py -m <msg_id> --part 1` (or `--all`); parent reply trees => `-c <msg_id>`]
-- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY. Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad`) only. !FORBID `entity-deep-profiler` for third parties exclusive to Interlocutor's private circle (parents, colleagues, dating). Exception: mutual acquaintances substantively connected to BOTH Subject & Interlocutor qualify. Phase A still registers all mentioned third parties in `chat_entities`.]
+- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY. Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad`) only. !FORBID `entity-deep-profiler` AND Stage 6 Cast of Characters for third parties exclusive to Interlocutor's private circle (parents, colleagues, dating). Exception: mutual acquaintances substantively connected to BOTH Subject & Interlocutor qualify (`"circle": "mutual"`). Phase A still registers all mentioned third parties in `chat_entities` (tag interlocutor-only with `"circle": "interlocutor"`).]
 - [PHASE-B-SALIENCE-GATE: dispatch `entity-deep-profiler` ONLY if entity meets >=1 criterion (no artificial quotas):
   1. **Core Family & Caregivers:** parents, siblings, grandparents, domestic caregivers with real psychological/behavioral influence on Subject.
   2. **Key Romantic Figures:** ex-partners, current romantic interests, serious matrimonial candidates/suitors.
@@ -82,7 +82,7 @@ Dispatch all clusters simultaneously via `invoke_subagent` (no artificial limits
    ```
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
-     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
+     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>", "circle": "subject|interlocutor|mutual"},
      {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
      {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
    ]'

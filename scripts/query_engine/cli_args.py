@@ -84,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--audit-descriptor", type=str, help="Run lazy cardinality audit on a descriptor (e.g. 'sister', 'US guy')")
     parser.add_argument("--register-entity", type=str, help="Register or update a third-party entity (provide name/alias)")
     parser.add_argument("--role", type=str, help="Verified role for --register-entity or staging (e.g. 'ex-partner', 'platonic friend')")
+    parser.add_argument("--circle", choices=["subject", "interlocutor", "mutual", "participant", "unknown"], default=None, help="Social circle ownership: 'subject' (analyzed subject's circle), 'interlocutor' (interlocutor-only, excluded from Cast table), 'mutual', 'participant', or 'unknown'")
     parser.add_argument("--desc", type=str, help="Associated descriptors/notes for --register-entity or staging")
     parser.add_argument("--ex", action="store_true", help="Mark entity as ex-partner in --register-entity")
     parser.add_argument("--romantic", action="store_true", help="Mark entity as romantic prospect/partner in --register-entity")

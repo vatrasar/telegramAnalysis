@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from common.scope import discover_chats_for_subject, normalize_subject_slug
+from .entities import ensure_entities_tables
 from .quote_grounding import normalize_anchor_dates
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
@@ -115,6 +116,7 @@ def merge_subject_entities(
 def get_subject_entity_briefs_index(db_path: str, subject: str) -> List[Dict[str, Any]]:
     """Return consolidated 1-line entity index across all chats analyzed for `subject`."""
     conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
     conn.row_factory = sqlite3.Row
     try:
         chat_ids = discover_chats_for_subject(conn, subject)
@@ -125,7 +127,8 @@ def get_subject_entity_briefs_index(db_path: str, subject: str) -> List[Dict[str
         cur = conn.cursor()
         cur.execute(
             f"""
-            SELECT chat_id, entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, notes
+            SELECT chat_id, entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner,
+                   COALESCE(social_circle, 'unknown') AS social_circle, notes
             FROM chat_entities
             WHERE chat_id IN ({placeholders}) AND LOWER(COALESCE(confidence, '')) != 'rejected'
             ORDER BY name_or_alias COLLATE NOCASE ASC, chat_id ASC;
@@ -153,6 +156,7 @@ def get_subject_entity_briefs_index(db_path: str, subject: str) -> List[Dict[str
             "one_liner": one_liner,
             "is_romantic": bool(r["is_romantic"]),
             "is_ex_partner": bool(r["is_ex_partner"]),
+            "social_circle": r["social_circle"] or "unknown",
         }
 
     for r in rows:
@@ -164,6 +168,8 @@ def get_subject_entity_briefs_index(db_path: str, subject: str) -> List[Dict[str
                 entry["source_chats"].append(r["chat_id"])
             entry["is_romantic"] = entry["is_romantic"] or bool(r["is_romantic"])
             entry["is_ex_partner"] = entry["is_ex_partner"] or bool(r["is_ex_partner"])
+            if entry["social_circle"] == "unknown" and (r["social_circle"] or "unknown") != "unknown":
+                entry["social_circle"] = r["social_circle"]
 
     return list(by_key.values())
 
@@ -177,6 +183,7 @@ def get_subject_entity_briefs_detail(
     if not entity_ids:
         return []
     conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
     conn.row_factory = sqlite3.Row
     try:
         chat_ids = discover_chats_for_subject(conn, subject)
@@ -188,7 +195,8 @@ def get_subject_entity_briefs_detail(
         cur.execute(
             f"""
             SELECT chat_id, entity_id, name_or_alias, verified_role, associated_descriptors,
-                   is_ex_partner, is_romantic, confidence, first_msg_id, notes, updated_at
+                   is_ex_partner, is_romantic, COALESCE(social_circle, 'unknown') AS social_circle,
+                   confidence, first_msg_id, notes, updated_at
             FROM chat_entities
             WHERE chat_id IN ({placeholders}) AND LOWER(COALESCE(confidence, '')) != 'rejected';
             """,
@@ -218,6 +226,8 @@ def get_subject_entity_briefs_detail(
                 for c in copies
                 if (c.get("notes") or "").strip()
             )
+            circles = [str(c.get("social_circle") or "unknown").lower() for c in copies]
+            resolved_circle = next((c for c in circles if c != "unknown"), "unknown")
             results.append({
                 "chat_id": ent["chat_id"],
                 "source_chats": source_chats,
@@ -227,6 +237,7 @@ def get_subject_entity_briefs_detail(
                 "associated_descriptors": ent["associated_descriptors"],
                 "is_ex_partner": any(bool(c["is_ex_partner"]) for c in copies),
                 "is_romantic": any(bool(c["is_romantic"]) for c in copies),
+                "social_circle": resolved_circle,
                 "confidence": ent["confidence"],
                 "first_msg_id": ent["first_msg_id"],
                 "notes": combined_notes,

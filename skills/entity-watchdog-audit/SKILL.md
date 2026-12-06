@@ -53,7 +53,7 @@ Dispatch parallel `entity-investigator` (`Model: "inherit"`), 1 worker per clust
   ```
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> \
-    --stage-entity "<Canonical_Name>" --role "<Role>" \
+    --stage-entity "<Canonical_Name>" --role "<Role>" --circle subject|interlocutor|mutual \
     --desc "<Anchors & Context>" --source-thread <tid>
   ```
 - **Handshake template** (DB-first IPC -> `staging_entities`, `inspected_threads`; return via `send_message`/turn end):
@@ -68,7 +68,7 @@ Dispatch parallel `entity-investigator` (`Model: "inherit"`), 1 worker per clust
 1. **Wave-1 Barrier -> Batch Review (max 10/call):** Wait for ALL Wave-1 handshakes -> inspect `python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities` -> resolve via `--resolve-entities-batch` (single-item `--approve-entity`/`--merge-entity`/`--reject-entity` for 1–2 items; supervisor never ingests worker JSONs):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
-     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>"},
+     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>", "circle": "subject|interlocutor|mutual"},
      {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
      {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
    ]'
@@ -94,7 +94,7 @@ Exits `0` (`[✓] PASSED: Entity Discovery verified`) when 0 `pending` in `stagi
 ### PHASE B: Deep Salient Entity Profiling & Relational Dossiers
 Runs after Watchdog Gate clears:
 1. **Salience Gate & Interlocutor Boundary:**
-   - [INTERLOCUTOR-BOUNDARY: profile Interlocutor solely via `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`) !FORBID deep-profiling figures belonging *solely* to Interlocutor's personal circle (parents, coworkers, local dates); mutual acquaintances connected to both Subject and Interlocutor ARE valid]
+   - [INTERLOCUTOR-BOUNDARY: profile Interlocutor solely via `interlocutor-dyad-profiler` (`Interlocutor_Dyad` in `chat_entities`); keep figures belonging *solely* to Interlocutor's personal circle (parents, coworkers, local dates) in `chat_entities` with `--circle interlocutor` for anti-hallucination grounding only — !FORBID deep-profiling AND Stage 6 Cast of Characters for them; mutual acquaintances connected to both Subject and Interlocutor (`--circle mutual`) ARE valid]
    - [SALIENCE-GATE: REQUIRE deep-profile ONLY: (1) core family/caregivers with real impact, (2) key romantic figures (exes, current interests, serious suitors), (3) recurring/high-impact figures ($\ge 2$ salient threads in `--entity-profile-map`, or 1 thread with clear conflict, trauma, authority pressure, or close confidant bond) !FORBID spawning deep profilers for one-off anecdotal/illustrative mentions (keep in `chat_entities`)]
    - **Batching:** deterministic Overlap-First clustering via `--plan-profile-batches` (heavy overlap $\ge 55\%$ up to 4 entities; satellites $\ge 70\%$ up to 5; standard $\le 6$ entities and $\le 25$ unique salient threads; shared threads read once). Inject per-entity negative boundaries (`NOT <Other>`).
 2. **Parallel Profiling, Pre-Mapping & Dual-Module Protocol:**
