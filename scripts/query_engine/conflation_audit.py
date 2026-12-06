@@ -14,6 +14,7 @@ from .conflation_signals import (
     compute_rare_idf_tokens,
     compute_entity_semantic_matrix,
     is_synthetic_dyad_entity,
+    is_subject_interlocutor_pair,
 )
 
 # Critical kinship and social role keywords prone to conflation
@@ -175,8 +176,8 @@ def run_conflation_audit(
             n1_low = e1["name_or_alias"].lower()
             n2_low = e2["name_or_alias"].lower()
 
-            # Synthetic dyad constructs (e.g. Interlocutor_Dyad) are never the same entity as an individual person
-            if is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2):
+            # Synthetic dyads and Chat Subject <-> Primary Interlocutor pairs are structurally distinct
+            if is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2) or is_subject_interlocutor_pair(e1, e2):
                 continue
 
             # Separate interlocutor kinship from subject kinship
