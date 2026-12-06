@@ -274,6 +274,35 @@ def extract_workflow_conversations(
     return invocations
 
 
+_EXIT_CODE_RE = re.compile(r"Command exited with code (\d+)\.")
+
+
+def _extract_command_outcome(
+    result_step: Optional[Dict[str, Any]]
+) -> Tuple[Optional[int], bool, str]:
+    """Extract exit_code, cache_hit flag, and status from a paired tool-result step."""
+    if not result_step:
+        return (None, False, "")
+
+    status = str(result_step.get("status") or "")
+    content = str(result_step.get("content") or "")
+
+    m = _EXIT_CODE_RE.search(content)
+    if m:
+        exit_code: Optional[int] = int(m.group(1))
+    elif "The tool's output was truncated" in content and status == "DONE":
+        exit_code = 0
+    else:
+        exit_code = None
+
+    cache_hit = (exit_code in (0, None)) and (
+        "THREAD AUDIT CACHE:" in content
+        or "💡 CACHE HIT:" in content
+        or "CACHE HIT: Verified evidentiary anchors" in content
+    )
+    return (exit_code, cache_hit, status)
+
+
 def parse_agent_tree(
     conv_id: str,
     brain_dir: str = DEFAULT_BRAIN_DIR,
@@ -295,6 +324,7 @@ def parse_agent_tree(
         "end_time": None,
         "tool_counts": {},
         "commands": [],
+        "command_executions": [],
         "steps": [],
         "children": [],
         "error": None
@@ -324,8 +354,9 @@ def parse_agent_tree(
     total_out = 0
     tool_counts: Dict[str, int] = {}
     commands: List[str] = []
+    command_executions: List[Dict[str, Any]] = []
 
-    for step in steps:
+    for i, step in enumerate(steps):
         inp = step.get("input_tokens", 0) or 0
         cache = step.get("cache_read_tokens", 0) or 0
         out = step.get("output_tokens", 0) or 0
@@ -333,9 +364,19 @@ def parse_agent_tree(
         total_cache += cache
         total_out += out
 
+        tool_calls = step.get("tool_calls", [])
+        result_steps: List[Dict[str, Any]] = []
+        if tool_calls:
+            for nxt in steps[i + 1:]:
+                if nxt.get("type") in ("PLANNER_RESPONSE", "USER_INPUT", "SYSTEM_MESSAGE"):
+                    break
+                result_steps.append(nxt)
+                if len(result_steps) >= len(tool_calls):
+                    break
+
         # Turn timeline summary
         tool_names = []
-        for tc in step.get("tool_calls", []):
+        for k, tc in enumerate(tool_calls):
             name = tc.get("name", "unknown")
             tool_counts[name] = tool_counts.get(name, 0) + 1
             tool_names.append(name)
@@ -349,6 +390,14 @@ def parse_agent_tree(
                 cmd = args.get("CommandLine")
                 if cmd:
                     commands.append(cmd)
+                    res_step = result_steps[k] if k < len(result_steps) else None
+                    exit_code, cache_hit, status = _extract_command_outcome(res_step)
+                    command_executions.append({
+                        "command": cmd,
+                        "exit_code": exit_code,
+                        "cache_hit": cache_hit,
+                        "status": status,
+                    })
 
         if inp > 0 or out > 0 or tool_names:
             node["steps"].append({
@@ -366,6 +415,7 @@ def parse_agent_tree(
     node["output_tokens"] = total_out
     node["tool_counts"] = tool_counts
     node["commands"] = commands
+    node["command_executions"] = command_executions
 
     # Discover and recursively parse child subagents
     sub_invocations = extract_subagent_conversations(steps)
