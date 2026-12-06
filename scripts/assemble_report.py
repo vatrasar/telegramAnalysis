@@ -329,6 +329,59 @@ def assemble_report(
     return final_document
 
 
+def persist_report_citations(
+    db_path: str,
+    chat_id: Optional[str],
+    section_files: List[str],
+) -> int:
+    """Extract inline [#msg_id] citations from assembled section files and persist them into report_citations."""
+    if not db_path or not os.path.exists(db_path):
+        return 0
+
+    import sqlite3
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    from common.citation_tracker import record_citations_from_text
+    from common.scope import require_single_chat_or_all
+
+    try:
+        cid = require_single_chat_or_all(db_path, chat_id, allow_all=True)
+    except ValueError as exc:
+        print(f"[!] Warning: {exc}; skipping report_citations persistence.", file=sys.stderr)
+        return 0
+
+    cite_cid = cid or "all"
+    unique_anchors = set()
+    conn = sqlite3.connect(db_path)
+    try:
+        for fpath in section_files:
+            with open(fpath, "r", encoding="utf-8") as f_in:
+                content = f_in.read()
+            base = os.path.basename(fpath)
+            chapter = os.path.splitext(base)[0]
+            msg_ids = record_citations_from_text(
+                conn,
+                chat_id=cite_cid,
+                content=content,
+                chapter=chapter,
+                section_file=base,
+            )
+            unique_anchors.update(msg_ids)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"[!] Warning: Failed to persist report_citations: {exc}", file=sys.stderr)
+        return 0
+    finally:
+        conn.close()
+
+    print(
+        f"[✓] Persisted report citations for {len(section_files)} section(s) into report_citations "
+        f"(chat_id={cite_cid}, {len(unique_anchors)} unique anchors)."
+    )
+    return len(unique_anchors)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Assemble modular Markdown profile sections into a unified report with TOC.")
     group = parser.add_mutually_exclusive_group(required=True)
@@ -337,8 +390,8 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=str, default=None, help="Output file path (prints to stdout if omitted)")
     parser.add_argument("--no-toc", action="store_true", help="Do not generate a Table of Contents")
     parser.add_argument("--title", type=str, default=None, help="Override top-level H1 report title")
-    parser.add_argument("--db", type=str, default=None, help="Path to SQLite chat.db for gate verification")
-    parser.add_argument("-C", "--chat-id", type=str, default=None, help="Target chat_id for gate verification")
+    parser.add_argument("--db", type=str, default=None, help="Path to SQLite chat.db for gate verification and report_citations persistence")
+    parser.add_argument("-C", "--chat-id", type=str, default=None, help="Target chat_id for gate verification and report_citations persistence")
     parser.add_argument("--subject", type=str, default=None, help="Target subject alias for subject-scoped gate verification")
     parser.add_argument("--check-gates", action="store_true", help="Enforce hard-stop verification before assembly")
     args = parser.parse_args()
@@ -403,6 +456,8 @@ def main() -> None:
         print(f"    - {os.path.basename(f)}")
 
     assembled = assemble_report(files, output_path=args.output, include_toc=not args.no_toc, report_title=args.title)
+    if args.db or args.chat_id or args.check_gates:
+        persist_report_citations(args.db or "chat.db", args.chat_id, files)
     if not args.output:
         print(assembled)
 
