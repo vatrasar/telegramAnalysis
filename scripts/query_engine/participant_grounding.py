@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
 from common.config import load_config, get_api_key
+from .participant_identity import subject_sender_from_chat_id
 
 
 BIOGRAPHICAL_KEYWORDS = {
@@ -73,13 +74,6 @@ def _participant_names_match(a: Optional[str], b: Optional[str]) -> bool:
 def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str, subject: Optional[str] = None) -> Optional[str]:
     """Identify the primary conversational partner (sender with most messages other than subject)."""
     cur = conn.cursor()
-    if subject and str(subject).strip():
-        subj_hint = str(subject).strip()
-    else:
-        cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
-        row = cur.fetchone()
-        subj_hint = (row[0] or "").strip() if row else ""
-
     cur.execute("""
     SELECT sender, count(*) as cnt FROM messages
     WHERE chat_id = ? AND sender IS NOT NULL AND trim(sender) != ''
@@ -87,6 +81,21 @@ def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str, subject: Op
     ORDER BY cnt DESC;
     """, (chat_id,))
     rows = cur.fetchall()
+
+    if subject and str(subject).strip():
+        subj_hint = str(subject).strip()
+    else:
+        id_subject = subject_sender_from_chat_id(conn, chat_id)
+        if id_subject:
+            for s, _cnt in rows:
+                clean_s = s.strip()
+                if clean_s != id_subject:
+                    return clean_s
+            return None
+        cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
+        row = cur.fetchone()
+        subj_hint = (row[0] or "").strip() if row else ""
+
     for s, _cnt in rows:
         clean_s = s.strip()
         if not _participant_names_match(clean_s, subj_hint):
@@ -113,6 +122,11 @@ def get_chat_participants(conn: sqlite3.Connection, chat_id: str, subject: Optio
         if matched:
             interlocutor = next((s for s in senders if s != matched), None)
             return {"subject": matched, "interlocutor": interlocutor}
+
+    id_subject = subject_sender_from_chat_id(conn, chat_id)
+    if id_subject and id_subject in senders:
+        interlocutor = next((s for s in senders if s != id_subject), None)
+        return {"subject": id_subject, "interlocutor": interlocutor}
 
     interlocutor = get_primary_interlocutor(conn, chat_id, subject=subject)
     resolved_subject: Optional[str] = next((s for s in senders if s != interlocutor), None)
