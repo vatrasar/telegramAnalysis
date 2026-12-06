@@ -1107,7 +1107,7 @@ if MODE != "atena":
             "Wave 3A Thread-First extraction has already persisted sphere-tagged facts into SQLite.\n"
             f"1. Pull sphere criteria via `python3 .agents/scripts/checklist.py -C {CHAT_ID}{SUBJ_CLI_STR} --list --sphere {letter} --detailed`, "
             f"`--facts-for-sphere {letter}{SUBJ_CLI_STR}`, and `--entity-briefs`.\n"
-            f"2. DO NOT spawn subagents (`invoke_subagent` disabled). Escalate to `-ts <tid> --sphere {letter}` or `-t <tid>` ONLY if a specific criterion has an unexplained gap or contradiction.\n"
+            f"2. DO NOT spawn subagents (`invoke_subagent` disabled). Wave 3A has already audited all triaged threads (`coverage='full'`); an absence of facts for a criterion means `no_data`, NOT an unexplained gap. Escalate to `-ts <tid> --sphere {letter}` or `-t <tid>` ONLY when an existing fact has a specific contradiction or truncated context — NEVER re-read all chat threads just to confirm `no_data` criteria.\n"
             f"3. Stage any newly discovered third parties via `--stage-entity`; persist any new synthesis-level facts via `--record-facts-batch{SUBJ_CLI_STR}`; "
             f"update `checklist.py -C {CHAT_ID}{SUBJ_CLI_STR}` (`completed` or `--batch-update ... --set-status no_data`).\n"
             + draft_step
@@ -1166,8 +1166,63 @@ if MODE != "atena":
         skipped_spheres = [sp[0] for sp in SPHERES if sp not in target_spheres]
         if skipped_spheres:
             log(f"▸ Wave 3B resume: skipping completed sphere(s) {', '.join(skipped_spheres)}")
-        log(f"▸ Wave 3B: launching {len(target_spheres)} parallel Life Sphere synthesizer(s) ({', '.join(sp[0] for sp in target_spheres)}) [0 sub-workers]...")
-        await parallel(target_spheres, make_sphere_agent)
+
+        # Fast-path: if Stage 1 triage ran and all triaged threads for a sphere were audited in Wave 3A
+        # with 0 discovered_facts and 0 completed criteria, resolve all pending criteria as no_data deterministically.
+        has_triage_3b = db_query("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")[0][0] > 0
+        if has_triage_3b and db_count("thread_triage", "chat_id = ?", (CHAT_ID,)) > 0:
+            has_insp_3b = db_query("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")[0][0] > 0
+            full_inspected_tids = set()
+            if has_insp_3b:
+                full_inspected_tids = {
+                    r[0] for r in db_query(
+                        "SELECT thread_id FROM inspected_threads WHERE chat_id = ? AND coalesce(coverage, 'full') = 'full'",
+                        (CHAT_ID,),
+                    )
+                }
+            triaged_by_sphere: Dict[str, set] = {sp[0]: set() for sp in SPHERES}
+            tcols_3b = {r[1] for r in db_query("PRAGMA table_info(thread_triage);")}
+            if "covered_spheres" in tcols_3b:
+                for tid, raw_sph in db_query(
+                    "SELECT thread_id, covered_spheres FROM thread_triage WHERE chat_id = ? AND covered_spheres IS NOT NULL AND trim(covered_spheres) != ''",
+                    (CHAT_ID,),
+                ):
+                    for s_let in _parse_sphere_set(raw_sph):
+                        if s_let in triaged_by_sphere:
+                            triaged_by_sphere[s_let].add(tid)
+
+            remaining_spheres = []
+            auto_nodata_spheres = []
+            for sp in target_spheres:
+                letter = sp[0]
+                facts_cnt = db_count("discovered_facts", "chat_id = ? AND upper(coalesce(sphere_id, '')) = ?", (CHAT_ID, letter))
+                comp_cnt_sp = db_count("life_spheres_checklist", "chat_id = ? AND sphere_id = ? AND status = 'completed'", (SCOPED_CHAT_ID, letter))
+                unaudited_tids = triaged_by_sphere.get(letter, set()) - full_inspected_tids
+                if facts_cnt == 0 and comp_cnt_sp == 0 and not unaudited_tids:
+                    pending_items = [
+                        r[0] for r in db_query(
+                            "SELECT item_id FROM life_spheres_checklist WHERE chat_id = ? AND sphere_id = ? AND status = 'pending'",
+                            (SCOPED_CHAT_ID, letter),
+                        )
+                    ]
+                    if pending_items:
+                        run_cli([
+                            "python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI,
+                            "--batch-update", *pending_items, "--set-status", "no_data",
+                            "--notes", f"Auto-resolved by Wave 3B fast-path: 0 facts in discovered_facts for Sphere {letter} after full Stage 1 triage + Wave 3A coverage.",
+                        ])
+                    auto_nodata_spheres.append(letter)
+                else:
+                    remaining_spheres.append(sp)
+            if auto_nodata_spheres:
+                log(f"▸ Wave 3B fast-path: auto-resolved empty sphere(s) {', '.join(auto_nodata_spheres)} as no_data (0 facts after full Wave 3A coverage — 0 subagents spawned)")
+            target_spheres = remaining_spheres
+
+        if target_spheres:
+            log(f"▸ Wave 3B: launching {len(target_spheres)} parallel Life Sphere synthesizer(s) ({', '.join(sp[0] for sp in target_spheres)}) [0 sub-workers]...")
+            await parallel(target_spheres, make_sphere_agent)
+        else:
+            log("▸ Wave 3B: all spheres resolved via fast-path/resume — 0 subagents needed")
 
         gate2 = run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=False)
         if gate2.returncode != 0:

@@ -17,7 +17,7 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
 ## 1. Role-Specific Rules & Probing Discipline
 
 - [TRIAGE-PRIMACY: Step B.1 System-1 triage maps attitudes into `thread_triage.covered_spheres` + `covered_subsections`; Wave 3A (`forensic-thread-investigator` Thread-First `--sphere AUTO`) pre-populates `discovered_facts` + `inspected_threads`; primary baseline = `--facts-for-sphere`, `--entity-briefs`, `checklist.py --list --sphere <sphere_letter> --detailed` !FORBID redundant `--semantic` or `-s` searches]
-- [PURE-SYNTHESIS (0 sub-workers): !FORBID spawning subagents (`invoke_subagent` removed). Synthesize directly from `--facts-for-sphere <sphere_letter>`. Escalate to `-ts <tids> --sphere <sphere_letter>` or `-t <tid>` ONLY for unexplained criterion gaps/contradictions (or standalone fallback if Wave 3A was not run)]
+- [PURE-SYNTHESIS (0 sub-workers): !FORBID spawning subagents (`invoke_subagent` removed). Synthesize directly from `--facts-for-sphere <sphere_letter>`. After Wave 3A full coverage, 0 facts for a criterion = expected `no_data` (NOT an unexplained gap); escalate to `-ts <tids> --sphere <sphere_letter>` or `-t <tid>` ONLY for a specific contradiction or truncated context in an existing fact (or standalone fallback if Wave 3A was not run) !FORBID bulk re-reading all chat threads to confirm `no_data`]
 - [NO-DATA: after auditing assigned triaged threads + `--facts-for-sphere`, resolve unmentioned criteria in bulk via `checklist.py --batch-update ... --set-status no_data` + brief `--notes` (e.g. `"Audited assigned sphere threads; topic unmentioned in chat archive."`)]
 - [DIRECTIONAL-TRAVERSAL (Zero Micro-Query Rule):
   - Load partition: `python3 .agents/scripts/query_chat.py -t <thread_id>`
@@ -53,7 +53,7 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere 
 Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if `coverage: partial` or your sphere's topic is NOT covered by cached facts, inspect via `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 
 ### Step 0.5: Gap Check & Targeted Escalation (Only If Needed)
-If `--facts-for-sphere` already covers the sphere's criteria, proceed straight to Step 1 and Step 6. Only if a specific criterion has an unexplained gap or if invoked standalone without Wave 3A:
+If `--facts-for-sphere` already covers the sphere's criteria (or if Wave 3A already covered all triaged threads and a criterion has 0 facts -> mark `no_data` in Step 6), proceed straight to Step 1 and Step 6. !FORBID bulk `-ts` across all chat threads solely to confirm `no_data`. Escalate to `-ts` ONLY for a specific contradiction/truncated quote in an existing fact or if invoked standalone without Wave 3A:
 ```bash
 python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
 ```
