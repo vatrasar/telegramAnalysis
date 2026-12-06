@@ -134,7 +134,7 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> -
    - Life crises, breakups, career turning points -> `--target-agent "chapter-drafter"` `--category "timeline_event"` or `"attachment_crisis"`
    - Subject physical appearance, clothing style, visual traits -> `--category "appearance"` (with verbatim `--quote`, for `portrait-prompter` in Stage 6)
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
+   python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<Subject>" --record-fact \
      --fact-thread <thread_id> \
      --target-agent "<target_agent>" \
      --category "<category>" \
@@ -158,7 +158,7 @@ When dispatched by `run_pipeline.py` with `[STAGE-3A-THREAD-FIRST-MODE]` (typica
 1. Load `--subject-brief` and `--entity-briefs` once at start.
 2. Process each pre-chunked turn sequentially via `python3 .agents/scripts/query_chat.py -C <chat_id> -ts <turn_tids> --sphere AUTO` (maximizes prompt cache hit on turns 2–3; escalate to `-t <tid>` ONLY if a snippet is ambiguous).
 3. After each turn:
-   - Persist atomic facts with verbatim `[#ID | YYYY-MM-DD]` quotes via `--record-facts-batch`, setting each fact's `"sphere"` to its matching `[Target Spheres: ...]` letter (`A`–`F`).
+   - Persist atomic facts with verbatim `[#ID | YYYY-MM-DD]` quotes via `--record-facts-batch --subject "<Subject>"`, setting each fact's `"sphere"` to its matching `[Target Spheres: ...]` letter (`A`–`G`).
    - Mark each audited thread via `python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <tid> --sphere "<A,D,E>" --stage stage3a --coverage full --findings "<1-sentence summary>"`.
    - Stage any unmapped human third parties via `--stage-entity`.
 4. !FORBID running `--anomaly-check`, updating `checklist.py` or `thread_checklist.py`, or drafting `.md` files in Stage 3A. Return compact JSON receipt.

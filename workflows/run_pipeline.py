@@ -910,7 +910,7 @@ if MODE != "atena":
                         f"HIGH CONFLATION RISKS:\n{json.dumps(high_risks, ensure_ascii=False)}\n"
                         "Use ONLY assigned canonical thread IDs (`-ts <tids> --mentions ...`). "
                         "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch` (tag `--circle subject|interlocutor|mutual`; still stage interlocutor-only third parties with `interlocutor`), "
-                        "record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch`). "
+                        f"record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch{SUBJ_CLI_STR}`). "
                         "Return compact JSON receipt."
                     )
                     res = await tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
@@ -944,8 +944,8 @@ if MODE != "atena":
                 res = await tracked_agent(
                     "stage2",
                     f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-                    f"Run `--stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes`, "
-                    "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and concise 6-vector bio cards "
+                    f"Run `--stats --gaps --timeline --burning-days --participant-grounding both{SUBJ_CLI_STR} --dyad-episodes`, "
+                    f"persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`, via `--record-fact{SUBJ_CLI_STR}` / `--record-facts-batch{SUBJ_CLI_STR}`) and concise 6-vector bio cards "
                     "for `Chat Subject`, `Primary Interlocutor`, and `Interlocutor_Dyad` into `chat_entities` "
                     "(SQLite-only; do NOT write `.md` files), and return JSON receipt.",
                     RECEIPT_SCHEMA,
@@ -1308,7 +1308,7 @@ if MODE != "atena":
                 prompt = (
                     f"Audit assigned novel threads for chat `{CHAT_ID}` (Subject: `{SUBJECT}`): {batch_tids}\n"
                     "Use `-ts <tid> --anomaly` / `--around <id> -n 5` (escalate to `-t` only if needed), "
-                    "run adversarial anomaly post-check, persist atomic facts (`--record-facts-batch`), "
+                    f"run adversarial anomaly post-check, persist atomic facts (`--record-facts-batch{SUBJ_CLI_STR}`), "
                     "stage any unmapped third parties (`--stage-entity`), and update `thread_checklist.py`.\n"
                     "Return compact JSON receipt."
                 )

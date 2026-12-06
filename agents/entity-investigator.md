@@ -33,7 +33,7 @@ tools: [read_file, run_command]
 - [INCIDENTAL-ENTITY: unrequested relationally salient third party found in assigned threads (e.g. unnamed marriage prospect, interlocutor's ex, newly mentioned relative) => REQUIRE immediate `--stage-entity` in same turn !FORBID mentioning only in `notes` or `--record-thread-audit`]
 - [BY-CATCH-SUBJECT: clear, high-salience Subject facts (Spheres A–G: Social Matrix, Career/Ambition/Finances, Worldview/Politics, Family Roots, Romantic/Relational, Leisure/Animals, Health/Somatics/Stress; Biography; Psychodynamics) => persist directly via `--record-facts-batch` (skip if none; third-party entities still go ONLY to `staging_entities`)]:
   ```bash
-  python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<1-line insight>","category":"<e.g. sphere_b_career>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "entity-investigator"
+  python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<Subject>" --record-facts-batch '[{"fact_summary":"<1-line insight>","category":"<e.g. sphere_b_career>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "entity-investigator"
   ```
 - [EXTENDED-TOOLS:
   - Cardinality audit (`K=1` vs `K>=2`):

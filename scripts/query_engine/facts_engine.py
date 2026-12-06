@@ -229,7 +229,7 @@ def record_discovered_fact(
 
     # CASE A: Corroborate existing fact (Attach quotes)
     if target_fact_id:
-        cur.execute("SELECT fact_id, fact_summary FROM discovered_facts WHERE fact_id = ? AND chat_id = ?;", (target_fact_id, chat_id))
+        cur.execute("SELECT fact_id, fact_summary, sphere_id, coalesce(subject, '') FROM discovered_facts WHERE fact_id = ? AND chat_id = ?;", (target_fact_id, chat_id))
         row = cur.fetchone()
         if row:
             added_quotes = 0
@@ -242,6 +242,12 @@ def record_discovered_fact(
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """, (target_fact_id, chat_id, thread_id, q["msg_id"], q.get("sender", ""), q.get("timestamp", ""), q["verbatim_quote"], q.get("evidence_role", "core_evidence"), now_iso))
                     added_quotes += 1
+            if subj_val and not (row[3] or "").strip():
+                cur.execute("UPDATE discovered_facts SET subject = ? WHERE fact_id = ?;", (subj_val, target_fact_id))
+                try:
+                    cur.execute("UPDATE fact_embeddings SET subject = ? WHERE fact_id = ?;", (subj_val, target_fact_id))
+                except sqlite3.OperationalError:
+                    pass
             conn.commit()
             eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
             if eff_tid:
@@ -370,6 +376,7 @@ def get_discovered_facts(
     thread_id: Optional[str] = None,
     subject: Optional[str] = None,
     include_quotes: bool = True,
+    include_unscoped: bool = False,
 ) -> List[Dict[str, Any]]:
     """Retrieve filtered discovered facts with their linked 1:N quotes."""
     ensure_facts_tables(conn)
@@ -386,7 +393,7 @@ def get_discovered_facts(
         params.append(chat_id)
 
     if subject and str(subject).strip():
-        sql += " AND lower(coalesce(subject, '')) = lower(?)"
+        sql += " AND (lower(coalesce(subject, '')) = lower(?) OR coalesce(subject, '') = '')" if include_unscoped else " AND lower(coalesce(subject, '')) = lower(?)"
         params.append(str(subject).strip())
 
     if sphere_id:

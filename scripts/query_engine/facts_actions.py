@@ -7,6 +7,7 @@ import sqlite3
 from typing import Dict, Any, Optional
 
 from .facts_engine import (
+    ensure_facts_tables,
     record_discovered_fact,
     record_facts_batch,
     get_discovered_facts,
@@ -19,6 +20,37 @@ from .facts_engine import (
     export_chapter_evidence_package,
 )
 from .facts_export import export_facts_by_ids, parse_fact_ids_arg, print_scoped_facts_package
+
+
+def _count_unscoped_facts(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    category: Optional[str] = None,
+    sphere_id: Optional[str] = None,
+    target_agent: Optional[str] = None,
+    thread_id: Optional[str] = None,
+) -> int:
+    """Count unscoped facts (subject='') matching the same filters as get_discovered_facts."""
+    ensure_facts_tables(conn)
+    sql = "SELECT count(*) FROM discovered_facts WHERE chat_id = ? AND coalesce(subject, '') = ''"
+    params: list = [chat_id]
+    if sphere_id:
+        sql += " AND sphere_id = ?"
+        params.append(sphere_id.upper())
+    elif category:
+        canon_cat, _ = normalize_category_and_sphere(category, None)
+        sql += " AND (category = ? OR category LIKE ?)"
+        params.extend([canon_cat, f"%{category}%"])
+    if target_agent:
+        sql += " AND target_agent = ?"
+        params.append(target_agent)
+    if thread_id:
+        sql += " AND thread_id = ?"
+        params.append(thread_id)
+    cur = conn.cursor()
+    cur.execute(sql, params)
+    row = cur.fetchone()
+    return int(row[0]) if row else 0
 
 
 def handle_facts_and_inspection_actions(
@@ -253,20 +285,34 @@ def handle_facts_and_inspection_actions(
             print("[!] Error: Please specify chat using -C <chat_id> for --facts-for-sphere.")
             sys.exit(1)
         canon_cat, canon_sph = normalize_category_and_sphere(args.facts_for_sphere, args.facts_for_sphere)
+        subj = getattr(args, "subject", None)
+        inc_unscoped = getattr(args, "include_unscoped", False)
         conn = sqlite3.connect(args.db)
         facts = get_discovered_facts(
             conn=conn,
             chat_id=resolved_chat_id,
             category=canon_cat if not canon_sph else None,
             sphere_id=canon_sph,
-            subject=getattr(args, "subject", None),
+            subject=subj,
+            include_unscoped=inc_unscoped,
+        )
+        unscoped_cnt = (
+            _count_unscoped_facts(conn, resolved_chat_id, category=canon_cat if not canon_sph else None, sphere_id=canon_sph)
+            if (subj and str(subj).strip() and not inc_unscoped)
+            else 0
         )
         conn.close()
+        lbl = f"Sphere {canon_sph}" if canon_sph else f"Category {canon_cat}"
         if args.json:
-            print(json.dumps({"sphere": canon_sph, "category": canon_cat, "facts": facts}, indent=2, ensure_ascii=False))
+            payload: Dict[str, Any] = {"sphere": canon_sph, "category": canon_cat, "facts": facts}
+            if unscoped_cnt > 0:
+                payload["unscoped_facts_count"] = unscoped_cnt
+                payload["warning"] = f"{unscoped_cnt} unscoped fact(s) (subject='') exist for this filter; pass --include-unscoped to include them."
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            lbl = f"Sphere {canon_sph}" if canon_sph else f"Category {canon_cat}"
             print_discovered_facts(facts, filter_label=lbl)
+            if unscoped_cnt > 0:
+                print(f"[!] Note: {unscoped_cnt} unscoped fact(s) (subject='') exist in {lbl} without --subject; pass --include-unscoped to inspect them.")
         return True
 
     # 6b. Retrieve facts for specific thread: --facts-for-thread <thread_id>
@@ -274,18 +320,33 @@ def handle_facts_and_inspection_actions(
         if not resolved_chat_id:
             print("[!] Error: Please specify chat using -C <chat_id> for --facts-for-thread.")
             sys.exit(1)
+        subj = getattr(args, "subject", None)
+        inc_unscoped = getattr(args, "include_unscoped", False)
         conn = sqlite3.connect(args.db)
         facts = get_discovered_facts(
             conn=conn,
             chat_id=resolved_chat_id,
             thread_id=args.facts_for_thread,
-            subject=getattr(args, "subject", None),
+            subject=subj,
+            include_unscoped=inc_unscoped,
+        )
+        unscoped_cnt = (
+            _count_unscoped_facts(conn, resolved_chat_id, thread_id=args.facts_for_thread)
+            if (subj and str(subj).strip() and not inc_unscoped)
+            else 0
         )
         conn.close()
+        lbl = f"Thread {args.facts_for_thread}"
         if args.json:
-            print(json.dumps({"thread_id": args.facts_for_thread, "facts": facts}, indent=2, ensure_ascii=False))
+            payload = {"thread_id": args.facts_for_thread, "facts": facts}
+            if unscoped_cnt > 0:
+                payload["unscoped_facts_count"] = unscoped_cnt
+                payload["warning"] = f"{unscoped_cnt} unscoped fact(s) (subject='') exist for this filter; pass --include-unscoped to include them."
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            print_discovered_facts(facts, filter_label=f"Thread {args.facts_for_thread}")
+            print_discovered_facts(facts, filter_label=lbl)
+            if unscoped_cnt > 0:
+                print(f"[!] Note: {unscoped_cnt} unscoped fact(s) (subject='') exist in {lbl} without --subject; pass --include-unscoped to inspect them.")
         return True
 
     # 7. View all discovered facts: --facts
@@ -293,21 +354,40 @@ def handle_facts_and_inspection_actions(
         if not resolved_chat_id:
             print("[!] Error: Please specify chat using -C <chat_id> for --facts.")
             sys.exit(1)
+        subj = getattr(args, "subject", None)
+        inc_unscoped = getattr(args, "include_unscoped", False)
+        cat_arg = getattr(args, "category", None)
+        sph_arg = getattr(args, "sphere", None)
+        tgt_arg = getattr(args, "target_agent", None)
+        thr_arg = getattr(args, "fact_thread", None)
         conn = sqlite3.connect(args.db)
         facts = get_discovered_facts(
             conn=conn,
             chat_id=resolved_chat_id,
-            category=getattr(args, "category", None),
-            sphere_id=getattr(args, "sphere", None),
-            target_agent=getattr(args, "target_agent", None),
-            thread_id=getattr(args, "fact_thread", None),
-            subject=getattr(args, "subject", None),
+            category=cat_arg,
+            sphere_id=sph_arg,
+            target_agent=tgt_arg,
+            thread_id=thr_arg,
+            subject=subj,
+            include_unscoped=inc_unscoped,
+        )
+        unscoped_cnt = (
+            _count_unscoped_facts(conn, resolved_chat_id, category=cat_arg, sphere_id=sph_arg, target_agent=tgt_arg, thread_id=thr_arg)
+            if (subj and str(subj).strip() and not inc_unscoped)
+            else 0
         )
         conn.close()
+        lbl = f"Chat {resolved_chat_id}"
         if args.json:
-            print(json.dumps({"facts": facts}, indent=2, ensure_ascii=False))
+            payload = {"facts": facts}
+            if unscoped_cnt > 0:
+                payload["unscoped_facts_count"] = unscoped_cnt
+                payload["warning"] = f"{unscoped_cnt} unscoped fact(s) (subject='') exist for this filter; pass --include-unscoped to include them."
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            print_discovered_facts(facts, filter_label=f"Chat {resolved_chat_id}")
+            print_discovered_facts(facts, filter_label=lbl)
+            if unscoped_cnt > 0:
+                print(f"[!] Note: {unscoped_cnt} unscoped fact(s) (subject='') exist in {lbl} without --subject; pass --include-unscoped to inspect them.")
         return True
 
     # 7b. Export strictly scoped facts by IDs: --export-facts --fact-ids "1,4,12"
