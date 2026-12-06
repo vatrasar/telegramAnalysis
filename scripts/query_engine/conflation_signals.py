@@ -294,3 +294,25 @@ def is_synthetic_dyad_entity(entity: Dict[str, Any]) -> bool:
         or "interlocutor dyad" in role
         or "relationship dyad" in role
     )
+
+
+def _is_chat_subject_role(entity: Dict[str, Any]) -> bool:
+    """Return True if entity's verified role identifies the Chat Subject."""
+    role = (entity.get("verified_role") or "").strip().lower()
+    return role == "subject" or "chat subject" in role
+
+
+def _is_primary_interlocutor_role(entity: Dict[str, Any]) -> bool:
+    """Return True if entity's verified role identifies the Primary Interlocutor (non-dyad)."""
+    if is_synthetic_dyad_entity(entity):
+        return False
+    role = (entity.get("verified_role") or "").strip().lower()
+    return role == "interlocutor" or "primary interlocutor" in role
+
+
+def is_subject_interlocutor_pair(e1: Dict[str, Any], e2: Dict[str, Any]) -> bool:
+    """Return True when one entity is Chat Subject and the other is Primary Interlocutor."""
+    return (
+        (_is_chat_subject_role(e1) and _is_primary_interlocutor_role(e2))
+        or (_is_primary_interlocutor_role(e1) and _is_chat_subject_role(e2))
+    )
