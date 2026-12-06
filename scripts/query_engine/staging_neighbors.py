@@ -1,10 +1,14 @@
 """Deterministic neighbor collision enrichment for staging_entities and registered entity merging."""
 
+import re
 import sqlite3
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .conflation_formatting import ANONYMOUS_ARCHETYPE_TOKENS
 from .conflation_signals import (
+    GENERIC_IGNORE_TOKENS,
     extract_dates,
     extract_message_ids,
     resolve_message_dates_and_threads,
@@ -42,27 +46,81 @@ def _dates_within_window(
     return min_delta
 
 
-def _build_neighbor_reasons(
+def _is_proper_single_name(name: str) -> bool:
+    """Return True if name is a single proper alphabetic token (e.g. 'Mobina', 'Hugo')."""
+    raw = (name or "").strip()
+    if not raw or not re.fullmatch(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{2,}", raw):
+        return False
+    low = raw.lower()
+    return low not in GENERIC_IGNORE_TOKENS and low not in ANONYMOUS_ARCHETYPE_TOKENS
+
+
+def _shared_meaningful_name_tokens(name_a: str, name_b: str) -> List[str]:
+    """Return sorted shared 3+ char alphabetic name tokens excluding generic noise."""
+    tok_re = re.compile(r"\b[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}\b")
+    ta = {w for w in tok_re.findall((name_a or "").lower()) if w not in GENERIC_IGNORE_TOKENS}
+    tb = {w for w in tok_re.findall((name_b or "").lower()) if w not in GENERIC_IGNORE_TOKENS}
+    return sorted(ta & tb)
+
+
+def _eval_neighbor_candidate(
+    name_a: str,
+    circle_a: str,
     anchors_a: Set[int],
     threads_a: Set[str],
     dates_a: List[str],
+    name_b: str,
+    circle_b: str,
     anchors_b: Set[int],
     threads_b: Set[str],
     dates_b: List[str],
+    thread_pending_counts: Counter,
     window_days: int,
-) -> List[str]:
-    """Compute deterministic overlap reasons between two candidate/entity profiles."""
-    reasons: List[str] = []
+    max_thread_cohort: int,
+    is_registered: bool,
+) -> Optional[Tuple[int, List[str]]]:
+    """Evaluate whether candidate B is a meaningful suspected neighbor for A; return (score, reasons) or None."""
+    if {circle_a, circle_b} == {"subject", "interlocutor"}:
+        return None
+
     shared_ids = sorted(anchors_a & anchors_b)
+    shared_name = _shared_meaningful_name_tokens(name_a, name_b)
+    shared_threads = sorted(t for t in (threads_a & threads_b) if t)
+    day_delta = _dates_within_window(dates_a, dates_b, window_days=window_days)
+
+    both_proper = _is_proper_single_name(name_a) and _is_proper_single_name(name_b)
+    focused_threads = [t for t in shared_threads if thread_pending_counts.get(t, 0) <= max_thread_cohort]
+
+    # date_proximity alone NEVER qualifies; shared mega-thread among distinct proper names is skipped
+    qualifies = bool(
+        shared_ids
+        or shared_name
+        or (focused_threads and not both_proper)
+    )
+    if not qualifies:
+        return None
+
+    reasons: List[str] = []
     if shared_ids:
         reasons.append(f"shared_anchor: {', '.join(f'#{m}' for m in shared_ids)}")
-    shared_threads = sorted(t for t in (threads_a & threads_b) if t)
-    if shared_threads:
-        reasons.append(f"same_thread: {', '.join(shared_threads)}")
-    day_delta = _dates_within_window(dates_a, dates_b, window_days=window_days)
+    if shared_name:
+        reasons.append(f"shared_name: {', '.join(shared_name)}")
+    if shared_ids or shared_name:
+        if shared_threads:
+            reasons.append(f"same_thread: {', '.join(shared_threads)}")
+    elif focused_threads:
+        reasons.append(f"same_thread: {', '.join(focused_threads)}")
     if day_delta is not None:
         reasons.append(f"date_proximity: +/-{day_delta}d")
-    return reasons
+
+    score = (
+        100 * len(shared_ids)
+        + 50 * len(shared_name)
+        + 20 * len(focused_threads if not (shared_ids or shared_name) else shared_threads)
+        + ((10 - day_delta) if day_delta is not None else 0)
+        + (5 if is_registered else 0)
+    )
+    return score, reasons
 
 
 def enrich_pending_entities(
@@ -70,8 +128,10 @@ def enrich_pending_entities(
     chat_id: str,
     pending: List[Dict[str, Any]],
     date_window_days: int = 2,
+    max_neighbors: int = 5,
+    max_thread_cohort: int = 5,
 ) -> List[Dict[str, Any]]:
-    """Attach extracted_anchors, date_range, and suspected_neighbors to pending staging rows."""
+    """Attach extracted_anchors, date_range, and top-K qualifying suspected_neighbors to pending rows."""
     if not pending:
         return pending
 
@@ -110,39 +170,56 @@ def enrich_pending_entities(
     p_profiles = [finalize_profile(*item) for item in pending_raw]
     r_profiles = [finalize_profile(*item) for item in reg_raw]
 
+    thread_pending_counts: Counter = Counter()
+    for _, tids, _ in p_profiles:
+        for tid in tids:
+            thread_pending_counts[tid] += 1
+
     for idx, p in enumerate(pending):
         mids_a, tids_a, dates_a = p_profiles[idx]
-        neighbors: List[Dict[str, Any]] = []
+        c_a = (p.get("proposed_circle") or "unknown").strip().lower()
+        scored_neighbors: List[Tuple[int, str, str, Dict[str, Any]]] = []
 
         for jdx, other_p in enumerate(pending):
             if idx == jdx:
                 continue
-            reasons = _build_neighbor_reasons(
-                mids_a, tids_a, dates_a, *p_profiles[jdx], window_days=date_window_days
+            c_b = (other_p.get("proposed_circle") or "unknown").strip().lower()
+            ev = _eval_neighbor_candidate(
+                p["proposed_name"], c_a, mids_a, tids_a, dates_a,
+                other_p["proposed_name"], c_b, *p_profiles[jdx],
+                thread_pending_counts, date_window_days, max_thread_cohort, is_registered=False,
             )
-            if reasons:
-                neighbors.append({
+            if ev:
+                score, reasons = ev
+                scored_neighbors.append((score, "pending", other_p["proposed_name"], {
                     "kind": "pending",
                     "ref": f"staging #{other_p['staging_id']}",
                     "name": other_p["proposed_name"],
                     "reasons": reasons,
-                })
+                }))
 
         for rdx, reg_e in enumerate(registered):
-            reasons = _build_neighbor_reasons(
-                mids_a, tids_a, dates_a, *r_profiles[rdx], window_days=date_window_days
+            c_b = (reg_e.get("social_circle") or "unknown").strip().lower()
+            ev = _eval_neighbor_candidate(
+                p["proposed_name"], c_a, mids_a, tids_a, dates_a,
+                reg_e["name_or_alias"], c_b, *r_profiles[rdx],
+                thread_pending_counts, date_window_days, max_thread_cohort, is_registered=True,
             )
-            if reasons:
-                neighbors.append({
+            if ev:
+                score, reasons = ev
+                scored_neighbors.append((score, "registered", reg_e["name_or_alias"], {
                     "kind": "registered",
                     "ref": reg_e["entity_id"],
                     "name": reg_e["name_or_alias"],
                     "reasons": reasons,
-                })
+                }))
 
+        scored_neighbors.sort(key=lambda item: (-item[0], item[1], item[2].lower()))
+        kept = [item[3] for item in scored_neighbors[:max_neighbors]]
         p["extracted_anchors"] = sorted(mids_a)
         p["date_range"] = {"min": dates_a[0], "max": dates_a[-1]} if dates_a else None
-        p["suspected_neighbors"] = neighbors
+        p["suspected_neighbors"] = kept
+        p["suspected_neighbors_omitted"] = max(0, len(scored_neighbors) - len(kept))
 
     return pending
 

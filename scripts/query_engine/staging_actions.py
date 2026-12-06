@@ -13,7 +13,7 @@ from .staging_entities import (
     reject_staging_entity,
     record_distinct_pair,
 )
-from .staging_batch import resolve_entities_batch
+from .staging_batch import resolve_entities_batch, consolidate_pending_duplicates
 from .staging_neighbors import merge_registered_entity
 
 
@@ -33,6 +33,7 @@ def handle_staging_cli_actions(
         getattr(args, "reject_entity", None) is not None,
         getattr(args, "record_distinct_pair", None),
         getattr(args, "resolve_entities_batch", None),
+        getattr(args, "consolidate_pending_duplicates", False),
     ])
     if not has_staging_flag:
         return False
@@ -100,13 +101,18 @@ def handle_staging_cli_actions(
                 c_str = f" | Circle: {p['proposed_circle']}" if p.get("proposed_circle") and p["proposed_circle"] != "unknown" else ""
                 print(f"  [#{p['staging_id']}] {p['proposed_name']} | Role: {p['proposed_role'] or 'N/A'}{c_str}{t_str}{d_str}")
                 if p.get("extracted_anchors"):
-                    print(f"      Extracted #IDs: {', '.join(f'#{m}' for m in p['extracted_anchors'])}")
+                    notes_anc_blob = f"{p.get('context_notes') or ''} {p.get('anchors') or ''}"
+                    missing_ids = [m for m in p["extracted_anchors"] if f"#{m}" not in notes_anc_blob]
+                    if missing_ids:
+                        print(f"      Extracted #IDs: {', '.join(f'#{m}' for m in missing_ids)}")
                 if p['context_notes']:
                     print(f"      Notes: {p['context_notes']}")
                 if p['anchors']:
                     print(f"      Anchors: {p['anchors']}")
                 for nb in p.get("suspected_neighbors", []):
                     print(f"      ⚠️ Suspected Neighbor ({nb['kind']}): {nb['name']} ({nb['ref']}) -> {', '.join(nb['reasons'])}")
+                if p.get("suspected_neighbors_omitted", 0) > 0:
+                    print(f"      (+{p['suspected_neighbors_omitted']} lower-priority neighbor(s) omitted)")
             print("=" * 80 + "\n")
         return True
 
@@ -189,6 +195,17 @@ def handle_staging_cli_actions(
                 print(f"[!] Error: {res['error']}")
             else:
                 print(f"[✓] {res.get('resolution')}")
+        return True
+
+    if getattr(args, "consolidate_pending_duplicates", False):
+        res = consolidate_pending_duplicates(args.db, resolved_chat_id)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"[✓] Consolidated {res['duplicates_merged']} exact-name duplicate(s) "
+                f"across {res['groups_collapsed']} group(s); {res['remaining_pending']} pending left."
+            )
         return True
 
     if getattr(args, "resolve_entities_batch", None):

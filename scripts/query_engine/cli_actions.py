@@ -265,9 +265,12 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
                     for dc in res.get("drilled_down_clusters", []):
                         print(f"      • Drilled-Down '{dc['title']}' ({dc['member_count']} members): {dc['pairs_resolved']} distinct, {dc['pairs_flagged']} flagged ({dc['cohort_reason']})")
                 if res.get("resolved_isolated_pairs"):
+                    iso_list = res["resolved_isolated_pairs"]
                     print(f"    Resolved Isolated Pairs: {res.get('resolved_isolated_pairs_count')}")
-                    for ip in res.get("resolved_isolated_pairs", []):
+                    for ip in iso_list[:10]:
                         print(f"      • '{ip['entity_1']}' vs '{ip['entity_2']}': {ip['reason']}")
+                    if len(iso_list) > 10:
+                        print(f"      ... and {len(iso_list) - 10} more distinct isolated pair(s)")
                 if res.get("flagged_merges"):
                     print(f"    🔍 Flagged for Subagent Investigation ({len(res['flagged_merges'])} genuine ambiguity cases):")
                     for fm in res.get("flagged_merges", []):

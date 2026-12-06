@@ -32,7 +32,7 @@ tools: [read_file, run_command]
    python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
    python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
-2. Resolve every pending proposal in batches `<= 10` (no blind bulk approval; use single `--approve-entity`/`--merge-entity`/`--reject-entity` if 1–2 items):
+2. Resolve clear pending proposals (no blind bulk approval; use single `--approve-entity`/`--merge-entity`/`--reject-entity` if 1–2 items, inline JSON for `<= 10`, or write a compact JSON array file up to `200` items and pass `--resolve-entities-batch /tmp/reconcile_batch.json`; omit `canonical_name`/`role` when unchanged from staging to minimize output tokens):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
      {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>", "circle": "subject|interlocutor|mutual"},
@@ -48,6 +48,7 @@ tools: [read_file, run_command]
    - If a `HIGH_RISK` pair genuinely requires raw thread disambiguation, leave it in `disambiguation_needed` in your return payload so the workflow dispatches `entity-investigator`.
    - In `post_phase_b_dedup` mode (resolving `suspected_duplicates` from `entity-deep-profiler`): merge confirmed duplicate registered entities via `python3 .agents/scripts/query_chat.py -C <chat_id> --merge-registered-entity "<Source>" --into-entity "<Target>" --reason "<evidence>"`, or record distinct pair if refuted.
 4. Build Phase B profiling queue:
-   - Full Stage 2 mode: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue`
+   - Full Stage 2 Pass 1: **SKIP `--entity-profile-queue`** whenever `disambiguation_needed` is non-empty (return `qualified_entities: []` immediately so `Finalize` runs `--entity-profile-queue` ONCE after disambiguation workers finish).
+   - Full Stage 2 (when `disambiguation_needed` is empty) or Finalize: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue` (incremental SQLite cache; compact 1-line-per-entity stdout).
    - Late-Discovery Mode (Stage 5): run `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.
 5. Apply `PHASE-B-SALIENCE-GATE` and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `qualified_entities`).

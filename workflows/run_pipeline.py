@@ -735,12 +735,28 @@ if MODE != "atena":
     phase("👥 Stage 2 · Entity Discovery, Reconciliation & Profiling")
 
     async def run_entity_reconciliation(mode: str = "stage2") -> Dict[str, Any]:
+        if db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,)) > 1:
+            cons = run_cli(
+                ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--consolidate-pending-duplicates", "--json"],
+                check=False,
+            )
+            if cons.returncode == 0 and cons.stdout.strip():
+                try:
+                    cobj = json.loads(cons.stdout[cons.stdout.index("{"):])
+                    if cobj.get("duplicates_merged", 0) > 0:
+                        log(
+                            f"♻️ Auto-consolidated {cobj['duplicates_merged']} exact-name staging duplicate(s) "
+                            f"across {cobj.get('groups_collapsed', 0)} group(s) ({cobj.get('remaining_pending', 0)} pending left)"
+                        )
+                except (ValueError, KeyError):
+                    pass
+
         prompt = (
             f"Execute Entity Reconciliation in `{mode}` mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            "1. Inspect `--pending-entities` and `--entities`, resolve all pending staging items via `--resolve-entities-batch` (set `\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"` on approvals; `interlocutor`-only third parties stay in `chat_entities` for anti-hallucination grounding only).\n"
+            "1. Inspect `--pending-entities` and `--entities`. Resolve pending staging items via `--resolve-entities-batch` (set `\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"` on approvals; `interlocutor`-only third parties stay in `chat_entities` for anti-hallucination grounding only). If >10 items remain, write a compact JSON array file (omit `canonical_name`/`role` when unchanged from staging) and pass `--resolve-entities-batch /tmp/reconcile_batch.json` (up to 200 items/file).\n"
             "2. Run `--conflation-audit` and clear HIGH_RISK collisions (`--auto-triage-conflation` or `--record-distinct-pair`).\n"
-            "3. Run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery).\n"
-            "4. Apply PHASE-B-SALIENCE-GATE and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
+            "3. CRITICAL GATE: If ANY pairs require raw-thread disambiguation (`disambiguation_needed` non-empty), SKIP `--entity-profile-queue` in this pass and return `disambiguation_needed` with `qualified_entities: []` immediately so `Finalize` runs `--entity-profile-queue` ONCE after disambiguation workers finish.\n"
+            "4. Otherwise (no `disambiguation_needed`), run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery), apply PHASE-B-SALIENCE-GATE, and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
         )
         rec = await tracked_agent(mode, prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
         if rec.get("disambiguation_needed"):
@@ -755,7 +771,12 @@ if MODE != "atena":
             await run_batched(rec["disambiguation_needed"], make_disambig)
             rec = await tracked_agent(
                 mode,
-                f"Finalize conflation audit & Phase B `qualified_entities` for chat `{CHAT_ID}` after disambiguation scans.",
+                (
+                    f"Finalize conflation audit & Phase B `qualified_entities` for chat `{CHAT_ID}` after disambiguation scans.\n"
+                    "1. Resolve any remaining `--pending-entities` from disambiguation.\n"
+                    "2. Run `--conflation-audit` / `--auto-triage-conflation` until High Risk Unresolved = 0.\n"
+                    "3. Run `--entity-profile-queue` ONCE (incremental SQLite cache reuses any prior scan), apply PHASE-B-SALIENCE-GATE, and return `qualified_entities`."
+                ),
                 RECONCILER_SCHEMA,
                 role=f"Entity Reconciler Finalize ({mode})",
                 type_name="entity-reconciler",

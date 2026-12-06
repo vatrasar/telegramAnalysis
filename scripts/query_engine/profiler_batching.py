@@ -79,6 +79,54 @@ def load_entity_profile_queue_cache(
         return None
 
 
+def split_cached_queue_entities(
+    cached_queue: Optional[Dict[str, Any]],
+    current_rows: List[Tuple[Any, ...]],
+    min_salience: float,
+    profile_contexts: Dict[str, Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[Tuple[Any, ...]]]:
+    """Partition current_rows into (reused_cached_items, missing_rows_to_scan)."""
+    if (
+        not cached_queue
+        or not isinstance(cached_queue.get("queue"), list)
+        or abs(float(cached_queue.get("min_salience_threshold", -1.0)) - float(min_salience)) > 1e-6
+    ):
+        return [], list(current_rows)
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    by_name: Dict[str, Dict[str, Any]] = {}
+    for it in cached_queue["queue"]:
+        if not isinstance(it, dict):
+            continue
+        eid_k = str(it.get("entity_id") or "").strip().lower()
+        name_k = str(it.get("name") or "").strip().lower()
+        if eid_k:
+            by_id[eid_k] = it
+        if name_k:
+            by_name[name_k] = it
+
+    reused: List[Dict[str, Any]] = []
+    missing: List[Tuple[Any, ...]] = []
+    for row in current_rows:
+        entity_id, name, role, _notes, circle = row
+        hit = by_id.get(str(entity_id or "").strip().lower()) or by_name.get(str(name or "").strip().lower())
+        if hit is not None:
+            tids = list(dict.fromkeys(hit.get("salient_thread_ids") or []))
+            reused.append({
+                "entity_id": entity_id,
+                "name": name,
+                "role": role or "unknown",
+                "circle": (circle or "subject").strip().lower(),
+                "salient_count": len(tids),
+                "salient_thread_ids": tids,
+                "aliases": list(hit.get("aliases") or []),
+                "negative_boundaries": profile_contexts[name]["boundaries"],
+            })
+        else:
+            missing.append(row)
+    return reused, missing
+
+
 def _overlap_coeff(a: Set[str], b: Set[str]) -> float:
     if not a or not b:
         return 0.0
