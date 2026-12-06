@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 PIPELINE_START = time.monotonic()
 MAX_CONCURRENCY = 6
@@ -28,6 +28,31 @@ RESUME: bool = bool(args.get("resume", True))
 START_STAGE: int = int(args.get("start_stage", 0) or 0)
 if not 0 <= START_STAGE <= 6:
     raise ValueError(f"Invalid start_stage '{START_STAGE}'. Expected 0..6.")
+STAGE2_SUBSTAGES = (
+    "2a_triage",
+    "2a_wave1",
+    "2a_reconcile",
+    "2b_dyad",
+    "2b_profilers",
+    "2b_dedup",
+    "2_gate1",
+)
+VALID_SUBSTAGES = (
+    *STAGE2_SUBSTAGES,
+    "3_spheres",
+    "4a_triage",
+    "4b_forensic",
+    "4c_curate",
+    "5_gates",
+    "6_chapters",
+    "6_matrix",
+    "6_assemble",
+)
+START_SUBSTAGE: str = str(args.get("start_substage", "") or "").strip().lower()
+if START_SUBSTAGE and START_SUBSTAGE not in VALID_SUBSTAGES:
+    raise ValueError(f"Invalid start_substage '{START_SUBSTAGE}'. Expected one of: {', '.join(VALID_SUBSTAGES)}.")
+if START_SUBSTAGE:
+    START_STAGE = max(START_STAGE, int(START_SUBSTAGE[0]))
 RUN_ID: str = str(args.get("run_id") or time.strftime("run_%Y%m%d_%H%M%S"))
 
 STR, INT, BOOL = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
@@ -237,11 +262,28 @@ async def tracked_agent(
     *,
     role: str,
     type_name: str,
+    max_finish_retries: int = 1,
 ) -> Dict[str, Any]:
-    """Run a single-turn subagent and persist any dev_feedback items into SQLite."""
-    res = await agent(with_feedback_prompt(prompt), with_feedback_schema(schema), role=role, type_name=type_name)
-    record_agent_feedback(stage, role, res)
-    return res
+    """Run a single-turn subagent, auto-retrying once if it ends without calling `finish`."""
+    attempt_prompt = prompt
+    for attempt in range(max_finish_retries + 1):
+        try:
+            res = await agent(with_feedback_prompt(attempt_prompt), with_feedback_schema(schema), role=role, type_name=type_name)
+            record_agent_feedback(stage, role, res)
+            return res
+        except Exception as exc:
+            if attempt < max_finish_retries and "without calling finish" in str(exc).lower():
+                _log = globals().get("log")
+                if callable(_log):
+                    _log(f"⚠️ `{role}` ended without calling `finish` — retrying once ({attempt + 2}/{max_finish_retries + 1})...")
+                attempt_prompt = (
+                    "[RECOVERY RETRY — previous attempt ended without calling `finish`]\n"
+                    "First inspect SQLite/filesystem for work already persisted by the previous attempt; do NOT redo completed writes. "
+                    "Complete any remaining items and MUST call `finish` with the required JSON schema.\n\n"
+                    + prompt
+                )
+                continue
+            raise
 
 
 def db_count(table: str, where: str = "", params: Tuple[Any, ...] = ()) -> int:
@@ -250,6 +292,269 @@ def db_count(table: str, where: str = "", params: Tuple[Any, ...] = ()) -> int:
         return db_query(q, params)[0][0]
     except sqlite3.OperationalError:
         return 0
+
+
+def ensure_checkpoints_table(conn: Optional[sqlite3.Connection] = None) -> None:
+    """Create `pipeline_checkpoints` table if it does not already exist."""
+    own = conn is None
+    c = conn or sqlite3.connect(str(DB_PATH), timeout=15.0)
+    try:
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pipeline_checkpoints (
+                chat_id TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                substage TEXT NOT NULL,
+                status TEXT NOT NULL,
+                payload_json TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (chat_id, subject, substage)
+            );
+            """
+        )
+        if own:
+            c.commit()
+    finally:
+        if own:
+            c.close()
+
+
+def save_checkpoint(
+    chat_id: str,
+    subject: str,
+    substage: str,
+    payload: Any = None,
+    status: str = "done",
+) -> None:
+    """Upsert a sub-stage checkpoint with optional JSON payload into SQLite."""
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    payload_str = json.dumps(payload, ensure_ascii=False) if payload is not None else None
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0)
+    try:
+        ensure_checkpoints_table(conn)
+        conn.execute(
+            """
+            INSERT INTO pipeline_checkpoints (chat_id, subject, substage, status, payload_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id, subject, substage) DO UPDATE SET
+                status = excluded.status,
+                payload_json = COALESCE(excluded.payload_json, pipeline_checkpoints.payload_json),
+                updated_at = excluded.updated_at;
+            """,
+            (chat_id, subject, substage, status, payload_str, now_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_checkpoint(chat_id: str, subject: str, substage: str) -> Optional[Dict[str, Any]]:
+    """Fetch a single sub-stage checkpoint, returning None if absent."""
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0)
+    try:
+        row = conn.execute(
+            "SELECT status, payload_json, updated_at FROM pipeline_checkpoints "
+            "WHERE chat_id = ? AND subject = ? AND substage = ?;",
+            (chat_id, subject, substage),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    if not row:
+        return None
+    payload = None
+    if row[1]:
+        try:
+            payload = json.loads(row[1])
+        except ValueError:
+            payload = None
+    return {"status": row[0], "payload": payload, "updated_at": row[2]}
+
+
+def is_checkpoint_done(chat_id: str, subject: str, substage: str) -> bool:
+    """Return True when RESUME is enabled and the checkpoint is marked `done`."""
+    if not RESUME:
+        return False
+    cp = get_checkpoint(chat_id, subject, substage)
+    return bool(cp and cp.get("status") == "done")
+
+
+def list_checkpoints(chat_id: str, subject: str) -> Dict[str, str]:
+    """Return `{substage: status}` for `(chat_id, subject)`."""
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0)
+    try:
+        rows = conn.execute(
+            "SELECT substage, status FROM pipeline_checkpoints WHERE chat_id = ? AND subject = ?;",
+            (chat_id, subject),
+        ).fetchall()
+        return {str(r[0]): str(r[1]) for r in rows}
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        conn.close()
+
+
+def substage_at_or_after(start_substage: str, target: str, order: Tuple[str, ...]) -> bool:
+    """Return True if `target` should run given `start_substage` within `order`."""
+    if not start_substage or start_substage not in order or target not in order:
+        return True
+    return order.index(target) >= order.index(start_substage)
+
+
+def plan_stage2_resume(
+    *,
+    resume: bool,
+    start_stage: int,
+    start_substage: str,
+    gate1_passed: bool,
+    high_risk_cnt: int,
+    checkpoints: Dict[str, str],
+    staging_total: int,
+    staging_pending: int,
+    entities_cnt: int,
+    has_dyad: bool,
+    profiled_entities_cnt: int,
+    life_spheres_cnt: int,
+) -> Dict[str, Any]:
+    """Compute granular Stage 2 sub-stage execution plan from checkpoints and DB state."""
+    def _res(
+        *,
+        skip_stage2: bool = False,
+        run_2a_triage: bool = False,
+        run_2a_wave1: bool = False,
+        resume_wave1_partial: bool = False,
+        run_2a_reconcile: bool = False,
+        run_2b_dyad: bool = False,
+        run_2b_profilers: bool = False,
+        run_2b_dedup: bool = False,
+        run_2_gate1: bool = False,
+        reason: str = "",
+    ) -> Dict[str, Any]:
+        return {
+            "skip_stage2": skip_stage2,
+            "run_2a_triage": run_2a_triage,
+            "run_2a_wave1": run_2a_wave1,
+            "resume_wave1_partial": resume_wave1_partial,
+            "run_2a_reconcile": run_2a_reconcile,
+            "run_2b_dyad": run_2b_dyad,
+            "run_2b_profilers": run_2b_profilers,
+            "run_2b_dedup": run_2b_dedup,
+            "run_2_gate1": run_2_gate1,
+            "reason": reason,
+        }
+
+    if resume and start_stage > 2:
+        return _res(skip_stage2=True, reason=f"start_stage={start_stage}")
+
+    if not resume:
+        return _res(
+            run_2a_triage=True,
+            run_2a_wave1=True,
+            run_2a_reconcile=True,
+            run_2b_dyad=True,
+            run_2b_profilers=True,
+            run_2b_dedup=True,
+            run_2_gate1=True,
+            reason="resume=False",
+        )
+
+    explicit = start_substage if start_substage in STAGE2_SUBSTAGES else ""
+
+    if not explicit:
+        if entities_cnt > 0 and gate1_passed:
+            return _res(skip_stage2=True, reason="Gate #1 PASSED")
+        if entities_cnt > 0 and life_spheres_cnt > 0 and high_risk_cnt == 0:
+            return _res(skip_stage2=True, reason="Stage 3+ active; late-staged entities deferred to Stage 5")
+        if entities_cnt > 0 and life_spheres_cnt > 0 and high_risk_cnt > 0:
+            return _res(run_2_gate1=True, reason=f"{high_risk_cnt} HIGH_RISK collision(s) remain")
+
+    wave1_cp = checkpoints.get("2a_wave1", "")
+    wave1_partial = (wave1_cp == "in_progress") and substage_at_or_after(explicit, "2a_wave1", STAGE2_SUBSTAGES)
+    wave1_db_done = (wave1_cp == "") and (staging_total > 0 or entities_cnt > 0)
+    wave2_db_done = (
+        (checkpoints.get("2b_profilers", "") == "")
+        and entities_cnt > 0
+        and staging_pending == 0
+        and has_dyad
+        and profiled_entities_cnt > 0
+    )
+
+    if not substage_at_or_after(explicit, "2a_wave1", STAGE2_SUBSTAGES):
+        run_2a_wave1 = False
+    elif explicit in ("2a_triage", "2a_wave1"):
+        run_2a_wave1 = True
+    elif wave1_cp == "done" or wave1_db_done:
+        run_2a_wave1 = False
+    else:
+        run_2a_wave1 = True
+
+    run_2a_triage = (
+        run_2a_wave1
+        and not wave1_partial
+        and substage_at_or_after(explicit, "2a_triage", STAGE2_SUBSTAGES)
+        and (explicit == "2a_triage" or checkpoints.get("2a_triage") != "done")
+    )
+
+    if not substage_at_or_after(explicit, "2a_reconcile", STAGE2_SUBSTAGES):
+        run_2a_reconcile = False
+    elif explicit == "2a_reconcile":
+        run_2a_reconcile = True
+    elif wave2_db_done:
+        run_2a_reconcile = False
+    elif checkpoints.get("2a_reconcile") == "done" and staging_pending == 0 and high_risk_cnt == 0:
+        run_2a_reconcile = False
+    else:
+        run_2a_reconcile = True
+
+    if not substage_at_or_after(explicit, "2b_dyad", STAGE2_SUBSTAGES):
+        run_2b_dyad = False
+    elif explicit == "2b_dyad":
+        run_2b_dyad = True
+    elif checkpoints.get("2b_dyad") == "done" or has_dyad:
+        run_2b_dyad = False
+    else:
+        run_2b_dyad = True
+
+    if not substage_at_or_after(explicit, "2b_profilers", STAGE2_SUBSTAGES):
+        run_2b_profilers = False
+    elif explicit == "2b_profilers":
+        run_2b_profilers = True
+    elif checkpoints.get("2b_profilers") == "done" or wave2_db_done:
+        run_2b_profilers = False
+    else:
+        run_2b_profilers = True
+
+    run_2b_dedup = (
+        substage_at_or_after(explicit, "2b_dedup", STAGE2_SUBSTAGES)
+        and (explicit == "2b_dedup" or checkpoints.get("2b_dedup") != "done")
+    )
+    run_2_gate1 = True
+
+    skipped = [
+        name
+        for name, flag in (
+            ("2a_triage", run_2a_triage),
+            ("2a_wave1", run_2a_wave1),
+            ("2a_reconcile", run_2a_reconcile),
+            ("2b_dyad", run_2b_dyad),
+            ("2b_profilers", run_2b_profilers),
+        )
+        if not flag
+    ]
+    reason = f"explicit={explicit}" if explicit else (f"resuming (skipped {', '.join(skipped)})" if skipped else "fresh Stage 2")
+    return _res(
+        skip_stage2=False,
+        run_2a_triage=run_2a_triage,
+        run_2a_wave1=run_2a_wave1,
+        resume_wave1_partial=wave1_partial,
+        run_2a_reconcile=run_2a_reconcile,
+        run_2b_dyad=run_2b_dyad,
+        run_2b_profilers=run_2b_profilers,
+        run_2b_dedup=run_2b_dedup,
+        run_2_gate1=run_2_gate1,
+        reason=reason,
+    )
 
 
 # =============================================================================
@@ -417,93 +722,191 @@ if MODE != "atena":
         )
         return tracked_agent("stage2", prompt, PROFILER_RECEIPT_SCHEMA, role=f"Entity Deep Profiler - {bname}", type_name="entity-deep-profiler")
 
-    skip_stage2 = False
-    reconcile_only_stage2 = False
-    if RESUME and START_STAGE > 2:
-        skip_stage2 = True
-        log(f"▸ Stage 2 skipped (start_stage={START_STAGE}) [{fmt_time(t_s)}]")
-    elif RESUME and db_count("chat_entities", "chat_id = ?", (CHAT_ID,)) > 0:
+    entities_cnt = db_count("chat_entities", "chat_id = ?", (CHAT_ID,))
+    staging_total = db_count("staging_entities", "chat_id = ?", (CHAT_ID,))
+    staging_pending = db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
+    has_dyad = db_count("chat_entities", "chat_id = ? AND lower(canonical_name) = 'interlocutor_dyad'", (CHAT_ID,)) > 0
+    profiled_entities_cnt = db_count("chat_entities", "chat_id = ? AND length(coalesce(notes, '')) > 40", (CHAT_ID,))
+    life_spheres_cnt = db_count("life_spheres_checklist", "chat_id = ?", (SCOPED_CHAT_ID,))
+
+    gate1_passed = False
+    high_risk_cnt = 0
+    if RESUME and entities_cnt > 0:
         gate1_pre = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
-        if gate1_pre.returncode == 0:
-            skip_stage2 = True
-            log(f"✅ Stage 2 already complete (Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities) — skipping [{fmt_time(t_s)}]")
-        elif db_count("life_spheres_checklist", "chat_id = ?", (SCOPED_CHAT_ID,)) > 0:
+        gate1_passed = gate1_pre.returncode == 0
+        if not gate1_passed:
             ca_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--conflation-audit", "--json"], check=False)
-            high_risk_cnt = 0
             if ca_res.returncode == 0 and ca_res.stdout.strip():
                 try:
                     ca_obj = json.loads(ca_res.stdout[ca_res.stdout.index("{"):])
                     high_risk_cnt = sum(1 for p in ca_obj.get("collision_pairs", []) if p.get("risk_level") == "HIGH_RISK")
                 except (ValueError, KeyError):
                     high_risk_cnt = 1
-            if high_risk_cnt == 0:
-                skip_stage2 = True
-                log(f"✅ Stage 2 already complete (Stage 3+ active; late-staged entities deferred to Stage 5) — skipping [{fmt_time(t_s)}]")
-            else:
-                reconcile_only_stage2 = True
-                log(f"⚠️ Stage 2 entities exist but {high_risk_cnt} HIGH_RISK collision(s) remain — running reconciler retry only...")
 
-    if not skip_stage2 and not reconcile_only_stage2:
-        log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
-        run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
-        cl_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "50", "--json"], check=False)
-        clusters: List[Dict[str, Any]] = []
-        high_risks: List[Any] = []
-        if cl_res.returncode == 0 and cl_res.stdout.strip():
-            try:
-                parsed = json.loads(cl_res.stdout[cl_res.stdout.index("{"):])
-                clusters = parsed.get("clusters", [])
-                high_risks = parsed.get("high_conflation_risks", [])
-            except (ValueError, KeyError):
-                log("⚠️ Could not parse `--suggest-clusters` JSON; continuing with 0 clusters")
+    cp_map = list_checkpoints(CHAT_ID, "") if RESUME else {}
+    s2_plan = plan_stage2_resume(
+        resume=RESUME,
+        start_stage=START_STAGE,
+        start_substage=START_SUBSTAGE,
+        gate1_passed=gate1_passed,
+        high_risk_cnt=high_risk_cnt,
+        checkpoints=cp_map,
+        staging_total=staging_total,
+        staging_pending=staging_pending,
+        entities_cnt=entities_cnt,
+        has_dyad=has_dyad,
+        profiled_entities_cnt=profiled_entities_cnt,
+        life_spheres_cnt=life_spheres_cnt,
+    )
 
-        if clusters:
-            cnames = [c.get("cluster_name") or c.get("name") or str(c.get("cluster_id", "?")) for c in clusters]
-            log(f"▸ Wave 1: dispatching {len(clusters)} entity investigator(s) [{', '.join(cnames[:6])}{'...' if len(cnames) > 6 else ''}] · conflation alerts: {len(high_risks)}")
-            def make_inv_agent(cl: Dict[str, Any]):
-                cname = cl.get("cluster_name") or cl.get("name") or str(cl.get("cluster_id", "cluster"))
-                prompt = (
-                    f"Investigate entity cluster `{cname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-                    f"CLUSTER DATA:\n{json.dumps(cl, ensure_ascii=False, indent=1)}\n"
-                    f"HIGH CONFLATION RISKS:\n{json.dumps(high_risks, ensure_ascii=False)}\n"
-                    "Use ONLY assigned canonical thread IDs (`-ts <tids> --mentions ...`). "
-                    "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch`, "
-                    "record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch`). "
-                    "Return compact JSON receipt."
+    if s2_plan["skip_stage2"]:
+        log(f"✅ Stage 2 skipped ({s2_plan['reason']} · {entities_cnt} entities) [{fmt_time(t_s)}]")
+    else:
+        if s2_plan["reason"] != "fresh Stage 2":
+            log(f"▸ Stage 2 resume plan: {s2_plan['reason']}")
+
+        if s2_plan["run_2a_triage"]:
+            log("▸ Screening raw candidates via System-1 (`--triage-candidates-system1`)...")
+            run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--triage-candidates-system1"])
+            save_checkpoint(CHAT_ID, "", "2a_triage")
+
+        if s2_plan["run_2a_wave1"]:
+            clusters: List[Dict[str, Any]] = []
+            high_risks: List[Any] = []
+            loaded_partial = False
+            if s2_plan["resume_wave1_partial"]:
+                cp_w1 = get_checkpoint(CHAT_ID, "", "2a_wave1")
+                if cp_w1 and isinstance(cp_w1.get("payload"), dict):
+                    clusters = cp_w1["payload"].get("clusters", [])
+                    high_risks = cp_w1["payload"].get("high_risks", [])
+                    loaded_partial = True
+
+            if not loaded_partial:
+                cl_res = run_cli(
+                    ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--suggest-clusters", "--cluster-size", "15", "--max-cluster-threads", "50", "--json"],
+                    check=False,
                 )
-                return tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
+                if cl_res.returncode == 0 and cl_res.stdout.strip():
+                    try:
+                        parsed = json.loads(cl_res.stdout[cl_res.stdout.index("{"):])
+                        clusters = parsed.get("clusters", [])
+                        high_risks = parsed.get("high_conflation_risks", [])
+                    except (ValueError, KeyError):
+                        log("⚠️ Could not parse `--suggest-clusters` JSON; continuing with 0 clusters")
+                save_checkpoint(CHAT_ID, "", "2a_wave1", payload={"clusters": clusters, "high_risks": high_risks}, status="in_progress")
 
-            await run_batched(clusters, make_inv_agent)
-            log(f"▸ Wave 1 done · pending in staging: {db_count('staging_entities', 'chat_id = ? AND status = ?', (CHAT_ID, 'pending'))}")
+            def _cluster_name(cl: Dict[str, Any]) -> str:
+                return str(cl.get("cluster_name") or cl.get("name") or cl.get("cluster_id", "cluster"))
+
+            pending_clusters = (
+                [c for c in clusters if not is_checkpoint_done(CHAT_ID, "", f"2a_cluster:{_cluster_name(c)}")]
+                if RESUME and s2_plan["resume_wave1_partial"]
+                else clusters
+            )
+            if RESUME and s2_plan["resume_wave1_partial"] and len(pending_clusters) < len(clusters):
+                log(f"▸ Wave 1 partial resume: {len(clusters) - len(pending_clusters)}/{len(clusters)} cluster(s) already done")
+
+            if pending_clusters:
+                cnames = [_cluster_name(c) for c in pending_clusters]
+                log(f"▸ Wave 1: dispatching {len(pending_clusters)} entity investigator(s) [{', '.join(cnames[:6])}{'...' if len(cnames) > 6 else ''}] · conflation alerts: {len(high_risks)}")
+
+                async def make_inv_agent(cl: Dict[str, Any]):
+                    cname = _cluster_name(cl)
+                    prompt = (
+                        f"Investigate entity cluster `{cname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+                        f"CLUSTER DATA:\n{json.dumps(cl, ensure_ascii=False, indent=1)}\n"
+                        f"HIGH CONFLATION RISKS:\n{json.dumps(high_risks, ensure_ascii=False)}\n"
+                        "Use ONLY assigned canonical thread IDs (`-ts <tids> --mentions ...`). "
+                        "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch`, "
+                        "record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch`). "
+                        "Return compact JSON receipt."
+                    )
+                    res = await tracked_agent("stage2", prompt, RECEIPT_SCHEMA, role=f"Entity Investigator - {cname}", type_name="entity-investigator")
+                    save_checkpoint(CHAT_ID, "", f"2a_cluster:{cname}")
+                    return res
+
+                await run_batched(pending_clusters, make_inv_agent)
+                log(f"▸ Wave 1 done · pending in staging: {db_count('staging_entities', 'chat_id = ? AND status = ?', (CHAT_ID, 'pending'))}")
+            else:
+                log("▸ Wave 1: 0 candidate clusters remaining")
+            save_checkpoint(CHAT_ID, "", "2a_wave1", status="done")
+
+        phase_b_batches: List[Dict[str, Any]] = []
+        if s2_plan["run_2a_reconcile"]:
+            rec_stage2 = await run_entity_reconciliation("stage2")
+            phase_b_batches = rec_stage2.get("batches", [])
+            save_checkpoint(CHAT_ID, "", "2a_reconcile", payload={"batches": phase_b_batches})
+            bnames = [b["batch_name"] for b in phase_b_batches]
+            log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merged']} merged · {rec_stage2['rejected']} rejected · Phase B batches: {len(bnames)}")
         else:
-            log("▸ Wave 1: 0 candidate clusters to investigate")
+            rec_cp = get_checkpoint(CHAT_ID, "", "2a_reconcile")
+            if rec_cp and isinstance(rec_cp.get("payload"), dict):
+                phase_b_batches = rec_cp["payload"].get("batches", [])
 
-        rec_stage2 = await run_entity_reconciliation("stage2")
-        bnames = [b["batch_name"] for b in rec_stage2.get("batches", [])]
-        log(f"⚖️ Reconciler: +{rec_stage2['approved']} approved · {rec_stage2['merged']} merged · {rec_stage2['rejected']} rejected · Phase B batches: {len(bnames)}")
+        wave2_tasks = []
+        has_dyad_task = False
+        if s2_plan["run_2b_dyad"]:
+            has_dyad_task = True
 
-        dyad_task = tracked_agent(
-            "stage2",
-            f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            f"Run `--stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes`, "
-            "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and concise 6-vector bio cards "
-            "for `Chat Subject`, `Primary Interlocutor`, and `Interlocutor_Dyad` into `chat_entities` "
-            "(SQLite-only; do NOT write `.md` files), and return JSON receipt.",
-            RECEIPT_SCHEMA,
-            role=f"Interlocutor Dyad Profiler - {CHAT_ID}",
-            type_name="interlocutor-dyad-profiler",
-        )
+            async def run_dyad_task():
+                res = await tracked_agent(
+                    "stage2",
+                    f"Profile the central Interlocutor Dyad for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+                    f"Run `--stats --gaps --timeline --burning-days --participant-grounding --dyad-episodes`, "
+                    "persist macro-behavioral & dyadic facts to SQLite (`discovered_facts`) and concise 6-vector bio cards "
+                    "for `Chat Subject`, `Primary Interlocutor`, and `Interlocutor_Dyad` into `chat_entities` "
+                    "(SQLite-only; do NOT write `.md` files), and return JSON receipt.",
+                    RECEIPT_SCHEMA,
+                    role=f"Interlocutor Dyad Profiler - {CHAT_ID}",
+                    type_name="interlocutor-dyad-profiler",
+                )
+                save_checkpoint(CHAT_ID, "", "2b_dyad")
+                return res
 
-        wave2_tasks = [dyad_task] + [make_profiler_agent(b) for b in rec_stage2.get("batches", [])]
-        log(f"▸ Wave 2: profiling Interlocutor Dyad + {len(bnames)} third-party batch(es) {bnames if bnames else ''}")
-        wave2_results = await run_batched(wave2_tasks, lambda t: t)
+            wave2_tasks.append(run_dyad_task())
+
+        pending_b_batches: List[Dict[str, Any]] = []
+        if s2_plan["run_2b_profilers"]:
+            pending_b_batches = [
+                b for b in phase_b_batches
+                if not (RESUME and is_checkpoint_done(CHAT_ID, "", f"2b_batch:{b['batch_name']}"))
+            ]
+            if RESUME and len(pending_b_batches) < len(phase_b_batches):
+                log(f"▸ Wave 2 resume: {len(phase_b_batches) - len(pending_b_batches)}/{len(phase_b_batches)} profiler batch(es) already done")
+
+            async def run_profiler_batch(batch: Dict[str, Any]):
+                res = await make_profiler_agent(batch)
+                save_checkpoint(
+                    CHAT_ID,
+                    "",
+                    f"2b_batch:{batch['batch_name']}",
+                    payload={"suspected_duplicates": res.get("suspected_duplicates", []) if isinstance(res, dict) else []},
+                )
+                return res
+
+            wave2_tasks.extend(run_profiler_batch(b) for b in pending_b_batches)
+
+        wave2_results: List[Any] = []
+        if wave2_tasks:
+            bnames = [b["batch_name"] for b in pending_b_batches]
+            log(f"▸ Wave 2: profiling {'Interlocutor Dyad + ' if has_dyad_task else ''}{len(bnames)} third-party batch(es) {bnames if bnames else ''}")
+            wave2_results = await run_batched(wave2_tasks, lambda t: t)
+        if s2_plan["run_2b_profilers"]:
+            save_checkpoint(CHAT_ID, "", "2b_profilers", status="done")
 
         suspected_dups: List[Dict[str, Any]] = []
-        for res in wave2_results[1:]:
+        profiler_res = wave2_results[1:] if has_dyad_task else wave2_results
+        for res in profiler_res:
             if isinstance(res, dict) and res.get("suspected_duplicates"):
                 suspected_dups.extend(res["suspected_duplicates"])
+        for b in phase_b_batches:
+            b_cp = get_checkpoint(CHAT_ID, "", f"2b_batch:{b['batch_name']}")
+            if b_cp and isinstance(b_cp.get("payload"), dict):
+                for dup in b_cp["payload"].get("suspected_duplicates", []):
+                    if dup not in suspected_dups:
+                        suspected_dups.append(dup)
 
-        if suspected_dups:
+        if suspected_dups and s2_plan["run_2b_dedup"]:
             log(f"⚠️ Phase B reported {len(suspected_dups)} suspected duplicate pair(s) — invoking Entity Reconciler (post_phase_b_dedup)...")
             dedup_prompt = (
                 f"Execute Post-Phase-B Duplicate Reconciliation (`post_phase_b_dedup`) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
@@ -514,17 +917,15 @@ if MODE != "atena":
                 "4. Return structured JSON receipt."
             )
             await tracked_agent("stage2_dedup", dedup_prompt, RECONCILER_SCHEMA, role="Entity Reconciler (Post-Phase-B Dedup)", type_name="entity-reconciler")
+            save_checkpoint(CHAT_ID, "", "2b_dedup")
 
         gate1 = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
         if gate1.returncode != 0:
             log("⚠️ Gate #1 not clear on first pass — running reconciler retry...")
             await run_entity_reconciliation("stage2_retry")
             run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
+        save_checkpoint(CHAT_ID, "", "2_gate1")
         log(f"✅ Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} facts [{fmt_time(t_s)}]")
-    elif reconcile_only_stage2:
-        await run_entity_reconciliation("stage2_retry")
-        run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
-        log(f"✅ Gate #1 PASSED after reconciler retry · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered [{fmt_time(t_s)}]")
 
     # =============================================================================
     # STAGE 3: 50 LIFE SPHERES (A-F PARALLEL)
@@ -570,7 +971,21 @@ if MODE != "atena":
                 (SCOPED_CHAT_ID,),
             )
         } if RESUME else {sp[0] for sp in SPHERES}
+        if RESUME and MODE != "vextra":
+            for letter, slug, _title in SPHERES:
+                if letter not in pending_spheres_pre:
+                    has_comp = db_count(
+                        "life_spheres_checklist",
+                        "chat_id = ? AND sphere_id = ? AND status = 'completed'",
+                        (SCOPED_CHAT_ID, letter),
+                    ) > 0
+                    sec_path = SECTIONS_DIR / f"03_{letter.lower()}_{slug}.md"
+                    if has_comp and not sec_path.exists():
+                        pending_spheres_pre.add(letter)
         target_spheres = [sp for sp in SPHERES if sp[0] in pending_spheres_pre] or SPHERES
+        skipped_spheres = [sp[0] for sp in SPHERES if sp not in target_spheres]
+        if skipped_spheres:
+            log(f"▸ Stage 3 resume: skipping completed sphere(s) {', '.join(skipped_spheres)}")
         log(f"▸ Launching {len(target_spheres)} parallel Life Sphere investigator(s) ({', '.join(sp[0] for sp in target_spheres)})...")
         await parallel(target_spheres, make_sphere_agent)
 
@@ -615,8 +1030,18 @@ if MODE != "atena":
 
     if not skip_stage4:
         run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
-        log("▸ Running System-1 delta triage (`--auto-triage-delta`)...")
-        run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--auto-triage-delta"])
+        stage4_order = ("4a_triage", "4b_forensic", "4c_curate")
+        s4_sub = START_SUBSTAGE if START_SUBSTAGE in stage4_order else ""
+        skip_s4_triage = RESUME and (
+            not substage_at_or_after(s4_sub, "4a_triage", stage4_order)
+            or (s4_sub != "4a_triage" and is_checkpoint_done(CHAT_ID, SUBJECT_SLUG, "4a_triage"))
+        )
+        if skip_s4_triage:
+            log("▸ System-1 delta triage (`4a_triage`) already done — skipping")
+        else:
+            log("▸ Running System-1 delta triage (`--auto-triage-delta`)...")
+            run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--auto-triage-delta"])
+            save_checkpoint(CHAT_ID, SUBJECT_SLUG, "4a_triage")
 
         novel_threads = [
             r[0] for r in db_query(
@@ -628,7 +1053,7 @@ if MODE != "atena":
         total_delta = db_count("thread_audit_checklist", "chat_id = ?", (SCOPED_CHAT_ID,))
         log(f"▸ Delta triage: {total_delta - len(novel_threads)}/{total_delta} corroborating · {len(novel_threads)} novel thread(s) for forensic deep dive")
 
-        if novel_threads:
+        if novel_threads and s4_sub != "4c_curate":
             # Intentional exception to 10-20 batching: <=10 threads per forensic-thread-investigator
             novel_batches = chunked(novel_threads, 10)
             log(f"▸ Dispatching {len(novel_batches)} forensic batch(es) (<=10 threads/worker)...")
@@ -644,6 +1069,8 @@ if MODE != "atena":
                 return tracked_agent("stage4", prompt, RECEIPT_SCHEMA, role=f"Forensic Thread Audit ({len(batch_tids)} threads)", type_name="forensic-thread-investigator")
 
             await run_batched(novel_batches, make_forensic_agent)
+
+        if novel_threads and not (RESUME and s4_sub != "4c_curate" and is_checkpoint_done(CHAT_ID, SUBJECT_SLUG, "4c_curate")):
             log("▸ Running Evidence Curator (routing + custom section check)...")
 
             await tracked_agent(
@@ -655,6 +1082,7 @@ if MODE != "atena":
                 role="Evidence Curator",
                 type_name="evidence-curator",
             )
+            save_checkpoint(CHAT_ID, SUBJECT_SLUG, "4c_curate")
 
         run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
         log(f"✅ Gate #3 PASSED · all {total_delta} delta thread(s) resolved [{fmt_time(t_s)}]")
@@ -915,17 +1343,36 @@ else:
     draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
     portrait_res = await portrait_task if portrait_task else {"status": "skipped_existing", "blockers": ""}
 
-    log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")
-    editor_res = await tracked_agent(
-        "stage6",
-        f"Synthesize `{SECTIONS_DIR}/07_matrix.md` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`) from SQLite "
-        f"(`--entity-briefs`, `checklist.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --conclusions`) and only opening lines (1–90) of `01_dossier.md` / "
-        "`04_attachment_ocean.md` if needed. Do NOT read full chapters (editorial_qa.py handles mechanical QA). "
-        "Return structured JSON.",
-        EDITOR_SCHEMA,
-        role="Dossier Editor (Matrix)",
-        type_name="dossier-editor",
-    )
+    any_chapter_drafted = any(r.get("status") != "skipped_existing" for r in draft_results)
+    matrix_path = SECTIONS_DIR / "07_matrix.md"
+    if (
+        RESUME
+        and START_SUBSTAGE != "6_matrix"
+        and not any_chapter_drafted
+        and matrix_path.exists()
+        and matrix_path.stat().st_size > 0
+    ):
+        log("✅ `07_matrix.md` already exists & no chapters changed — skipping Dossier Editor")
+        editor_res = {
+            "matrix_file": str(matrix_path),
+            "qa_passed": True,
+            "fixes_made": [],
+            "attachment_style": "see 07_matrix.md",
+            "ocean_summary": "see 07_matrix.md",
+            "core_thesis": "see 07_matrix.md",
+        }
+    else:
+        log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines)...")
+        editor_res = await tracked_agent(
+            "stage6",
+            f"Synthesize `{SECTIONS_DIR}/07_matrix.md` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`) from SQLite "
+            f"(`--entity-briefs`, `checklist.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --conclusions`) and only opening lines (1–90) of `01_dossier.md` / "
+            "`04_attachment_ocean.md` if needed. Do NOT read full chapters (editorial_qa.py handles mechanical QA). "
+            "Return structured JSON.",
+            EDITOR_SCHEMA,
+            role="Dossier Editor (Matrix)",
+            type_name="dossier-editor",
+        )
     qa_all = run_cli(
         ["python3", ".agents/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
         check=False,
