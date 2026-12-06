@@ -21,6 +21,14 @@ from common.spheres import (
     parse_sphere_letters,
     get_spheres_manifest,
 )
+from common.chapters import (
+    ChapterSpec,
+    CHAPTER_SPECS,
+    CHAPTER_BY_KEY,
+    CHAPTER_KEY_TO_TARGET_AGENT,
+    get_chapter_blueprints,
+    get_canonical_h2_headings,
+)
 
 __all__ = [
     "get_workspace_root",
@@ -49,4 +57,10 @@ __all__ = [
     "SPHERE_SECTION_REGEX",
     "parse_sphere_letters",
     "get_spheres_manifest",
+    "ChapterSpec",
+    "CHAPTER_SPECS",
+    "CHAPTER_BY_KEY",
+    "CHAPTER_KEY_TO_TARGET_AGENT",
+    "get_chapter_blueprints",
+    "get_canonical_h2_headings",
 ]

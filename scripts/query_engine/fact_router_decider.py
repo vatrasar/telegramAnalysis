@@ -9,48 +9,12 @@ import re
 import sys
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from common.chapters import CHAPTER_BY_KEY, CHAPTER_KEY_TO_TARGET_AGENT, CHAPTER_SPECS
 from common.config import get_api_key, load_config
 from common.spheres import SPHERE_BY_LETTER, SPHERE_SPECS, VALID_SPHERES_SET
 
 FACT_SPHERE_THRESHOLD = 0.55
 FACT_TARGET_THRESHOLD = 0.55
-
-CHAPTER_TARGET_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
-    (
-        "target_dossier",
-        "chapter-drafter-dossier",
-        "01_dossier",
-        "Does this fact establish core biographical identity, occupation, demographics, or a central psychological thesis for the executive dossier?",
-    ),
-    (
-        "target_timeline",
-        "chapter-drafter-timeline",
-        "02_a_timeline",
-        "Does this fact document a dated life milestone, turning point, crisis, surgery, move, or chronological biographical event?",
-    ),
-    (
-        "target_attachment_ocean",
-        "chapter-drafter-attachment",
-        "04_attachment_ocean",
-        "Does this fact provide behavioral evidence of attachment style (secure/anxious/avoidant), Big Five (OCEAN) personality traits, or relational patterns?",
-    ),
-    (
-        "target_defenses",
-        "chapter-drafter-defenses",
-        "05_reliability_and_defenses",
-        "Does this fact reveal psychological defense mechanisms (humor, intellectualization, deflection), cognitive blind spots, or a gap between declarations and behavior?",
-    ),
-    (
-        "target_playbook",
-        "chapter-drafter-playbook",
-        "06_tactical_playbook",
-        "Does this fact reveal emotional triggers, red buttons, de-escalation patterns, communication do's and don'ts, or boundary enforcement?",
-    ),
-)
-
-CHAPTER_KEY_TO_TARGET_AGENT: Dict[str, str] = {
-    chapter_key: agent_id for _, agent_id, chapter_key, _ in CHAPTER_TARGET_SPECS
-}
 
 
 def parse_sphere_tags(raw: Optional[str]) -> List[str]:
@@ -137,8 +101,8 @@ def build_fact_routing_questions() -> Dict[str, Any]:
                 f"({spec.english_name})? {spec.triage_instructions}"
             ),
         }
-    for q_key, _, _, instr in CHAPTER_TARGET_SPECS:
-        questions[q_key] = {"type": "noul", "instructions": instr}
+    for spec in CHAPTER_SPECS:
+        questions[spec.routing_question_key] = {"type": "noul", "instructions": spec.routing_instructions}
     return questions
 
 
@@ -204,15 +168,15 @@ def route_fact_with_system1(
     best_chapter_key: Optional[str] = None
     best_chapter_score = -1.0
 
-    for q_key, agent_id, chapter_key, _ in CHAPTER_TARGET_SPECS:
-        ans = answers.get(q_key, {})
+    for spec in CHAPTER_SPECS:
+        ans = answers.get(spec.routing_question_key, {})
         val = round(float(ans.get("noul", ans.get("probability", 0.0))), 3)
-        scores[q_key] = val
+        scores[spec.routing_question_key] = val
         if val >= FACT_TARGET_THRESHOLD:
-            matched_chapters.append(agent_id)
+            matched_chapters.append(spec.target_agent)
         if val > best_chapter_score:
             best_chapter_score = val
-            best_chapter_key = chapter_key
+            best_chapter_key = spec.chapter_key
 
     sphere_targets = [f"life-sphere-{s.lower()}" for s in matched_spheres]
     all_targets = parse_target_agents(",".join(sphere_targets + matched_chapters))
@@ -221,14 +185,8 @@ def route_fact_with_system1(
 
     if matched_spheres and best_sphere in SPHERE_BY_LETTER:
         primary_category = SPHERE_BY_LETTER[best_sphere].fact_category
-    elif best_chapter_key == "02_a_timeline":
-        primary_category = "biography_timeline"
-    elif best_chapter_key == "04_attachment_ocean":
-        primary_category = "personality_ocean"
-    elif best_chapter_key == "05_reliability_and_defenses":
-        primary_category = "psychodynamics"
-    elif best_chapter_key == "06_tactical_playbook":
-        primary_category = "operational_playbook"
+    elif best_chapter_key in CHAPTER_BY_KEY:
+        primary_category = CHAPTER_BY_KEY[best_chapter_key].primary_category
     else:
         primary_category = "general_finding"
 
