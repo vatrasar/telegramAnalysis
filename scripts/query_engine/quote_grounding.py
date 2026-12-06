@@ -2,7 +2,7 @@
 
 import re
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from common.scope import is_all_chats_token
 
@@ -155,3 +155,39 @@ def check_subject_sender_mismatch(
                 "statement, use --quote-role trigger/reaction/context or verify attribution."
             )
     return warnings
+
+
+DEFAULT_QUOTE_DISPLAY_CHARS = 400
+_LEADING_ANCHOR_RE = re.compile(r"^\s*\[#?\d+(?:\s*\|\s*[^\]]*)?\]\s*")
+
+
+def strip_leading_quote_anchor(text: str) -> str:
+    """Strip a duplicated leading [#ID | ...] prefix from a verbatim quote if present."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    stripped = _LEADING_ANCHOR_RE.sub("", raw, count=1).strip()
+    return stripped or raw
+
+
+def format_discovered_quote_line(
+    q: Dict[str, Any],
+    seen_quotes: Set[Tuple[int, str]],
+    max_chars: int = DEFAULT_QUOTE_DISPLAY_CHARS,
+) -> str:
+    """Format a discovered-fact quote line with anchor dedup, 400-char limit, and repeat collapse."""
+    role_tag = f"[{q['evidence_role']}] " if q.get("evidence_role") else ""
+    anchor = format_quote_anchor(q)
+    cleaned = strip_leading_quote_anchor(q.get("verbatim_quote") or "")
+    msg_id = int(q.get("msg_id") or 0)
+    if msg_id > 0:
+        key = (msg_id, cleaned)
+        if key in seen_quotes:
+            return f"    ↳ {role_tag}{anchor} (same quote as above — see #{msg_id})"
+        seen_quotes.add(key)
+    if len(cleaned) > max_chars:
+        suffix = f"... [truncated; full: -m {msg_id}]" if msg_id > 0 else "... [truncated]"
+        display_text = f"{cleaned[:max_chars].rstrip()}{suffix}"
+    else:
+        display_text = cleaned
+    return f"    ↳ {role_tag}{anchor} {display_text}"
