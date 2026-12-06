@@ -85,7 +85,7 @@ def _matches_keyword(text: str, kws: List[str]) -> bool:
 def run_conflation_audit(
     db_path: str,
     chat_id: str,
-    semantic_threshold: float = 0.82,
+    semantic_threshold: float = 0.80,
     use_semantic: bool = True,
     precomputed_vectors: Optional[List[List[float]]] = None,
 ) -> Dict[str, Any]:
