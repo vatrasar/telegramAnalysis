@@ -28,6 +28,7 @@ if SCRIPT_DIR not in sys.path:
 from chapter_blueprints import CHAPTER_BLUEPRINTS, SPHERE_CHAPTER_MAP
 from cluster_facts import fetch_facts_and_vectors, resolve_db_path
 from common.scope import build_report_dir, build_scoped_chat_key, discover_chats_for_subject, is_all_chats_token
+from query_engine.fact_router_decider import parse_sphere_tags, sphere_matches
 from fact_reduce import (
     build_global_cluster_toc,
     format_compact_group_index,
@@ -55,7 +56,7 @@ def _filter_facts_for_chapter(
     """Select chapter-relevant facts and canonical subsection outline."""
     if chapter_key in SPHERE_CHAPTER_MAP:
         sph_letter, sph_title = SPHERE_CHAPTER_MAP[chapter_key]
-        sph_facts = [f for f in all_facts if (f.get("sphere_id") or "").upper() == sph_letter]
+        sph_facts = [f for f in all_facts if sphere_matches(f.get("sphere_id"), sph_letter)]
         outline = [{"slug": f"01_sphere_{sph_letter.lower()}", "title": f"Sfera {sph_letter}: {sph_title}", "spheres": [sph_letter]}]
         return sph_facts, outline
 
@@ -96,7 +97,7 @@ def _filter_facts_for_chapter(
             if matched:
                 filtered = matched
 
-    outline = [{"slug": chapter_key, "title": custom_title, "spheres": sorted({(f.get("sphere_id") or "").upper() for f in filtered if f.get("sphere_id")})}]
+    outline = [{"slug": chapter_key, "title": custom_title, "spheres": sorted({s for f in filtered for s in parse_sphere_tags(f.get("sphere_id"))})}]
     return filtered, outline
 
 

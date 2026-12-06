@@ -129,15 +129,10 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --anomaly-check <thread_id> -
      --findings "<Synthesized clinical findings, turning point analysis, and anchored quotes>" \
      --quotes "[#<msg_id> | YYYY-MM-DD] \"<quote 1>\" | [#<msg_id> | YYYY-MM-DD] \"<quote 2>\""
    ```
-2. Selective Evidence Routing (major relational, crisis, or behavioral turning points):
-   - Explosive triggers, red buttons, conflict de-escalation -> `--target-agent "chapter-drafter"` `--category "playbook_trigger"`
-   - Life crises, breakups, career turning points -> `--target-agent "chapter-drafter"` `--category "timeline_event"` or `"attachment_crisis"`
-   - Subject physical appearance, clothing style, visual traits -> `--category "appearance"` (with verbatim `--quote`, for `portrait-prompter` in Stage 6)
+2. Selective Evidence Routing (System-1 auto-routes multi-label spheres and target agents on write; only pass `--category "appearance"` for Subject visual/clothing traits):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<Subject>" --record-fact \
      --fact-thread <thread_id> \
-     --target-agent "<target_agent>" \
-     --category "<category>" \
      --fact-summary "<Trigger, reaction, and defensive mechanism manifested>" \
      --quote "[#<msg_id1> | YYYY-MM-DD] \"<stimulus or trigger quote>\"" \
      --quote "[#<msg_id2> | YYYY-MM-DD] \"<response or turning point quote>\"" \

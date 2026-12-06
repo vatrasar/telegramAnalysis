@@ -24,6 +24,12 @@ from common.spheres import SPHERE_RANGE_LABEL
 from common.citation_tracker import get_cited_quotes_map, format_citation_guidance
 from common.scope import discover_chats_for_subject, is_all_chats_token
 from vector_engine.client import deserialize_vector, dot_product
+from query_engine.fact_router_decider import (
+    sql_sphere_match_clause,
+    sql_sphere_match_param,
+    sql_target_agent_match_clause,
+    sql_target_agent_match_param,
+)
 
 
 def resolve_db_path(override_path: Optional[str] = None) -> str:
@@ -92,11 +98,11 @@ def fetch_facts_and_vectors(
         sql += " AND lower(f.category) = lower(?) "
         params.append(category)
     if sphere_id:
-        sql += " AND upper(f.sphere_id) = upper(?) "
-        params.append(sphere_id)
+        sql += f" AND {sql_sphere_match_clause('f.sphere_id')} "
+        params.append(sql_sphere_match_param(sphere_id))
     if target_agent:
-        sql += " AND lower(f.target_agent) = lower(?) "
-        params.append(target_agent)
+        sql += f" AND {sql_target_agent_match_clause('f.target_agent')} "
+        params.append(sql_target_agent_match_param(target_agent))
     if subject and str(subject).strip():
         sql += " AND lower(coalesce(f.subject, '')) = lower(?) "
         params.append(str(subject).strip())

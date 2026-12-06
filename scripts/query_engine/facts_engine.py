@@ -22,6 +22,16 @@ from common.spheres import (
     get_sphere_to_category,
 )
 from .quote_grounding import backfill_quotes_metadata, check_subject_sender_mismatch, enrich_quotes_from_db
+from .fact_router_decider import (
+    format_sphere_tags,
+    merge_sphere_tags,
+    merge_target_agents,
+    parse_sphere_tags,
+    sql_sphere_match_clause,
+    sql_sphere_match_param,
+    sql_target_agent_match_clause,
+    sql_target_agent_match_param,
+)
 
 SPHERE_TO_CATEGORY: Dict[str, str] = get_sphere_to_category()
 CATEGORY_TO_SPHERE: Dict[str, str] = {v: k for k, v in SPHERE_TO_CATEGORY.items()}
@@ -43,19 +53,20 @@ DEFAULT_TARGET_AGENTS: Dict[str, str] = {
 
 
 def normalize_category_and_sphere(raw_category: Optional[str], raw_sphere: Optional[str]) -> Tuple[str, Optional[str]]:
-    """Normalize raw category and sphere string to canonical pairs."""
+    """Normalize raw category and single/CSV sphere string to canonical pairs."""
     cat = (raw_category or "").strip().lower()
-    sph = (raw_sphere or "").strip().upper() if raw_sphere else None
-
-    if sph in VALID_SPHERES and not cat:
-        return SPHERE_TO_CATEGORY[sph], sph
+    sph = format_sphere_tags(parse_sphere_tags(raw_sphere))
+    if sph and not cat:
+        first_sph = parse_sphere_tags(sph)[0]
+        return SPHERE_TO_CATEGORY[first_sph], sph
     if cat in CATEGORY_ALIASES:
         c, s = CATEGORY_ALIASES[cat]
         return c, sph or s
     if cat in SPHERE_TO_CATEGORY.values():
         return cat, sph or CATEGORY_TO_SPHERE.get(cat)
-    if sph in VALID_SPHERES:
-        return cat or SPHERE_TO_CATEGORY[sph], sph
+    if sph:
+        first_sph = parse_sphere_tags(sph)[0]
+        return cat or SPHERE_TO_CATEGORY[first_sph], sph
     return cat or "general_finding", sph
 
 
@@ -193,18 +204,12 @@ def record_discovered_fact(
     corroborate_with_system1: bool = True,
     default_role: str = "core_evidence",
     force: bool = False,
+    route_with_system1: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """
-    Record an anchored discovered fact with 1:N quotes.
-    
-    If corroborate_with_system1 is True (and fact_id is None), calls System-1 Decider
-    to check whether this proposal matches an existing domain fact, attaching quotes
-    to that existing fact instead of creating an unwanted duplicate.
-    """
+    """Record an anchored discovered fact with 1:N quotes and System-1 routing/dedup."""
     ensure_facts_tables(conn)
     cur = conn.cursor()
     now_iso = dt_module.datetime.now(dt_module.timezone.utc).isoformat()
-
     canon_cat, canon_sph = normalize_category_and_sphere(category, sphere_id)
     agent = target_agent or DEFAULT_TARGET_AGENTS.get(canon_cat, "life-sphere-investigator")
     subj_val = (subject or "").strip()
@@ -223,6 +228,18 @@ def record_discovered_fact(
             ),
         }
 
+    should_route = corroborate_with_system1 if route_with_system1 is None else route_with_system1
+    if not fact_id and should_route:
+        from .fact_router_decider import route_fact_with_system1
+        routing = route_fact_with_system1(fact_summary=fact_summary, quotes=norm_quotes, category=canon_cat)
+        if routing.get("routed"):
+            if routing.get("sphere_id"):
+                canon_sph = routing["sphere_id"]
+            if routing.get("target_agent"):
+                agent = routing["target_agent"]
+            if (not category or canon_cat == "general_finding") and routing.get("primary_category"):
+                canon_cat = routing["primary_category"]
+
     # 1. Explicit target fact_id requested
     target_fact_id = fact_id
 
@@ -238,14 +255,13 @@ def record_discovered_fact(
         if verdict == "corroborates_existing" and matched_id:
             target_fact_id = matched_id
 
-    # CASE A: Corroborate existing fact (Attach quotes)
+    # CASE A: Corroborate existing fact (Attach quotes + union spheres/targets)
     if target_fact_id:
-        cur.execute("SELECT fact_id, fact_summary, sphere_id, coalesce(subject, '') FROM discovered_facts WHERE fact_id = ? AND chat_id = ?;", (target_fact_id, chat_id))
+        cur.execute("SELECT fact_id, fact_summary, sphere_id, coalesce(subject, ''), coalesce(target_agent, '') FROM discovered_facts WHERE fact_id = ? AND chat_id = ?;", (target_fact_id, chat_id))
         row = cur.fetchone()
         if row:
             added_quotes = 0
             for q in norm_quotes:
-                # Check for existing quote by msg_id
                 cur.execute("SELECT count(*) FROM fact_quotes WHERE fact_id = ? AND msg_id = ?;", (target_fact_id, q["msg_id"]))
                 if cur.fetchone()[0] == 0:
                     cur.execute("""
@@ -253,6 +269,14 @@ def record_discovered_fact(
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """, (target_fact_id, chat_id, thread_id, q["msg_id"], q.get("sender", ""), q.get("timestamp", ""), q["verbatim_quote"], q.get("evidence_role", "core_evidence"), now_iso))
                     added_quotes += 1
+            merged_sph = merge_sphere_tags(row[2], canon_sph)
+            merged_ta = merge_target_agents(row[4], agent)
+            if merged_sph != row[2] or merged_ta != (row[4] or ""):
+                cur.execute("UPDATE discovered_facts SET sphere_id = ?, target_agent = ? WHERE fact_id = ?;", (merged_sph, merged_ta, target_fact_id))
+                try:
+                    cur.execute("UPDATE fact_embeddings SET sphere_id = ? WHERE fact_id = ?;", (merged_sph, target_fact_id))
+                except sqlite3.OperationalError:
+                    pass
             if subj_val and not (row[3] or "").strip():
                 cur.execute("UPDATE discovered_facts SET subject = ? WHERE fact_id = ?;", (subj_val, target_fact_id))
                 try:
@@ -263,18 +287,14 @@ def record_discovered_fact(
             eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
             if eff_tid:
                 try:
-                    mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", row[1], spheres=row[2] or canon_sph or "", coverage="full")
+                    mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", row[1], spheres=merged_sph or "", coverage="full")
                 except Exception:
                     pass
             return {
-                "status": "corroborated",
-                "action": "quotes_attached",
-                "fact_id": target_fact_id,
-                "fact_summary": row[1],
-                "quotes_added": added_quotes,
-                "total_quotes_input": len(norm_quotes),
-                "warnings": attribution_warnings,
-                "forced": bool(force and attribution_warnings),
+                "status": "corroborated", "action": "quotes_attached", "fact_id": target_fact_id,
+                "fact_summary": row[1], "sphere_id": merged_sph, "target_agent": merged_ta,
+                "quotes_added": added_quotes, "total_quotes_input": len(norm_quotes),
+                "warnings": attribution_warnings, "forced": bool(force and attribution_warnings),
             }
 
     # CASE B: Create new fact + attach quotes
@@ -313,21 +333,11 @@ def record_discovered_fact(
         except Exception:
             pass
     return {
-        "status": "success",
-        "action": "created",
-        "fact_id": new_fact_id,
-        "chat_id": chat_id,
-        "subject": subj_val,
-        "thread_id": thread_id,
-        "anchor_msg_id": primary_anchor,
-        "category": canon_cat,
-        "sphere_id": canon_sph,
-        "target_agent": agent,
-        "fact_summary": fact_summary.strip(),
-        "quotes_count": len(norm_quotes),
-        "created_at": now_iso,
-        "warnings": attribution_warnings,
-        "forced": bool(force and attribution_warnings),
+        "status": "success", "action": "created", "fact_id": new_fact_id, "chat_id": chat_id,
+        "subject": subj_val, "thread_id": thread_id, "anchor_msg_id": primary_anchor,
+        "category": canon_cat, "sphere_id": canon_sph, "target_agent": agent,
+        "fact_summary": fact_summary.strip(), "quotes_count": len(norm_quotes),
+        "created_at": now_iso, "warnings": attribution_warnings, "forced": bool(force and attribution_warnings),
     }
 
 
@@ -376,16 +386,11 @@ def record_facts_batch(
     created = [f for f in recorded if f.get("status") != "corroborated"]
     return {
         "status": "error" if (rejected or (facts and not recorded)) else "success",
-        "chat_id": chat_id,
-        "recorded_count": len(recorded),
-        "created_count": len(created),
+        "chat_id": chat_id, "recorded_count": len(recorded), "created_count": len(created),
         "corroborated_count": len(corroborated),
         "corroborated_fact_ids": [f["fact_id"] for f in corroborated if f.get("fact_id") is not None],
-        "skipped_count": len(skipped),
-        "skipped": skipped,
-        "rejected_count": len(rejected),
-        "rejected": rejected,
-        "facts": recorded,
+        "skipped_count": len(skipped), "skipped": skipped, "rejected_count": len(rejected),
+        "rejected": rejected, "facts": recorded,
     }
 
 
@@ -419,16 +424,16 @@ def get_discovered_facts(
         params.append(str(subject).strip())
 
     if sphere_id:
-        sql += " AND sphere_id = ?"
-        params.append(sphere_id.upper())
+        sql += f" AND {sql_sphere_match_clause('sphere_id')}"
+        params.append(sql_sphere_match_param(sphere_id))
     elif category:
         canon_cat, canon_sph = normalize_category_and_sphere(category, None)
         sql += " AND (category = ? OR category LIKE ?)"
         params.extend([canon_cat, f"%{category}%"])
 
     if target_agent:
-        sql += " AND target_agent = ?"
-        params.append(target_agent)
+        sql += f" AND {sql_target_agent_match_clause('target_agent')}"
+        params.append(sql_target_agent_match_param(target_agent))
 
     if thread_id:
         sql += " AND thread_id = ?"
@@ -451,29 +456,16 @@ def get_discovered_facts(
             """, (fid,))
             for qr in cur.fetchall():
                 linked_quotes.append({
-                    "quote_id": qr[0],
-                    "msg_id": qr[1],
-                    "verbatim_quote": qr[2],
-                    "evidence_role": qr[3],
-                    "sender": qr[4],
-                    "timestamp": qr[5],
+                    "quote_id": qr[0], "msg_id": qr[1], "verbatim_quote": qr[2],
+                    "evidence_role": qr[3], "sender": qr[4], "timestamp": qr[5],
                 })
             backfill_quotes_metadata(conn, r[1], linked_quotes)
 
         results.append({
-            "fact_id": fid,
-            "chat_id": r[1],
-            "thread_id": r[2],
-            "anchor_msg_id": r[3],
-            "category": r[4],
-            "sphere_id": r[5],
-            "target_agent": r[6],
-            "fact_summary": r[7],
-            "verbatim_quote": r[8],
-            "discovered_by": r[9],
-            "created_at": r[10],
-            "subject": r[11] or "",
-            "quotes": linked_quotes,
+            "fact_id": fid, "chat_id": r[1], "thread_id": r[2], "anchor_msg_id": r[3],
+            "category": r[4], "sphere_id": r[5], "target_agent": r[6], "fact_summary": r[7],
+            "verbatim_quote": r[8], "discovered_by": r[9], "created_at": r[10],
+            "subject": r[11] or "", "quotes": linked_quotes,
         })
     return results
 

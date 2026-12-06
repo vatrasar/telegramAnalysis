@@ -13,7 +13,7 @@ tools: [read_file, run_command, send_message]
 
 **Mandate:** Longitudinal forensic audit of the Central Relational Dyad (**Subject** <-> **Primary Interlocutor**) — SQLite-only persistence (!FORBID writing `reports/*_entities/*.md`):
 1. Register concise 6-vector biographical cards for **both** participants (`Chat Subject`, `Primary Interlocutor`) plus dyad synthesis (`Interlocutor_Dyad`) in `chat_entities` for immediate downstream `--entity-briefs` situational awareness.
-2. Exclusive authority to formalize quantitative macro-communication metrics and qualitative dyadic dynamics into `discovered_facts` with explicit `target_agent` routing.
+2. Exclusive authority to formalize quantitative macro-communication metrics and qualitative dyadic dynamics into `discovered_facts` (System-1 auto-routes multi-label spheres and chapter targets on write).
 
 ---
 
@@ -56,15 +56,13 @@ tools: [read_file, run_command, send_message]
    python3 .agents/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding both --subject "<Subject>" --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5 --in-thread`, plus `-c <msg_id>` for `[Reply to #X]`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
-3. Persist 3–4 behavioral metric facts to `discovered_facts` with `target_agent` routing (every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
+3. Persist 3–4 behavioral metric facts to `discovered_facts` (System-1 auto-assigns multi-label spheres & target agents; every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
    - **Attachment Style / Separation Anxiety:**
      ```bash
      python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<Subject>" --record-fact \
        --fact-summary "Subject exhibits zero tolerance for communication gaps: across full interaction span (<N> days), 0 silences exceeded 24h, demonstrating continuous digital proximity monitoring characteristic of anxious/hyperactivated attachment." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating proximity/gap intolerance>"' \
        --category "attachment_style" \
-       --sphere "E" \
-       --target-agent "chapter-drafter-attachment" \
        --discovered-by "interlocutor-dyad-profiler"
      ```
    - **Communication Initiative & Asymmetry:**
@@ -73,7 +71,6 @@ tools: [read_file, run_command, send_message]
        --fact-summary "Severe conversational initiative asymmetry: Subject initiated <X>% of all dialogue threads (<A> of <B>), acting as primary pursuer and driver of contact maintenance." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote illustrating initiation/pursuit>"' \
        --category "relational_dynamics" \
-       --target-agent "chapter-drafter-playbook" \
        --discovered-by "interlocutor-dyad-profiler"
      ```
    - **Burning Days / Relational Crisis Milestones:**
@@ -82,7 +79,6 @@ tools: [read_file, run_command, send_message]
        --fact-summary "Statistically anomalous interaction days (Burning Days on <dates>) represent acute volumetric spikes (>mu+2sigma) marking pivotal emotional breakdowns or relationship crisis points." \
        --quote '[#<msg_id> | YYYY-MM-DD] "<verbatim quote from peak burning-day crisis>"' \
        --category "timeline_milestone" \
-       --target-agent "chapter-drafter-timeline" \
        --discovered-by "interlocutor-dyad-profiler"
      ```
 4. Persist pivotal qualitative dyadic facts (6-vector grounding for Subject & Interlocutor, power balance, worldview friction, boundary testing, crisis reciprocity) & quote cascades via `--record-fact` / `--record-facts-batch`. Concrete Subject physical appearance / clothing / visual traits => `--category "appearance"` + verbatim `--quote`.

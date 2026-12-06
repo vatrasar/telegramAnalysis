@@ -20,6 +20,12 @@ from .facts_engine import (
     export_chapter_evidence_package,
 )
 from .facts_export import export_facts_by_ids, parse_fact_ids_arg, print_scoped_facts_package
+from .fact_router_decider import (
+    sql_sphere_match_clause,
+    sql_sphere_match_param,
+    sql_target_agent_match_clause,
+    sql_target_agent_match_param,
+)
 from .facts_maintenance import (
     handle_delete_facts_action,
     print_record_fact_outcome,
@@ -40,15 +46,15 @@ def _count_unscoped_facts(
     sql = "SELECT count(*) FROM discovered_facts WHERE chat_id = ? AND coalesce(subject, '') = ''"
     params: list = [chat_id]
     if sphere_id:
-        sql += " AND sphere_id = ?"
-        params.append(sphere_id.upper())
+        sql += f" AND {sql_sphere_match_clause('sphere_id')}"
+        params.append(sql_sphere_match_param(sphere_id))
     elif category:
         canon_cat, _ = normalize_category_and_sphere(category, None)
         sql += " AND (category = ? OR category LIKE ?)"
         params.extend([canon_cat, f"%{category}%"])
     if target_agent:
-        sql += " AND target_agent = ?"
-        params.append(target_agent)
+        sql += f" AND {sql_target_agent_match_clause('target_agent')}"
+        params.append(sql_target_agent_match_param(target_agent))
     if thread_id:
         sql += " AND thread_id = ?"
         params.append(thread_id)

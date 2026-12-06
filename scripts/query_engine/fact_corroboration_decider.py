@@ -29,6 +29,7 @@ from vector_engine.client import (
     serialize_vector,
 )
 from vector_engine.indexer import init_fact_vector_table
+from .fact_router_decider import parse_sphere_tags, sql_sphere_match_clause, sql_sphere_match_param
 
 EmbedFn = Callable[[List[str]], List[List[float]]]
 MAX_DECIDER_CANDIDATES = 25
@@ -195,14 +196,6 @@ def _backfill_missing_fact_embeddings(
     conn.commit()
 
 
-def _target_agents_compatible(cand_ta: str, existing_ta: Optional[str]) -> bool:
-    """Return True unless both target_agent values are non-empty and differ."""
-    if not cand_ta:
-        return True
-    ex_ta = (existing_ta or "").strip().lower()
-    return not ex_ta or ex_ta == cand_ta
-
-
 def _collect_candidate_facts(
     conn: sqlite3.Connection,
     chat_id: str,
@@ -221,7 +214,6 @@ def _collect_candidate_facts(
     """Retrieve deduplication candidates: Priority 1 (thread/msg overlap) + Priority 2 (full-archive vectors)."""
     cur = conn.cursor()
     subj_val = (subject or "").strip()
-    ta_val = (target_agent or "").strip().lower()
     subj_clause = " AND (lower(coalesce(f.subject, '')) = lower(?) OR f.subject = '' OR f.subject IS NULL)" if subj_val else ""
     subj_params: List[Any] = [subj_val] if subj_val else []
 
@@ -258,7 +250,7 @@ def _collect_candidate_facts(
         for row in cur.fetchall():
             if len(candidates) >= max_candidates:
                 break
-            if row[0] not in seen_ids and _target_agents_compatible(ta_val, row[5]):
+            if row[0] not in seen_ids:
                 seen_ids.add(row[0])
                 candidates.append(row)
 
@@ -289,7 +281,7 @@ def _collect_candidate_facts(
         cur.execute(sql_vec, vec_params)
         scored: List[Tuple[float, Tuple[int, str, str, Optional[str], str, str]]] = []
         for f_id, f_sum, f_cat, f_sph, f_subj, f_ta, blob in cur.fetchall():
-            if f_id in seen_ids or not blob or not _target_agents_compatible(ta_val, f_ta):
+            if f_id in seen_ids or not blob:
                 continue
             sim = dot_product(cand_vec, deserialize_vector(blob))
             scored.append((sim, (f_id, f_sum, f_cat, f_sph, f_subj, f_ta)))
@@ -305,16 +297,18 @@ def _collect_candidate_facts(
             "FROM discovered_facts f WHERE f.chat_id = ?"
         )
         fb_params: List[Any] = [chat_id]
-        if sphere_id:
-            sql_fb += " AND (upper(f.sphere_id) = upper(?) OR f.category = ?)"
-            fb_params.extend([sphere_id, category])
+        parsed_spheres = parse_sphere_tags(sphere_id)
+        if parsed_spheres:
+            sph_clauses = " OR ".join(sql_sphere_match_clause("f.sphere_id") for _ in parsed_spheres)
+            sql_fb += f" AND ({sph_clauses} OR f.category = ?)"
+            fb_params.extend([sql_sphere_match_param(s) for s in parsed_spheres] + [category])
         else:
             sql_fb += " AND f.category = ?"
             fb_params.append(category)
         sql_fb += subj_clause + " ORDER BY f.fact_id DESC;"
         cur.execute(sql_fb, fb_params + subj_params)
         for row in cur.fetchall():
-            if row[0] not in seen_ids and len(candidates) < max_candidates and _target_agents_compatible(ta_val, row[5]):
+            if row[0] not in seen_ids and len(candidates) < max_candidates:
                 seen_ids.add(row[0])
                 candidates.append(row)
 
@@ -342,7 +336,6 @@ def match_or_deduplicate_fact(
     Returns `(verdict, matched_fact_id, rationale)` or, when `return_embedding=True`,
     `(verdict, matched_fact_id, rationale, candidate_embedding)`.
     """
-    ta_val = (target_agent or "").strip().lower()
     existing_facts, cand_vec = _collect_candidate_facts(
         conn=conn,
         chat_id=chat_id,
@@ -437,9 +430,7 @@ def match_or_deduplicate_fact(
     if choice_val != "none_new" and choice_val.startswith("fact_"):
         try:
             matched_id = int(choice_val.replace("fact_", ""))
-            m_cat, m_ta = cand_meta.get(matched_id, ("", ""))
-            if not _target_agents_compatible(ta_val, m_ta):
-                return _ret("new_fact", None, f"target_agent_mismatch_preserved_new (cand={ta_val}, existing={m_ta})")
+            m_cat, _ = cand_meta.get(matched_id, ("", ""))
             same_cat = (m_cat or "").strip().lower() == (category or "").strip().lower()
             req_threshold = SAME_CATEGORY_NOUL_THRESHOLD if same_cat else CROSS_CATEGORY_NOUL_THRESHOLD
             if noul_prob >= req_threshold:

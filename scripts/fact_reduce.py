@@ -20,6 +20,11 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from vector_engine.client import deserialize_vector, dot_product
+from query_engine.fact_router_decider import (
+    CHAPTER_KEY_TO_TARGET_AGENT,
+    parse_sphere_tags,
+    parse_target_agents,
+)
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}")
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
@@ -177,7 +182,8 @@ def pre_reduce_facts(
         fids = sorted(int(f["fact_id"]) for f in c_facts)
         anchors = sorted({int(f["anchor_msg_id"]) for f in c_facts if f.get("anchor_msg_id") is not None})
         threads = {str(f.get("thread_id") or "") for f in c_facts if f.get("thread_id")}
-        spheres = sorted({str(f.get("sphere_id") or "").upper() for f in c_facts if f.get("sphere_id")})
+        spheres = sorted({s for f in c_facts for s in parse_sphere_tags(f.get("sphere_id"))})
+        target_agents = sorted({t for f in c_facts for t in parse_target_agents(f.get("target_agent"))})
         dates = sorted(d for d in (_extract_date(f) for f in c_facts) if d)
         date_span = f"{dates[0][:7]}..{dates[-1][:7]}" if len(dates) >= 2 and dates[0][:7] != dates[-1][:7] else (dates[0][:7] if dates else "")
         groups.append(
@@ -191,6 +197,7 @@ def pre_reduce_facts(
                 "all_fact_ids": fids,
                 "date_span": date_span,
                 "spheres": spheres,
+                "target_agents": target_agents,
                 "category": med.get("category") or "",
                 "representative_summary": str(med.get("fact_summary") or "").strip(),
             }
@@ -230,6 +237,9 @@ def _score_group_for_subsection(
     grp_spheres = set(group.get("spheres") or [])
     if grp_spheres & set(default_spheres):
         score += 2.5
+    chapter_target = CHAPTER_KEY_TO_TARGET_AGENT.get(chapter_key)
+    if chapter_target and chapter_target in set(group.get("target_agents") or []):
+        score += 3.0
     text = f"{group.get('category', '')} {group.get('representative_summary', '')}".lower()
     for kw in keywords:
         if kw.lower() in text:
