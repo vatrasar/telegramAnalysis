@@ -107,12 +107,14 @@ def handle_facts_and_inspection_actions(
         ent_val = getattr(args, "entities_str", None) or getattr(args, "identified_str", None) or ""
         unres_val = getattr(args, "unresolved", None) or ""
         cov_val = getattr(args, "coverage", None) or "full"
+        stage_val = getattr(args, "stage", None) or "entity_discovery"
+        default_inspector = "entity-investigator" if stage_val == "entity_discovery" else "agent"
         res = mark_thread_inspected(
             conn=conn,
             chat_id=resolved_chat_id,
             thread_id=target_audit_tid,
-            inspected_by=getattr(args, "inspected_by", None) or "entity-investigator",
-            stage=getattr(args, "stage", None) or "entity_discovery",
+            inspected_by=getattr(args, "inspected_by", None) or default_inspector,
+            stage=stage_val,
             findings=getattr(args, "findings", None) or "",
             tags=getattr(args, "thematic_tags", None) or getattr(args, "tags", None) or "",
             spheres=getattr(args, "covered_spheres", None) or getattr(args, "sphere", None) or "",

@@ -422,22 +422,26 @@ def update_thread_item(
     params.extend([chat_id, thread_id])
     sql = f"UPDATE thread_audit_checklist SET {', '.join(updates)} WHERE chat_id = ? AND thread_id = ?;"
     cur.execute(sql, params)
+    updated = cur.rowcount > 0
+    conn.commit()
 
     if status in ("completed", "skipped"):
         cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
         if cur.fetchone()[0] > 0:
-            cur.execute("""
-            INSERT INTO inspected_threads (chat_id, thread_id, inspected_by, stage, findings_summary, thematic_tags, covered_spheres, inspected_at)
-            VALUES (?, ?, 'thread-forensic-analyst', 'thread_delta_audit', ?, ?, '', ?)
-            ON CONFLICT(chat_id, thread_id) DO UPDATE SET
-                stage = excluded.stage,
-                findings_summary = coalesce(inspected_threads.findings_summary || ' | ', '') || excluded.findings_summary,
-                thematic_tags = coalesce(inspected_threads.thematic_tags || ',', '') || excluded.thematic_tags,
-                inspected_at = excluded.inspected_at;
-            """, (chat_id, thread_id, findings or "", tags or "", now_iso))
+            from query_engine.inspected_threads import mark_thread_inspected
+            mark_thread_inspected(
+                conn=conn,
+                chat_id=chat_id,
+                thread_id=thread_id,
+                inspected_by="thread-forensic-analyst",
+                stage="thread_delta_audit",
+                findings=findings or "",
+                tags=tags or "",
+                spheres="",
+                coverage="full",
+            )
 
-    conn.commit()
-    return cur.rowcount > 0
+    return updated
 
 
 def resolve_chat_id(conn: sqlite3.Connection, chat_input: Optional[str]) -> Optional[str]:

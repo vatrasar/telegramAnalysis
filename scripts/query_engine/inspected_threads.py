@@ -37,6 +37,63 @@ def ensure_inspected_threads_table(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _merge_delimited(
+    existing: Optional[str],
+    incoming: Optional[str],
+    sep: str = ",",
+    case_insensitive: bool = True,
+    sort_items: bool = False,
+    uppercase: bool = False,
+) -> str:
+    """Merge two delimited strings, dropping empty tokens and deduplicating."""
+    split_char = sep.strip() or sep
+    seen: set = set()
+    items: List[str] = []
+    for raw_val in (existing, incoming):
+        if not raw_val:
+            continue
+        for token in str(raw_val).split(split_char):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            if uppercase:
+                cleaned = cleaned.upper()
+            key = cleaned.lower() if case_insensitive else cleaned
+            if key not in seen:
+                seen.add(key)
+                items.append(cleaned)
+    if sort_items:
+        items.sort()
+    return sep.join(items)
+
+
+def _merge_inspectors(existing: Optional[str], incoming: Optional[str]) -> str:
+    """Merge inspector roles, dropping generic 'agent' when concrete roles exist."""
+    merged = _merge_delimited(existing, incoming, sep=",", case_insensitive=True)
+    if not merged:
+        return ""
+    tokens = [t.strip() for t in merged.split(",") if t.strip()]
+    concrete = [t for t in tokens if t.lower() != "agent"]
+    return ",".join(concrete if concrete else tokens)
+
+
+def _merge_findings(existing: Optional[str], incoming: Optional[str]) -> str:
+    """Merge findings summaries separated by ' | ' without duplicates or empty edges."""
+    seen: set = set()
+    parts: List[str] = []
+    for raw_val in (existing, incoming):
+        if not raw_val:
+            continue
+        for seg in str(raw_val).split(" | "):
+            cleaned = seg.strip()
+            if not cleaned:
+                continue
+            if cleaned not in seen:
+                seen.add(cleaned)
+                parts.append(cleaned)
+    return " | ".join(parts)
+
+
 def mark_thread_inspected(
     conn: sqlite3.Connection,
     chat_id: str,
@@ -55,6 +112,39 @@ def mark_thread_inspected(
     cur = conn.cursor()
     now_iso = dt_module.datetime.now(dt_module.timezone.utc).isoformat()
 
+    cur.execute(
+        """
+        SELECT inspected_by, stage, findings_summary, thematic_tags,
+               covered_spheres, coverage, entities_detected, unresolved_pronouns
+        FROM inspected_threads
+        WHERE chat_id = ? AND thread_id = ?;
+        """,
+        (chat_id, thread_id),
+    )
+    existing = cur.fetchone()
+    if existing:
+        merged_by = _merge_inspectors(existing[0], inspected_by) or "agent"
+        merged_stage = _merge_delimited(existing[1], stage, sep=",", case_insensitive=True) or "entity_discovery"
+        merged_findings = _merge_findings(existing[2], findings)
+        merged_tags = _merge_delimited(existing[3], tags, sep=",", case_insensitive=True)
+        merged_spheres = _merge_delimited(
+            existing[4], spheres, sep=",", case_insensitive=True, sort_items=True, uppercase=True
+        )
+        merged_coverage = "full" if (existing[5] == "full" or coverage == "full") else "partial"
+        merged_entities = _merge_delimited(existing[6], entities_detected, sep="; ", case_insensitive=True)
+        merged_pronouns = _merge_delimited(existing[7], unresolved_pronouns, sep="; ", case_insensitive=True)
+    else:
+        merged_by = _merge_inspectors("", inspected_by) or "agent"
+        merged_stage = _merge_delimited("", stage, sep=",", case_insensitive=True) or "entity_discovery"
+        merged_findings = _merge_findings("", findings)
+        merged_tags = _merge_delimited("", tags, sep=",", case_insensitive=True)
+        merged_spheres = _merge_delimited(
+            "", spheres, sep=",", case_insensitive=True, sort_items=True, uppercase=True
+        )
+        merged_coverage = "full" if coverage == "full" else "partial"
+        merged_entities = _merge_delimited("", entities_detected, sep="; ", case_insensitive=True)
+        merged_pronouns = _merge_delimited("", unresolved_pronouns, sep="; ", case_insensitive=True)
+
     cur.execute("""
     INSERT INTO inspected_threads (
         chat_id, thread_id, inspected_by, stage, findings_summary, thematic_tags,
@@ -64,27 +154,17 @@ def mark_thread_inspected(
     ON CONFLICT(chat_id, thread_id) DO UPDATE SET
         inspected_by = excluded.inspected_by,
         stage = excluded.stage,
-        findings_summary = CASE
-            WHEN length(coalesce(inspected_threads.findings_summary, '')) = 0 THEN excluded.findings_summary
-            WHEN length(coalesce(excluded.findings_summary, '')) = 0 THEN inspected_threads.findings_summary
-            WHEN instr(inspected_threads.findings_summary, excluded.findings_summary) > 0 THEN inspected_threads.findings_summary
-            ELSE inspected_threads.findings_summary || ' | ' || excluded.findings_summary
-        END,
-        thematic_tags = coalesce(inspected_threads.thematic_tags || ',', '') || excluded.thematic_tags,
-        covered_spheres = coalesce(inspected_threads.covered_spheres || ',', '') || excluded.covered_spheres,
+        findings_summary = excluded.findings_summary,
+        thematic_tags = excluded.thematic_tags,
+        covered_spheres = excluded.covered_spheres,
         inspected_at = excluded.inspected_at,
-        coverage = CASE
-            WHEN inspected_threads.coverage = 'full' OR excluded.coverage = 'full' THEN 'full'
-            ELSE 'partial'
-        END,
-        entities_detected = CASE
-            WHEN length(coalesce(inspected_threads.entities_detected, '')) = 0 THEN excluded.entities_detected
-            WHEN length(coalesce(excluded.entities_detected, '')) = 0 THEN inspected_threads.entities_detected
-            WHEN instr(inspected_threads.entities_detected, excluded.entities_detected) > 0 THEN inspected_threads.entities_detected
-            ELSE inspected_threads.entities_detected || '; ' || excluded.entities_detected
-        END,
-        unresolved_pronouns = coalesce(inspected_threads.unresolved_pronouns || '; ', '') || excluded.unresolved_pronouns;
-    """, (chat_id, thread_id, inspected_by, stage, findings, tags, spheres, now_iso, coverage, entities_detected, unresolved_pronouns))
+        coverage = excluded.coverage,
+        entities_detected = excluded.entities_detected,
+        unresolved_pronouns = excluded.unresolved_pronouns;
+    """, (
+        chat_id, thread_id, merged_by, merged_stage, merged_findings, merged_tags,
+        merged_spheres, now_iso, merged_coverage, merged_entities, merged_pronouns,
+    ))
 
     # Also synchronize with thread_audit_checklist if table exists
     cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_audit_checklist';")
@@ -95,7 +175,7 @@ def mark_thread_inspected(
             findings_summary = coalesce(findings_summary || ' | ', '') || ?,
             updated_at = ?
         WHERE chat_id = ? AND thread_id = ?;
-        """, (f"[Inspected in {stage} by {inspected_by}] {findings}".strip(), now_iso, chat_id, thread_id))
+        """, (f"[Inspected in {merged_stage} by {merged_by}] {findings}".strip(), now_iso, chat_id, thread_id))
 
     release_thread_read_lock(conn, chat_id, thread_id)
     conn.commit()
@@ -103,12 +183,12 @@ def mark_thread_inspected(
         "status": "success",
         "chat_id": chat_id,
         "thread_id": thread_id,
-        "inspected_by": inspected_by,
-        "stage": stage,
-        "coverage": coverage,
-        "entities_detected": entities_detected,
-        "unresolved_pronouns": unresolved_pronouns,
-        "covered_spheres": spheres,
+        "inspected_by": merged_by,
+        "stage": merged_stage,
+        "coverage": merged_coverage,
+        "entities_detected": merged_entities,
+        "unresolved_pronouns": merged_pronouns,
+        "covered_spheres": merged_spheres,
         "inspected_at": now_iso,
     }
 
