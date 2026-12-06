@@ -155,7 +155,7 @@ SPHERE_SPECS: Tuple[SphereSpec, ...] = (
         fact_category="sphere_g_health_somatics",
         category_aliases=(
             "health", "somatic", "somatics", "medical", "sleep",
-            "surgery", "illness", "medication", "wellbeing", "stress_coping", "g",
+            "surgery", "illness", "medication", "wellbeing", "stress_coping", "sphere_g_health", "g",
         ),
         fact_packet_domain="health_psychodynamics",
     ),

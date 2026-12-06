@@ -6,6 +6,7 @@ names across 6 biographical vectors: age, job, education, location, relationship
 """
 
 import json
+import re
 import sqlite3
 import time
 import urllib.error
@@ -51,12 +52,29 @@ def _resolve_decider_model(cfg: Dict[str, Any]) -> str:
     return model
 
 
-def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str) -> Optional[str]:
+def _normalize_participant_name(name: Optional[str]) -> str:
+    """Normalize display name by stripping punctuation/whitespace for matching."""
+    return re.sub(r"[^\w]+", " ", (name or "")).strip().lower()
+
+
+def _participant_names_match(a: Optional[str], b: Optional[str]) -> bool:
+    """Return True when two participant names refer to the same person."""
+    na = _normalize_participant_name(a)
+    nb = _normalize_participant_name(b)
+    if not na or not nb:
+        return False
+    return na == nb or na.startswith(nb) or nb.startswith(na) or na.split()[0] == nb.split()[0]
+
+
+def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str, subject: Optional[str] = None) -> Optional[str]:
     """Identify the primary conversational partner (sender with most messages other than subject)."""
     cur = conn.cursor()
-    cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
-    row = cur.fetchone()
-    subject = (row[0] or "").strip().lower() if row else ""
+    if subject and str(subject).strip():
+        subj_hint = str(subject).strip()
+    else:
+        cur.execute("SELECT chat_name FROM chats WHERE chat_id = ? LIMIT 1;", (chat_id,))
+        row = cur.fetchone()
+        subj_hint = (row[0] or "").strip() if row else ""
 
     cur.execute(
         """
@@ -70,14 +88,13 @@ def get_primary_interlocutor(conn: sqlite3.Connection, chat_id: str) -> Optional
     rows = cur.fetchall()
     for s, _cnt in rows:
         clean_s = s.strip()
-        if clean_s.lower() != subject and not subject.startswith(clean_s.lower()):
+        if not _participant_names_match(clean_s, subj_hint):
             return clean_s
     return rows[1][0].strip() if len(rows) > 1 else (rows[0][0].strip() if rows else None)
 
 
-def get_chat_participants(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Optional[str]]:
+def get_chat_participants(conn: sqlite3.Connection, chat_id: str, subject: Optional[str] = None) -> Dict[str, Optional[str]]:
     """Identify the Chat Subject and Primary Interlocutor from chat metadata and message counts."""
-    interlocutor = get_primary_interlocutor(conn, chat_id)
     cur = conn.cursor()
     cur.execute(
         """
@@ -93,13 +110,15 @@ def get_chat_participants(conn: sqlite3.Connection, chat_id: str) -> Dict[str, O
     if not senders:
         return {"subject": None, "interlocutor": None}
 
-    subject: Optional[str] = None
-    for s in senders:
-        if s != interlocutor:
-            subject = s
-            break
+    if subject and str(subject).strip():
+        matched = next((s for s in senders if _participant_names_match(s, subject)), None)
+        if matched:
+            interlocutor = next((s for s in senders if s != matched), None)
+            return {"subject": matched, "interlocutor": interlocutor}
 
-    return {"subject": subject, "interlocutor": interlocutor}
+    interlocutor = get_primary_interlocutor(conn, chat_id, subject=subject)
+    resolved_subject: Optional[str] = next((s for s in senders if s != interlocutor), None)
+    return {"subject": resolved_subject, "interlocutor": interlocutor}
 
 
 def _call_decisions_api(
@@ -331,9 +350,10 @@ def build_participant_grounding_cards(
     min_prob: float = 0.65,
     max_threads_per_vector: int = 5,
     concurrency: int = 8,
+    subject: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build 6-vector System-1 thread-scan grounding cards for Subject, Primary Interlocutor, or both."""
-    participants = get_chat_participants(conn, chat_id)
+    participants = get_chat_participants(conn, chat_id, subject=subject)
     targets: List[Tuple[str, str, str]] = []
     if target in ("both", "subject") and participants.get("subject"):
         targets.append(("subject", "Chat Subject", participants["subject"]))
@@ -410,9 +430,13 @@ def build_speaker_grounding_card(
     )
 
 
-def build_interlocutor_grounding_card(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Any]:
+def build_interlocutor_grounding_card(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    subject: Optional[str] = None,
+) -> Dict[str, Any]:
     """Execute System-1 thread-scan biographical grounding for the primary interlocutor."""
-    interlocutor = get_primary_interlocutor(conn, chat_id)
+    interlocutor = get_primary_interlocutor(conn, chat_id, subject=subject)
     if not interlocutor:
         return {"error": "No interlocutor found for chat."}
     return build_speaker_grounding_card(

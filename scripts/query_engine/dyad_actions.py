@@ -44,7 +44,9 @@ def handle_dyad_and_profile_actions(
     try:
         if participant_target:
             print(f"[*] Extracting System-1 6-Vector Participant Grounding ({participant_target}) for chat '{resolved_chat_id}'...")
-            res = build_participant_grounding_cards(conn, resolved_chat_id, target=participant_target)
+            res = build_participant_grounding_cards(
+                conn, resolved_chat_id, target=participant_target, subject=getattr(args, "subject", None)
+            )
             if getattr(args, "json", False):
                 import json
                 print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -53,7 +55,7 @@ def handle_dyad_and_profile_actions(
 
         if do_grounding:
             print(f"[*] Extracting System-1 Interlocutor Biographical Grounding for chat '{resolved_chat_id}'...")
-            card = build_interlocutor_grounding_card(conn, resolved_chat_id)
+            card = build_interlocutor_grounding_card(conn, resolved_chat_id, subject=getattr(args, "subject", None))
             print_interlocutor_grounding_report(card)
 
         if do_dyad_episodes:
