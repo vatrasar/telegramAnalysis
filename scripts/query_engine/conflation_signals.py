@@ -15,6 +15,51 @@ from vector_engine.client import (
 )
 from .candidate_vectors import build_cosine_similarity_matrix
 
+# Critical kinship and social role keywords prone to conflation
+ROLE_KEYWORDS = {
+    "sister": ["sister", "siostra", "sis"],
+    "brother": ["brother", "brat", "bro"],
+    "mother": ["mother", "matka", "mama", "mom"],
+    "father": ["father", "ojciec", "tata", "dad"],
+    "ex": ["ex", "były", "była", "ex-partner", "ex-boyfriend", "ex-girlfriend", "ekspartner"],
+    "boss": ["boss", "szef", "szefowa", "manager", "przełożony", "przełożona", "supervisor"],
+    "doctor": ["doctor", "lekarz", "lekarka", "psychiatra", "terapeuta", "therapist", "psycholog", "dr"],
+    "roommate": ["roommate", "współlokator", "współlokatorka", "flatmate"],
+    "coworker": ["coworker", "kolega z pracy", "koleżanka z pracy", "colleague"],
+    "suitor": ["suitor", "randka", "tinder", "badoo", "bumble", "date"]
+}
+
+# Salient demographic, geographic, or nationality descriptors
+DEMOGRAPHIC_KEYWORDS = {
+    "indian": ["indian", "hindus", "hinduska", "indie", "india"],
+    "british": ["british", "brytyjczyk", "anglik", "uk", "london", "londyn"],
+    "spanish": ["spanish", "hiszpan", "hiszpanka", "spain", "hiszpania"],
+    "american": ["american", "amerykanin", "amerykanka", "usa", "us"],
+    "german": ["german", "niemiec", "niemka", "germany"],
+    "french": ["french", "francuz", "francuzka", "france"],
+    "it_dev": ["developer", "programista", "software", "inżynier"]
+}
+
+NEGATIVE_BOUNDARY_PATTERNS = [
+    re.compile(r"\bnot\b", re.IGNORECASE),
+    re.compile(r"\bnie\b", re.IGNORECASE),
+    re.compile(r"to\s+nie\b", re.IGNORECASE),
+    re.compile(r"distinct\s+from", re.IGNORECASE),
+    re.compile(r"different\s+than", re.IGNORECASE),
+    re.compile(r"do\s+not\s+confuse", re.IGNORECASE),
+    re.compile(r"odr[eę]bn[ay]", re.IGNORECASE)
+]
+
+# Multilingual generic stopwords, prepositions, and structural noise words
+GENERIC_IGNORE_TOKENS = {
+    "the", "and", "suitor", "friend", "person", "candidate", "someone",
+    "from", "with", "for", "about", "into", "over", "under", "near",
+    "across", "after", "before", "local", "online", "distant", "dist",
+    "school", "marriage", "maternal", "paternal", "village", "city",
+    "dla", "pod", "nad", "przy", "przez", "oraz", "albo", "jego", "jej", "ich",
+    "dari", "pada", "yang", "untuk", "dengan", "dalam", "anak", "teman"
+}
+
 BOUNDARY_CUTOFF_RE = re.compile(
     r"(?:\bBoundaries\s*:|\bDistinct\s+from\b|\bDo\s+not\s+confuse\b|\bDifferent\s+than\b|\bTo\s+nie\b)",
     re.IGNORECASE,
@@ -315,4 +360,14 @@ def is_subject_interlocutor_pair(e1: Dict[str, Any], e2: Dict[str, Any]) -> bool
     return (
         (_is_chat_subject_role(e1) and _is_primary_interlocutor_role(e2))
         or (_is_primary_interlocutor_role(e1) and _is_chat_subject_role(e2))
+    )
+
+
+def is_chat_participant_entity(entity: Dict[str, Any]) -> bool:
+    """Return True if entity represents a chat participant (Chat Subject or Primary Interlocutor)."""
+    circle = (entity.get("social_circle") or "").strip().lower()
+    return (
+        circle == "participant"
+        or _is_chat_subject_role(entity)
+        or _is_primary_interlocutor_role(entity)
     )

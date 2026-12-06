@@ -9,58 +9,18 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 
 from .entities import get_chat_entities
 from .conflation_signals import (
+    ROLE_KEYWORDS,
+    DEMOGRAPHIC_KEYWORDS,
+    NEGATIVE_BOUNDARY_PATTERNS,
+    GENERIC_IGNORE_TOKENS,
     strip_boundary_sections,
     collect_entity_anchors,
     compute_rare_idf_tokens,
     compute_entity_semantic_matrix,
     is_synthetic_dyad_entity,
     is_subject_interlocutor_pair,
+    is_chat_participant_entity,
 )
-
-# Critical kinship and social role keywords prone to conflation
-ROLE_KEYWORDS = {
-    "sister": ["sister", "siostra", "sis"],
-    "brother": ["brother", "brat", "bro"],
-    "mother": ["mother", "matka", "mama", "mom"],
-    "father": ["father", "ojciec", "tata", "dad"],
-    "ex": ["ex", "były", "była", "ex-partner", "ex-boyfriend", "ex-girlfriend", "ekspartner"],
-    "boss": ["boss", "szef", "szefowa", "manager", "przełożony", "przełożona", "supervisor"],
-    "doctor": ["doctor", "lekarz", "lekarka", "psychiatra", "terapeuta", "therapist", "psycholog", "dr"],
-    "roommate": ["roommate", "współlokator", "współlokatorka", "flatmate"],
-    "coworker": ["coworker", "kolega z pracy", "koleżanka z pracy", "colleague"],
-    "suitor": ["suitor", "randka", "tinder", "badoo", "bumble", "date"]
-}
-
-# Salient demographic, geographic, or nationality descriptors
-DEMOGRAPHIC_KEYWORDS = {
-    "indian": ["indian", "hindus", "hinduska", "indie", "india"],
-    "british": ["british", "brytyjczyk", "anglik", "uk", "london", "londyn"],
-    "spanish": ["spanish", "hiszpan", "hiszpanka", "spain", "hiszpania"],
-    "american": ["american", "amerykanin", "amerykanka", "usa", "us"],
-    "german": ["german", "niemiec", "niemka", "germany"],
-    "french": ["french", "francuz", "francuzka", "france"],
-    "it_dev": ["developer", "programista", "software", "inżynier"]
-}
-
-NEGATIVE_BOUNDARY_PATTERNS = [
-    re.compile(r"\bnot\b", re.IGNORECASE),
-    re.compile(r"\bnie\b", re.IGNORECASE),
-    re.compile(r"to\s+nie\b", re.IGNORECASE),
-    re.compile(r"distinct\s+from", re.IGNORECASE),
-    re.compile(r"different\s+than", re.IGNORECASE),
-    re.compile(r"do\s+not\s+confuse", re.IGNORECASE),
-    re.compile(r"odr[eę]bn[ay]", re.IGNORECASE)
-]
-
-# Multilingual generic stopwords, prepositions, and structural noise words
-GENERIC_IGNORE_TOKENS = {
-    "the", "and", "suitor", "friend", "person", "candidate", "someone",
-    "from", "with", "for", "about", "into", "over", "under", "near",
-    "across", "after", "before", "local", "online", "distant", "dist",
-    "school", "marriage", "maternal", "paternal", "village", "city",
-    "dla", "pod", "nad", "przy", "przez", "oraz", "albo", "jego", "jej", "ich",
-    "dari", "pada", "yang", "untuk", "dengan", "dalam", "anak", "teman"
-}
 
 
 def _get_chat_participant_tokens(db_path: str, chat_id: str) -> Set[str]:
@@ -176,8 +136,12 @@ def run_conflation_audit(
             n1_low = e1["name_or_alias"].lower()
             n2_low = e2["name_or_alias"].lower()
 
-            # Synthetic dyads and Chat Subject <-> Primary Interlocutor pairs are structurally distinct
-            if is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2) or is_subject_interlocutor_pair(e1, e2):
+            # Synthetic dyads, Subject<->Interlocutor, and Participant<->Third-Party pairs are structurally distinct
+            if (
+                is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2)
+                or is_subject_interlocutor_pair(e1, e2)
+                or is_chat_participant_entity(e1) != is_chat_participant_entity(e2)
+            ):
                 continue
 
             # Separate interlocutor kinship from subject kinship
@@ -368,10 +332,16 @@ def print_conflation_audit(report: Dict[str, Any]) -> None:
             print(f"         python3 .agents/scripts/query_chat.py -C {chat_id} --resolve-cluster \"{cid}\" --reason '<investigation notes & distinct anchors>'")
             print("-" * 80)
 
-    # 2. Print any individual isolated pairs (outside of defined role clusters)
+    # 2. Print any individual isolated pairs not already covered by a printed cluster
+    clustered_pair_keys = {
+        tuple(sorted([p["entity_1"]["name"], p["entity_2"]["name"]]))
+        for cl in clusters
+        for p in cl.get("pairs", [])
+    }
     isolated_pairs = [
         p for p in all_pairs
-        if p["risk_level"] == "HIGH_RISK" and (not p.get("shared_roles") or p.get("shared_roles")[0] == "other")
+        if p["risk_level"] == "HIGH_RISK"
+        and tuple(sorted([p["entity_1"]["name"], p["entity_2"]["name"]])) not in clustered_pair_keys
     ]
     if isolated_pairs:
         print(f"\n⚠️  ISOLATED COLLISION PAIRS ({len(isolated_pairs)} pairs):")
@@ -401,13 +371,23 @@ def resolve_entity_cluster(
     entities = get_chat_entities(db_path, chat_id=chat_id)
     ck = cluster_key.strip().lower()
 
-    # Find matching entities by role keyword or substring in name / role
-    kws = ROLE_KEYWORDS.get(ck, [ck])
-    matched_entities = []
-    for e in entities:
-        text = f"{e['name_or_alias']} {e['verified_role'] or ''}".lower()
-        if any(re.search(r"\b" + re.escape(kw) + r"\b", text, re.IGNORECASE) for kw in kws) or ck in text:
-            matched_entities.append(e)
+    # Prefer the exact cluster cohort computed by run_conflation_audit so 'other' and role clusters match 1:1
+    audit = run_conflation_audit(db_path, chat_id, use_semantic=True)
+    matched_cluster = next(
+        (cl for cl in audit.get("clusters", []) if str(cl.get("cluster_id", "")).strip().lower() == ck),
+        None,
+    )
+
+    by_name = {e["name_or_alias"]: e for e in entities}
+    matched_entities: List[Dict[str, Any]] = []
+    if matched_cluster is not None:
+        matched_entities = [by_name[m] for m in matched_cluster.get("members", []) if m in by_name]
+    elif ck in ROLE_KEYWORDS:
+        kws = ROLE_KEYWORDS[ck]
+        for e in entities:
+            text = f"{e['name_or_alias']} {e['verified_role'] or ''}".lower()
+            if any(re.search(r"\b" + re.escape(kw) + r"\b", text, re.IGNORECASE) for kw in kws):
+                matched_entities.append(e)
 
     if len(matched_entities) < 2:
         return {

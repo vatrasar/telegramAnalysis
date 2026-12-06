@@ -18,7 +18,7 @@ tools: [read_file, run_command, write_file]
    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
    python3 .agents/scripts/checklist.py -C <chat_id> --conclusions
    ```
-   Read ONLY targeted opening lines (`StartLine: 1, EndLine: 90`) of `01_dossier.md` and `04_attachment_ocean.md` if needed for exact OCEAN scores / attachment classification consistency — do NOT read full chapters.
+   Read ONLY targeted opening lines (`StartLine: 1, EndLine: 90`) of `04_attachment_ocean.md` if needed for exact OCEAN scores / attachment classification consistency — do NOT read full chapters. (`01_dossier.md` is drafted right after `07_matrix.md` using your output.)
 2. Draft `reports/<chat_id>_sections/07_matrix.md` (`## 7. Zbiorcza Macierz Podsumowująca`) in high-register Polish:
    - Standardized Markdown summary table covering: **Wielka Piątka (OCEAN)** (1-row summary only), **Styl Przywiązania**, **Postawa Społeczna**, **Odpowiedzialność / Obrony**, **Niezaspokojona Potrzeba**.
    - Every factual claim grounded in `[#ID | YYYY-MM-DD]` anchors; zero pop-psychology (MBTI, Enneagram, Zodiac, Socionics); zero placeholders (*"Brak danych"*); zero Mermaid or ASCII trees.

@@ -62,6 +62,7 @@ def print_entity_profile_queue_report(queue_data: Dict[str, Any]) -> None:
         tids = ", ".join(item["salient_thread_ids"]) if item["salient_thread_ids"] else "NONE"
         aliases = ", ".join(item["aliases"]) if item["aliases"] else "-"
         bounds = "; ".join(item["negative_boundaries"]) if item["negative_boundaries"] else "None"
-        print(f"• {item['name']} [id={item['entity_id']} | role={item['role']}] -> {item['salient_count']} salient threads: [{tids}]")
+        circle = item.get("circle", "subject")
+        print(f"• {item['name']} [id={item['entity_id']} | role={item['role']} | circle={circle}] -> {item['salient_count']} salient threads: [{tids}]")
         print(f"  aliases: [{aliases}] | boundaries: {bounds}")
     print("-" * 100 + "\n")

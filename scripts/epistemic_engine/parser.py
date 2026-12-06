@@ -29,19 +29,37 @@ def extract_quotes_from_text(text: str) -> List[str]:
     or [#12345] "..."
     """
     quotes = []
-    # Match blockquotes or anchored inline quotes
+    seen = set()
+    # Match blockquotes or anchored inline quotes: [#12345 | ...] Speaker: "..."
     pattern = re.compile(
         r'(?:^>\s*)?(\[#\d+(?:\s*\|\s*[^\]]+)?\]\s*(?:[^"\n]+:\s*)?"[^"]+")',
         re.MULTILINE
     )
     for m in pattern.finditer(text):
-        quotes.append(m.group(1).strip())
-    
+        q = m.group(1).strip()
+        if q not in seen:
+            seen.add(q)
+            quotes.append(q)
+
+    # Also match blockquotes with trailing anchor: > *"..."* — Speaker [#12345 | ...]
+    trailing_pattern = re.compile(
+        r'^>\s*\*?"[^"]+"\*?[^\n]*\[#\d+(?:\s*\|\s*[^\]]+)?\][^\n]*',
+        re.MULTILINE
+    )
+    for m in trailing_pattern.finditer(text):
+        q = m.group(0).lstrip("> ").strip()
+        if q not in seen:
+            seen.add(q)
+            quotes.append(q)
+
     # Also fallback to any quote anchors if strict quote syntax wasn't matched
     if not quotes:
         anchor_pattern = re.compile(r'(\[#\d+(?:\s*\|\s*[^\]]+)?\][^\n]+)', re.MULTILINE)
         for m in anchor_pattern.finditer(text):
-            quotes.append(m.group(1).strip())
+            q = m.group(1).strip()
+            if q not in seen:
+                seen.add(q)
+                quotes.append(q)
 
     return quotes
 
@@ -94,7 +112,7 @@ def _parse_single_block(title: str, text: str, filename: Optional[str] = None) -
             end = h3_matches[i + 1].start() if i + 1 < len(h3_matches) else len(text)
             body = text[start:end].strip()
 
-            if any(k in h3_title for k in ["thesis", "teza"]):
+            if any(k in h3_title for k in ["thesis", "teza", "synteza", "executive summary"]):
                 thesis_parts.append(body)
             elif any(k in h3_title for k in ["analysis", "analiza", "psychological", "in-depth"]):
                 analysis_parts.append(body)
