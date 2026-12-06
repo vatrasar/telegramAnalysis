@@ -8,6 +8,7 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
 from .reply_context import fetch_missing_reply_parents, format_missing_reply_parents_block
+from .chain_context import get_chain_context, format_part_badge, format_snippet_context_footer
 
 
 def get_thread_snippets(
@@ -204,6 +205,7 @@ def get_thread_snippets(
                 })
 
             referenced_parents = fetch_missing_reply_parents(conn, c_id, continuous_messages)
+            chain_ctx = get_chain_context(conn, thread_id)
             return {
                 "thread_id": thread_id,
                 "chat_id": c_id,
@@ -214,6 +216,7 @@ def get_thread_snippets(
                 "participants": participants,
                 "initiator": initiator,
                 "summary_short": summary_short,
+                "chain_context": chain_ctx,
                 "candidates": candidates,
                 "audit": audit_data,
                 "auto_escalated": True,
@@ -281,6 +284,7 @@ def get_thread_snippets(
                 "status": "matched"
             })
 
+        chain_ctx = get_chain_context(conn, thread_id)
         return {
             "thread_id": thread_id,
             "chat_id": c_id,
@@ -291,6 +295,7 @@ def get_thread_snippets(
             "participants": participants,
             "initiator": initiator,
             "summary_short": summary_short,
+            "chain_context": chain_ctx,
             "candidates": candidates,
             "audit": audit_data,
             "auto_escalated": False,
@@ -302,10 +307,12 @@ def get_thread_snippets(
         conn.close()
 
 
-def print_thread_snippets(data: Dict[str, Any]) -> None:
+def print_thread_snippets(data: Dict[str, Any], seen_chains: Optional[Dict[str, str]] = None) -> None:
     """Print ASCII snippets or auto-escalated full thread with clear agent safeguards."""
     print("\n" + "=" * 80)
     c_label = f" [Chat: {data.get('chat_name', data.get('chat_id'))}]" if data.get("chat_name") else ""
+    badge = format_part_badge(data.get("chain_context"))
+    part_tag = f" [{badge}]" if badge else ""
     s_date = (data.get('start_date') or '')[:16].replace('T', ' ')
     e_date = (data.get('end_date') or '')[:16].replace('T', ' ')
     m_count = data.get('message_count', 0)
@@ -319,13 +326,11 @@ def print_thread_snippets(data: Dict[str, Any]) -> None:
             if reason == "short_thread"
             else f"High mention density ({cov_pct}% of thread covered >= 50% threshold)"
         )
-        print(f"🎯 FULL THREAD DIALOGUE: Thread {data['thread_id']}{c_label}")
+        print(f"🎯 FULL THREAD DIALOGUE: Thread {data['thread_id']}{c_label}{part_tag}")
         print(f"   Timeframe:    {s_date} to {e_date} | Total Messages: {m_count}")
         if data.get("participants"):
             init_str = f" (Initiator: {data['initiator']})" if data.get("initiator") else ""
             print(f"   Participants: {data['participants']}{init_str}")
-        if data.get("summary_short"):
-            print(f"   📋 Summary:   {data['summary_short']}")
         print("-" * 80)
         print(f"   ⚡ SAFEGUARD AUTO-ESCALATION: {reason_desc}")
         print(f"   🔒 NOTICE TO AGENT: Full continuous thread dialogue is displayed below.")
@@ -345,17 +350,24 @@ def print_thread_snippets(data: Dict[str, Any]) -> None:
             fmt_text = format_message_text(m['text'], m['id'])
             print(f"{marker}[#{m['id']} | {m['date'][:16].replace('T', ' ')}] {m['sender']}: {reply_prefix}{fmt_text}")
 
+        footer = format_snippet_context_footer(
+            data.get("chain_context"),
+            data.get("summary_short"),
+            is_full_thread=True,
+            seen_chains=seen_chains,
+            current_tid=data["thread_id"],
+        )
+        if footer:
+            print(f"\n{footer}")
         print("=" * 80 + "\n")
         return
 
     # 2. STANDARD WINDOWED SNIPPETS (Sparse mentions in long thread)
-    print(f"🎯 FOCUSED CANDIDATE SNIPPETS: Thread {data['thread_id']}{c_label}")
+    print(f"🎯 FOCUSED CANDIDATE SNIPPETS: Thread {data['thread_id']}{c_label}{part_tag}")
     init_str = f" (Initiator: {data['initiator']})" if data.get("initiator") else ""
     print(f"   Timeframe:    {s_date} to {e_date} | Messages: {m_count}")
     if data.get("participants"):
         print(f"   Participants: {data['participants']}{init_str}")
-    if data.get("summary_short"):
-        print(f"   📋 Summary:   {data['summary_short']}")
     cands_summary = [f"{c.get('mention')} ({c.get('role', 'unknown')})" for c in data.get("candidates", [])]
     if cands_summary:
         print(f"   👥 Candidates: [{', '.join(cands_summary)}]")
@@ -400,4 +412,13 @@ def print_thread_snippets(data: Dict[str, Any]) -> None:
             reply_prefix = f"[Reply to #{m['reply_to_id']}] " if m.get("reply_to_id") else ""
             fmt_text = format_message_text(m['text'], m['id'])
             print(f"{marker}[#{m['id']} | {m['date'][:16].replace('T', ' ')}] {m['sender']}: {reply_prefix}{fmt_text}")
+    footer = format_snippet_context_footer(
+        data.get("chain_context"),
+        data.get("summary_short"),
+        is_full_thread=False,
+        seen_chains=seen_chains,
+        current_tid=data["thread_id"],
+    )
+    if footer:
+        print(f"\n{footer}")
     print("=" * 80 + "\n")

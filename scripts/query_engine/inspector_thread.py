@@ -9,6 +9,7 @@ from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
 from .inspected_threads import get_thread_audit_and_facts
 from .thread_locks import try_acquire_lock, wait_for_thread_lock
+from .chain_context import get_chain_context, format_part_badge, format_full_read_chain_footer
 
 
 def get_thread(
@@ -104,32 +105,16 @@ def get_thread(
     WHERE thread_id IN ({placeholders})
     ORDER BY timestamp ASC, id ASC;
     """, chain_tids)
-    msg_rows = cur.fetchall()
     thread_msgs = [
-        {
-            "id": mr[0],
-            "chat_id": mr[1],
-            "date": mr[2],
-            "sender": mr[3],
-            "reply_to_id": mr[4],
-            "text": mr[5] or ""
-        }
-        for mr in msg_rows
+        {"id": mr[0], "chat_id": mr[1], "date": mr[2], "sender": mr[3], "reply_to_id": mr[4], "text": mr[5] or ""}
+        for mr in cur.fetchall()
     ]
-
     anchor_msg = None
     if row[3]:
         cur.execute("SELECT id, chat_id, date, sender, reply_to_id, text FROM messages WHERE id = ?", (row[3],))
         arow = cur.fetchone()
         if arow:
-            anchor_msg = {
-                "id": arow[0],
-                "chat_id": arow[1],
-                "date": arow[2],
-                "sender": arow[3],
-                "reply_to_id": arow[4],
-                "text": arow[5] or ""
-            }
+            anchor_msg = {"id": arow[0], "chat_id": arow[1], "date": arow[2], "sender": arow[3], "reply_to_id": arow[4], "text": arow[5] or ""}
 
     summary_short = None
     candidate_entities = None
@@ -142,6 +127,7 @@ def get_thread(
             candidate_entities = trow[1]
 
     audit_data, compiled_facts = get_thread_audit_and_facts(conn, row[1], actual_tid)
+    chain_ctx = get_chain_context(conn, actual_tid)
     conn.close()
 
     start_d = thread_msgs[0]["date"] if (is_multi_part and thread_msgs) else row[4]
@@ -170,7 +156,8 @@ def get_thread(
         "child_thread_ids": children,
         "chain_mode": chain_mode,
         "is_full_chain": is_multi_part,
-        "chain_thread_ids": chain_tids
+        "chain_thread_ids": chain_tids,
+        "chain_context": chain_ctx
     }
 
 
@@ -246,7 +233,9 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
     elif chain_mode == "full":
         print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label} [FULL CHAIN: {len(t['chain_thread_ids'])} parts: {', '.join(t['chain_thread_ids'])}]")
     else:
-        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}")
+        badge = format_part_badge(t.get("chain_context"))
+        part_tag = f" [{badge}]" if badge else ""
+        print(f"📜 CONVERSATION THREAD: {t['thread_id']}{c_label}{part_tag}")
         if t.get("parent_thread_id"):
             print(f"⬆️  Parent Thread:     {t['parent_thread_id']}  (Audit previous: python3 .agents/scripts/query_chat.py -t {t['parent_thread_id']} | All backward: --backward)")
         if t.get("child_thread_ids"):
@@ -255,7 +244,8 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
     print(f"Timeframe:         {t['start_date'][:16].replace('T', ' ')} to {t['end_date'][:16].replace('T', ' ')}")
     print(f"Messages:          {t['message_count']}")
     print(f"Participants:      {t['participants']} (Initiator: {t['initiator']})")
-    if t.get("summary_short"):
+    is_cache_return = _has_admissible_cache(t) and not force
+    if (summary_only or is_cache_return) and t.get("summary_short"):
         print(f"📋 Summary:          {t['summary_short']}")
     if t.get("candidate_entities") and t["candidate_entities"] not in ("[]", "None", ""):
         print(f"👥 Extracted Entities: {t['candidate_entities']}")
@@ -308,6 +298,10 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
             print(f"[#{m['id']} | {m['date'][:16].replace('T', ' ')}] {m['sender']}: {prefix}{fmt_m}")
     else:
         print(t["dialogue_text"])
+
+    chain_footer = format_full_read_chain_footer(t.get("chain_context"), chain_mode=chain_mode)
+    if chain_footer:
+        print(f"\n{chain_footer}")
 
     # Directional continuation options for partitioned threads (only when viewing single part)
     if not t.get("is_full_chain") and (t.get("parent_thread_id") or t.get("child_thread_ids")):
