@@ -15,6 +15,7 @@ from .inspected_threads import (
     get_thread_audit_and_facts,
     print_inspected_threads,
 )
+from .formatters import DEFAULT_QUOTE_DISPLAY_CHARS, format_discovered_quote_line
 
 VALID_SPHERES: Set[str] = {"A", "B", "C", "D", "E", "F"}
 
@@ -464,7 +465,7 @@ def export_chapter_evidence_package(
     }
 
 
-def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[str] = None) -> None:
+def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[str] = None, max_quote_chars: int = DEFAULT_QUOTE_DISPLAY_CHARS) -> None:
     """Pretty print discovered facts and their linked quotes in terminal format."""
     print("\n" + "=" * 80)
     title = f"📋 DISCOVERED FACTS & LINKED EVIDENCE"
@@ -478,6 +479,7 @@ def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[s
         print("=" * 80 + "\n")
         return
 
+    seen_quotes: Set[Tuple[int, str]] = set()
     for f in facts:
         subj_str = f"Subject: {f['subject']} | " if f.get("subject") else ""
         sph_str = f"Sphere {f['sphere_id']} | " if f.get("sphere_id") else ""
@@ -487,6 +489,5 @@ def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[s
         print(f"  {tid_str}Discovered by: {f['discovered_by']} ({f['created_at'][:10]})")
         print(f"  Summary: {f['fact_summary']}")
         for q in f.get("quotes", []):
-            role_tag = f"[{q['evidence_role']}] " if q.get("evidence_role") else ""
-            print(f"    ↳ {role_tag}[#{q['msg_id']}] {q['verbatim_quote'][:120]}")
+            print(format_discovered_quote_line(q, seen_quotes, max_chars=max_quote_chars))
     print("\n" + "=" * 80 + "\n")
