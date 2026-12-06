@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--with-context", "-wc", type=int, nargs="?", const=5, default=0, help="Display windowed context (±N messages, default 5) around matching messages in search")
     parser.add_argument("--sender", "-S", type=str, help="Filter message search (-s) by sender name or alias")
     parser.add_argument("--search-threads", "-st", action="append", help="Search full dialogue threads via FTS5 (can be repeated)")
-    parser.add_argument("--thread", "-t", action="append", help="Display transcript of a thread by thread_id or message_id (can be repeated)")
+    parser.add_argument("--thread", "-t", nargs="+", action="extend", help="Display transcript of one or more threads by thread_id or message_id (supports space-separated or comma-separated lists and repeated flags)")
     parser.add_argument("--forward", "--onwards", "-fwd", action="store_true", help="Display this thread partition and all subsequent child partitions to the end of the conversation")
     parser.add_argument("--backward", "--backwards", "-bwd", action="store_true", help="Display this thread partition and all preceding parent partitions back to the conversation start")
     parser.add_argument("--full", action="store_true", help="Display full uninterrupted conversation across all child/parent partitions for -t")

@@ -15,7 +15,7 @@ def _extract_thread_ids(cmd: str) -> List[str]:
     matches: List[str] = []
     for flag, tail in THREAD_ARG_REGEX.findall(cmd):
         tokens = tail.split()
-        if flag in ("-ts", "--thread-snippets"):
+        if flag in ("-ts", "--thread-snippets", "-t", "--thread"):
             for tok in tokens:
                 if tok.startswith("-"):
                     break
