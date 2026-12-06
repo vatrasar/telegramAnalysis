@@ -9,6 +9,8 @@ specialized workers (`entity-investigator`, `interlocutor-dyad-profiler`,
 """
 
 import json
+import math
+import re
 import sqlite3
 import subprocess
 import time
@@ -39,6 +41,8 @@ STAGE2_SUBSTAGES = (
 )
 VALID_SUBSTAGES = (
     *STAGE2_SUBSTAGES,
+    "3a_extract",
+    "3b_synthesize",
     "3_spheres",
     "4a_triage",
     "4b_forensic",
@@ -151,6 +155,20 @@ def db_query(sql: str, params: Tuple[Any, ...] = ()) -> List[Tuple[Any, ...]]:
 
 def chunked(items: List[Any], size: int) -> List[List[Any]]:
     return [items[i:i + size] for i in range(0, len(items), size)]
+
+
+def balanced_chunks(items: List[Any], max_size: int) -> List[List[Any]]:
+    if not items:
+        return []
+    n_batches = max(1, math.ceil(len(items) / max(1, max_size)))
+    base, rem = divmod(len(items), n_batches)
+    out: List[List[Any]] = []
+    idx = 0
+    for b in range(n_batches):
+        sz = base + (1 if b < rem else 0)
+        out.append(items[idx:idx + sz])
+        idx += sz
+    return out
 
 
 async def run_batched(items: List[Any], fn, batch_size: int = MAX_CONCURRENCY) -> List[Any]:
@@ -952,10 +970,90 @@ if MODE != "atena":
         log(f"✅ Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} facts [{fmt_time(t_s)}]")
 
     # =============================================================================
-    # STAGE 3: 50 LIFE SPHERES (A-F PARALLEL)
+    # STAGE 3: THREAD-FIRST EXTRACTION (3A) + PURE SPHERE SYNTHESIS (3B)
     # =============================================================================
     t_s = time.monotonic()
-    phase("🧭 Stage 3 · 50 Life Spheres Investigation (A–F)")
+    phase("🧭 Stage 3 · Thread-First Extraction (3A) & Life Spheres Synthesis (3B)")
+
+    STAGE3A_WORKER_BATCH = 48
+    STAGE3A_TURN_SIZE = 16
+
+    def _parse_sphere_set(raw: Optional[str]) -> set:
+        if not raw:
+            return set()
+        tokens = re.findall(r"\b([A-F])\b", str(raw).upper())
+        if not tokens:
+            tokens = [ch for ch in str(raw).upper() if ch in "ABCDEF"]
+        return set(tokens)
+
+    def collect_pending_stage3a_threads() -> List[Tuple[str, str]]:
+        has_triage = db_query("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")[0][0] > 0
+        if not has_triage:
+            return []
+        tcols = {r[1] for r in db_query("PRAGMA table_info(thread_triage);")}
+        if "covered_spheres" not in tcols:
+            return []
+        rows = db_query(
+            """
+            SELECT tt.thread_id, tt.covered_spheres
+            FROM thread_triage tt
+            JOIN threads t ON t.thread_id = tt.thread_id AND t.chat_id = tt.chat_id
+            WHERE tt.chat_id = ? AND tt.covered_spheres IS NOT NULL AND trim(tt.covered_spheres) != ''
+            ORDER BY t.start_date ASC, tt.thread_id ASC
+            """,
+            (CHAT_ID,),
+        )
+        audited_map: Dict[str, set] = {}
+        has_insp = db_query("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")[0][0] > 0
+        if has_insp:
+            for tid, cov, csph in db_query(
+                "SELECT thread_id, coalesce(coverage, 'full'), covered_spheres FROM inspected_threads WHERE chat_id = ?",
+                (CHAT_ID,),
+            ):
+                if cov == "full":
+                    audited_map[tid] = _parse_sphere_set(csph)
+
+        pending: List[Tuple[str, str]] = []
+        for tid, raw_sph in rows:
+            target_set = _parse_sphere_set(raw_sph)
+            if not target_set:
+                continue
+            done_set = audited_map.get(tid, set())
+            if target_set.issubset(done_set):
+                continue
+            pending.append((tid, ",".join(sorted(target_set))))
+        return pending
+
+    def make_stage3a_extractor(worker_items: List[Tuple[str, str]]):
+        turns = chunked(worker_items, STAGE3A_TURN_SIZE)
+        turn_lines = []
+        for idx, t_chunk in enumerate(turns, 1):
+            tids_str = " ".join(tid for tid, _ in t_chunk)
+            sph_hints = ", ".join(f"{tid}->[{sph}]" for tid, sph in t_chunk)
+            turn_lines.append(
+                f"  - Turn {idx}: `python3 .agents/scripts/query_chat.py -C {CHAT_ID} -ts {tids_str} --sphere AUTO`\n"
+                f"    Target spheres: {sph_hints}"
+            )
+        turns_block = "\n".join(turn_lines)
+        prompt = (
+            f"[STAGE-3A-THREAD-FIRST-MODE] Extract sphere-tagged psychological facts across {len(worker_items)} unique threads "
+            f"for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            f"1. Load `--subject-brief` and `--entity-briefs` once at start.\n"
+            f"2. Process these {len(turns)} sequential turns in order (to maximize prompt cache reuse; escalate to `-t <tid>` ONLY if a snippet is ambiguous):\n"
+            f"{turns_block}\n"
+            f"3. After each turn: persist atomic facts with verbatim quotes via `--record-facts-batch{SUBJ_CLI_STR}` setting each fact's `\"sphere\"` to its matching target letter (`A`..`F`); "
+            f"stage any unmapped human third parties via `--stage-entity`; "
+            f"and mark every audited thread via `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --record-thread-audit <tid> --sphere \"<spheres>\" --stage stage3a --coverage full --findings \"<1-sentence summary>\"`.\n"
+            "4. Do NOT run `--anomaly-check`, do NOT update `checklist.py` or `thread_checklist.py`, and do NOT draft `.md` files.\n"
+            "Return compact JSON receipt."
+        )
+        return tracked_agent(
+            "stage3a",
+            prompt,
+            RECEIPT_SCHEMA,
+            role=f"Stage 3A Thread-First Extractor ({len(worker_items)} threads)",
+            type_name="forensic-thread-investigator",
+        )
 
     def make_sphere_agent(sp: Tuple[str, str, str]):
         letter, slug, title = sp
@@ -966,10 +1064,13 @@ if MODE != "atena":
             else f"4. If any criteria are `completed`, draft `{SECTIONS_DIR}/03_{letter.lower()}_{slug}.md` in Polish (omit `no_data` items; skip file only if 100% `no_data`).\n"
         )
         prompt = (
-            f"Investigate Life Sphere `{letter}` ({title}) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            f"1. Pull sphere criteria via `python3 .agents/scripts/checklist.py -C {CHAT_ID}{SUBJ_CLI_STR} --list --sphere {letter} --detailed`, then `--facts-for-sphere {letter}{SUBJ_CLI_STR}`, `--inspected-threads --sphere {letter}`, and `--shard-sphere {letter} --batch-size 15`.\n"
-            f"2. Audit assigned threads via `-ts <tids> --sphere {letter}` (adaptive scaling U<=20 vs U>20).\n"
-            f"3. Stage any unmapped third parties via `--stage-entity`; persist atomic facts via `--record-facts-batch{SUBJ_CLI_STR}`; update `checklist.py -C {CHAT_ID}{SUBJ_CLI_STR}` (`completed` or `--batch-update ... --set-status no_data`).\n"
+            f"Synthesize Life Sphere `{letter}` ({title}) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`) in Pure Synthesis Mode (0 sub-workers).\n"
+            "Wave 3A Thread-First extraction has already persisted sphere-tagged facts into SQLite.\n"
+            f"1. Pull sphere criteria via `python3 .agents/scripts/checklist.py -C {CHAT_ID}{SUBJ_CLI_STR} --list --sphere {letter} --detailed`, "
+            f"`--facts-for-sphere {letter}{SUBJ_CLI_STR}`, and `--entity-briefs`.\n"
+            f"2. DO NOT spawn subagents (`invoke_subagent` disabled). Escalate to `-ts <tid> --sphere {letter}` or `-t <tid>` ONLY if a specific criterion has an unexplained gap or contradiction.\n"
+            f"3. Stage any newly discovered third parties via `--stage-entity`; persist any new synthesis-level facts via `--record-facts-batch{SUBJ_CLI_STR}`; "
+            f"update `checklist.py -C {CHAT_ID}{SUBJ_CLI_STR}` (`completed` or `--batch-update ... --set-status no_data`).\n"
             + draft_step
             + "Return compact JSON receipt."
         )
@@ -989,6 +1090,22 @@ if MODE != "atena":
 
     if not skip_stage3:
         run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--init"])
+
+        skip_3a = RESUME and START_SUBSTAGE == "3b_synthesize"
+        if not skip_3a and RESUME and START_SUBSTAGE != "3a_extract" and is_checkpoint_done(CHAT_ID, SUBJECT_SLUG, "3a_extract"):
+            skip_3a = True
+            log("▸ Wave 3A Thread-First extraction (`3a_extract`) checkpoint done — skipping")
+
+        if not skip_3a:
+            pending_3a = collect_pending_stage3a_threads()
+            if pending_3a:
+                worker_batches = balanced_chunks(pending_3a, STAGE3A_WORKER_BATCH)
+                log(f"▸ Wave 3A: dispatching {len(worker_batches)} parallel Thread-First extractor(s) across {len(pending_3a)} unique thread(s) (~{STAGE3A_WORKER_BATCH}/worker, {STAGE3A_TURN_SIZE}/turn)...")
+                await parallel(worker_batches, make_stage3a_extractor)
+            else:
+                log("▸ Wave 3A: 0 un-audited sphere threads remaining — skipping extraction")
+            save_checkpoint(CHAT_ID, SUBJECT_SLUG, "3a_extract")
+
         pending_spheres_pre = {
             r[0] for r in db_query(
                 "SELECT DISTINCT sphere_id FROM life_spheres_checklist WHERE chat_id = ? AND status = 'pending'",
@@ -1009,8 +1126,8 @@ if MODE != "atena":
         target_spheres = [sp for sp in SPHERES if sp[0] in pending_spheres_pre] or SPHERES
         skipped_spheres = [sp[0] for sp in SPHERES if sp not in target_spheres]
         if skipped_spheres:
-            log(f"▸ Stage 3 resume: skipping completed sphere(s) {', '.join(skipped_spheres)}")
-        log(f"▸ Launching {len(target_spheres)} parallel Life Sphere investigator(s) ({', '.join(sp[0] for sp in target_spheres)})...")
+            log(f"▸ Wave 3B resume: skipping completed sphere(s) {', '.join(skipped_spheres)}")
+        log(f"▸ Wave 3B: launching {len(target_spheres)} parallel Life Sphere synthesizer(s) ({', '.join(sp[0] for sp in target_spheres)}) [0 sub-workers]...")
         await parallel(target_spheres, make_sphere_agent)
 
         gate2 = run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=False)

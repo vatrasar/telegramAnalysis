@@ -150,3 +150,15 @@ After Steps 1–4 for each assigned thread (up to 10 threads), return one compac
 - Summary of Adversarial Anomaly Post-Check results
 - Anchored quote IDs recorded per thread
 - `NEW ENTITIES STAGED: <N or None>`
+
+---
+
+## 3. `[STAGE-3A-THREAD-FIRST-MODE]` (Wave 3A Multi-Sphere Extraction)
+When dispatched by `run_pipeline.py` with `[STAGE-3A-THREAD-FIRST-MODE]` (typically `45–50` unique threads pre-chunked into `3` sequential turns of `15–17` threads):
+1. Load `--subject-brief` and `--entity-briefs` once at start.
+2. Process each pre-chunked turn sequentially via `python3 .agents/scripts/query_chat.py -C <chat_id> -ts <turn_tids> --sphere AUTO` (maximizes prompt cache hit on turns 2–3; escalate to `-t <tid>` ONLY if a snippet is ambiguous).
+3. After each turn:
+   - Persist atomic facts with verbatim `[#ID | YYYY-MM-DD]` quotes via `--record-facts-batch`, setting each fact's `"sphere"` to its matching `[Target Spheres: ...]` letter (`A`–`F`).
+   - Mark each audited thread via `python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <tid> --sphere "<A,D,E>" --stage stage3a --coverage full --findings "<1-sentence summary>"`.
+   - Stage any unmapped human third parties via `--stage-entity`.
+4. !FORBID running `--anomaly-check`, updating `checklist.py` or `thread_checklist.py`, or drafting `.md` files in Stage 3A. Return compact JSON receipt.

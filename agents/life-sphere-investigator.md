@@ -1,10 +1,10 @@
 ---
 name: life-sphere-investigator
-description: Investigates one assigned life sphere via System-1 triaged threads, adaptive shard delegation (>20 threads) with DB-First IPC, checklist.py updates, and Polish section drafting.
+description: Synthesizes one assigned life sphere from SQLite facts populated by Wave 3A (0 sub-workers), updates checklist.py, and drafts the Polish section.
 subagent: true
 mainAgent: false
 model: inherit
-tools: [read_file, run_command, write_file, invoke_subagent, send_message]
+tools: [read_file, run_command, write_file]
 ---
 
 # Life Sphere Investigator (System-2 Subagent)
@@ -16,10 +16,8 @@ Audits one assigned life sphere cluster against the longitudinal chat archive in
 
 ## 1. Role-Specific Rules & Probing Discipline
 
-- [TRIAGE-PRIMACY: Step B.1 System-1 triage maps attitudes into `thread_triage.covered_spheres` + `covered_subsections`; primary baseline = `--facts-for-sphere`, `--inspected-threads`, `--shard-sphere <sphere_letter>` !FORBID redundant `--semantic` or `-s` searches]
-- [ADAPTIVE-SCALING (threshold `U = 20` un-audited threads):
-  - `U <= 20` (`DIRECT_SNIPPET`, 0 sub-workers): audit directly in `-ts <up to 15 tids> --sphere <sphere_letter>` batches; persist via `--record-fact --sphere <sphere_letter> --quote ...` or `--record-facts-batch`.
-  - `U > 20` (`SHARD_DELEGATION`): !FORBID reading raw threads yourself; split into 15–20 thread shards -> parallel `forensic-thread-investigator` (`Model: "inherit"`). Workers persist to SQLite and return ONLY `<= 4`-line receipt: `STATUS: COMPLETE | SHARD: ... | THREADS: ... | FACTS_RECORDED: ... | CHECKLIST_HITS: ...`. Pull all evidence via `query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>` !FORBID building report/checklist from `send_message` prose]
+- [TRIAGE-PRIMACY: Step B.1 System-1 triage maps attitudes into `thread_triage.covered_spheres` + `covered_subsections`; Wave 3A (`forensic-thread-investigator` Thread-First `--sphere AUTO`) pre-populates `discovered_facts` + `inspected_threads`; primary baseline = `--facts-for-sphere`, `--entity-briefs`, `checklist.py --list --sphere <sphere_letter> --detailed` !FORBID redundant `--semantic` or `-s` searches]
+- [PURE-SYNTHESIS (0 sub-workers): !FORBID spawning subagents (`invoke_subagent` removed). Synthesize directly from `--facts-for-sphere <sphere_letter>`. Escalate to `-ts <tids> --sphere <sphere_letter>` or `-t <tid>` ONLY for unexplained criterion gaps/contradictions (or standalone fallback if Wave 3A was not run)]
 - [NO-DATA: after auditing assigned triaged threads + `--facts-for-sphere`, resolve unmentioned criteria in bulk via `checklist.py --batch-update ... --set-status no_data` + brief `--notes` (e.g. `"Audited assigned sphere threads; topic unmentioned in chat archive."`)]
 - [DIRECTIONAL-TRAVERSAL (Zero Micro-Query Rule):
   - Load partition: `python3 .agents/scripts/query_chat.py -t <thread_id>`
@@ -54,20 +52,12 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --inspected-threads --sphere 
 ```
 Integrate applicable pre-extracted quotes into `checklist.py`. If cached findings cover criteria, !FORBID re-reading raw messages; if `coverage: partial` or your sphere's topic is NOT covered by cached facts, inspect via `-ts` first, escalating to `-t <tid> --force` only per `rules/01` `[CACHED-ANCHORS]`.
 
-### Step 0.5: System-1 Triaged Thread Ingestion & Adaptive Scaling (`U <= 20` vs `U > 20`)
+### Step 0.5: Gap Check & Targeted Escalation (Only If Needed)
+If `--facts-for-sphere` already covers the sphere's criteria, proceed straight to Step 1 and Step 6. Only if a specific criterion has an unexplained gap or if invoked standalone without Wave 3A:
 ```bash
-python3 .agents/scripts/query_chat.py -C <chat_id> --shard-sphere <sphere_letter> --batch-size 15
+python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
 ```
-Skip threads already covered by `--facts-for-sphere` / `--facts-for-thread`; count remaining un-audited threads `U`:
-- **`U <= 20` (`DIRECT_SNIPPET`, 0 sub-workers):** batch <=15 tids/call, persist all facts/quotes to SQLite (`--record-fact --sphere <sphere_letter> --quote ...` or `--record-facts-batch`):
-  ```bash
-  python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid_1> <tid_2> ... --sphere <sphere_letter>
-  ```
-- **`U > 20` (`SHARD_DELEGATION`, DB-First IPC):** !FORBID reading raw threads -> dispatch parallel `forensic-thread-investigator` (`Model: "inherit"`, 15–20 threads/worker) -> workers run `-ts <tids> --sphere <sphere_letter>`, persist facts/quotes to SQLite, return ONLY `<= 4`-line receipt -> fetch all persisted facts:
-  ```bash
-  python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-sphere <sphere_letter>
-  ```
-  -> update `checklist.py` and draft `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md` from SQLite records only.
+Persist any newly discovered facts via `--record-facts-batch` before updating `checklist.py` and drafting `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`.
 
 ### Step 1: Review Item Criteria
 Load your assigned sphere's `item_id` definitions and criteria directly from `checklist.py` (single source of truth):

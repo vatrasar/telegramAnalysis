@@ -20,6 +20,10 @@ from .reply_context import (
     resolve_in_memory_reply_parents,
     format_missing_reply_parents_block,
 )
+from .extraction_cache import (
+    resolve_sphere_targets_and_prompt,
+    check_snippet_cache_or_acquire_lock,
+)
 
 SHORT_THREAD_THRESHOLD: int = 15
 DEFAULT_WINDOW_RADIUS: int = 4
@@ -365,7 +369,8 @@ def run_extraction_thread_snippets(
     is_anomaly: bool = False,
     chat_id: Optional[str] = None,
     window: int = DEFAULT_WINDOW_RADIUS,
-    config: Optional[Dict[str, Any]] = None
+    config: Optional[Dict[str, Any]] = None,
+    force: bool = False,
 ) -> Dict[str, Any]:
     """Execute extraction snippets across a list of thread IDs."""
     if not thread_ids:
@@ -383,11 +388,9 @@ def run_extraction_thread_snippets(
         conn.close()
         return {"error": "no_valid_threads_found", "threads": {}}
 
-    # Select appropriate extraction prompt
     if sphere:
         s_upper = sphere.upper().strip()
-        focus_prompt = SPHERE_EXTRACTION_PROMPTS.get(s_upper, DEFAULT_EXTRACTION_PROMPT)
-        focus_label = f"Sphere {s_upper}"
+        focus_label = "Auto Spheres" if s_upper in ("AUTO", "ALL") else f"Sphere {s_upper}"
     elif is_anomaly:
         focus_prompt = ANOMALY_EXTRACTION_PROMPT
         focus_label = "Psychological Anomalies / Crises"
@@ -400,13 +403,29 @@ def run_extraction_thread_snippets(
 
     results: Dict[str, Any] = {}
     for c_tid in canonical_tids:
+        target_spheres: List[str] = []
+        thread_prompt = focus_prompt if not sphere else DEFAULT_EXTRACTION_PROMPT
+        if sphere:
+            target_spheres, thread_prompt, _ = resolve_sphere_targets_and_prompt(
+                conn, chat_id, c_tid, sphere, SPHERE_EXTRACTION_PROMPTS, DEFAULT_EXTRACTION_PROMPT
+            )
+
+        cached = check_snippet_cache_or_acquire_lock(
+            db_path, conn, chat_id, c_tid, target_spheres, force=force
+        )
+        if cached is not None:
+            results[c_tid] = cached
+            continue
+
         snip_info = resolve_single_thread_extraction_snippet(
             conn=conn,
             thread_id=c_tid,
-            focus_prompt=focus_prompt,
+            focus_prompt=thread_prompt,
             window_radius=window,
             config=config
         )
+        if target_spheres:
+            snip_info["target_spheres"] = target_spheres
         results[c_tid] = snip_info
 
     conn.close()
@@ -443,13 +462,25 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
     print("=" * 80)
 
     for tid, info in data.get("threads", {}).items():
+        spheres_tag = f" [Target Spheres: {', '.join(info['target_spheres'])}]" if info.get("target_spheres") else ""
+        if info.get("cache_hit"):
+            waited_str = " (after waiting for concurrent auditor)" if info.get("waited") else ""
+            audit = info.get("audit") or {}
+            facts = info.get("facts") or []
+            print(f"\n--- [THREAD: {tid}]{spheres_tag} (CACHE HIT{waited_str}) ---")
+            if audit.get("findings_summary"):
+                print(f"  💡 Cached Audit ({audit.get('coverage', 'full')}): {audit['findings_summary']}")
+            for f in facts:
+                print(f"     • Fact #{f.get('fact_id')} [{f.get('sphere_letter') or '-'}]: {f.get('fact_summary')}")
+            continue
+
         t_tot = info.get("total_messages", 0)
         t_sel = info.get("selected_messages", 0)
         t_red = info.get("reduction_pct", 0)
         is_full = info.get("is_full_thread", False)
         mode_str = "Full Thread" if is_full else f"Snippets ({t_red}% reduced)"
 
-        print(f"\n--- [THREAD: {tid}] ({t_sel}/{t_tot} msgs | {mode_str}) ---")
+        print(f"\n--- [THREAD: {tid}]{spheres_tag} ({t_sel}/{t_tot} msgs | {mode_str}) ---")
         quotes = info.get("verified_quotes", [])
         if quotes:
             print("  📌 Key Extracted Quotes:")
