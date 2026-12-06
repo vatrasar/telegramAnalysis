@@ -14,6 +14,7 @@ import urllib.error
 from typing import Dict, Any, List, Optional, Tuple
 
 from common.spheres import SPHERE_BY_LETTER
+from query_engine.fact_router_decider import parse_sphere_tags
 
 DOMAIN_SPECS = {
     "family": {
@@ -106,8 +107,9 @@ def _classify_fact_to_domain(category: str, sphere_id: str) -> str:
         return "romantic"
     if "career" in cat or "academ" in cat or "politic" in cat or "socio" in cat or "cultur" in cat:
         return "career_values"
-    if sid in SPHERE_BY_LETTER:
-        return SPHERE_BY_LETTER[sid].fact_packet_domain
+    for sid_letter in parse_sphere_tags(sphere_id):
+        if sid_letter in SPHERE_BY_LETTER:
+            return SPHERE_BY_LETTER[sid_letter].fact_packet_domain
 
     return "family"
 

@@ -16,6 +16,7 @@ from .client import (
 )
 from .indexer import index_threads
 from .chunks import resolve_thread_snippet, DEFAULT_CONTEXT_WINDOW
+from query_engine.fact_router_decider import sql_sphere_match_clause, sql_sphere_match_param
 
 
 DEFAULT_MIN_SCORE: float = 0.55
@@ -346,8 +347,8 @@ def search_semantic_facts(
             sql += " AND (lower(f.subject) = lower(?) OR f.subject = '' OR f.subject IS NULL) "
             params.append(str(subject_filter).strip())
         if sphere_filter:
-            sql += " AND upper(f.sphere_id) = ? "
-            params.append(sphere_filter.upper())
+            sql += f" AND {sql_sphere_match_clause('f.sphere_id')} "
+            params.append(sql_sphere_match_param(sphere_filter))
         sql += " LIMIT ? "
         params.append(top_k)
         cur.execute(sql, params)
@@ -373,8 +374,8 @@ def search_semantic_facts(
         sql += " AND (lower(fe.subject) = lower(?) OR fe.subject = '' OR fe.subject IS NULL) "
         f_params.append(str(subject_filter).strip())
     if sphere_filter:
-        sql += " AND upper(fe.sphere_id) = ? "
-        f_params.append(sphere_filter.upper())
+        sql += f" AND {sql_sphere_match_clause('fe.sphere_id')} "
+        f_params.append(sql_sphere_match_param(sphere_filter))
 
     cur.execute(sql, f_params)
     scored = []
