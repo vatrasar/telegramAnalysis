@@ -55,11 +55,43 @@ def _is_proper_single_name(name: str) -> bool:
     return low not in GENERIC_IGNORE_TOKENS and low not in ANONYMOUS_ARCHETYPE_TOKENS
 
 
-def _shared_meaningful_name_tokens(name_a: str, name_b: str) -> List[str]:
-    """Return sorted shared 3+ char alphabetic name tokens excluding generic noise."""
+def _get_participant_ignore_tokens(db_path: str, chat_id: str) -> Set[str]:
+    """Collect chat_name and sender name tokens (+ possessive 's' forms) to exclude from shared_name."""
+    tokens: Set[str] = set()
     tok_re = re.compile(r"\b[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}\b")
-    ta = {w for w in tok_re.findall((name_a or "").lower()) if w not in GENERIC_IGNORE_TOKENS}
-    tb = {w for w in tok_re.findall((name_b or "").lower()) if w not in GENERIC_IGNORE_TOKENS}
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute("SELECT chat_name FROM chats WHERE chat_id = ?;", (chat_id,))
+        row = cur.fetchone()
+        if row and row[0]:
+            for w in tok_re.findall(str(row[0]).lower()):
+                tokens.add(w)
+                tokens.add(f"{w}s")
+        cur.execute("SELECT DISTINCT sender FROM messages WHERE chat_id = ? LIMIT 20;", (chat_id,))
+        for (sender,) in cur.fetchall():
+            if sender:
+                for w in tok_re.findall(str(sender).lower()):
+                    tokens.add(w)
+                    tokens.add(f"{w}s")
+        conn.close()
+    except sqlite3.Error:
+        pass
+    return tokens
+
+
+def _shared_meaningful_name_tokens(
+    name_a: str,
+    name_b: str,
+    extra_ignore: Optional[Set[str]] = None,
+) -> List[str]:
+    """Return sorted shared 3+ char alphabetic name tokens excluding generic and participant noise."""
+    tok_re = re.compile(r"\b[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}\b")
+    ignore = GENERIC_IGNORE_TOKENS | (extra_ignore or set())
+    ca = re.sub(r"['’]s\b", "", (name_a or "").lower())
+    cb = re.sub(r"['’]s\b", "", (name_b or "").lower())
+    ta = {w for w in tok_re.findall(ca) if w not in ignore}
+    tb = {w for w in tok_re.findall(cb) if w not in ignore}
     return sorted(ta & tb)
 
 
@@ -78,13 +110,14 @@ def _eval_neighbor_candidate(
     window_days: int,
     max_thread_cohort: int,
     is_registered: bool,
+    extra_ignore: Optional[Set[str]] = None,
 ) -> Optional[Tuple[int, List[str]]]:
     """Evaluate whether candidate B is a meaningful suspected neighbor for A; return (score, reasons) or None."""
     if {circle_a, circle_b} == {"subject", "interlocutor"}:
         return None
 
     shared_ids = sorted(anchors_a & anchors_b)
-    shared_name = _shared_meaningful_name_tokens(name_a, name_b)
+    shared_name = _shared_meaningful_name_tokens(name_a, name_b, extra_ignore=extra_ignore)
     shared_threads = sorted(t for t in (threads_a & threads_b) if t)
     day_delta = _dates_within_window(dates_a, dates_b, window_days=window_days)
 
@@ -136,6 +169,7 @@ def enrich_pending_entities(
         return pending
 
     registered = get_chat_entities(db_path, chat_id=chat_id)
+    participant_tokens = _get_participant_ignore_tokens(db_path, chat_id)
 
     all_msg_ids: Set[int] = set()
     pending_raw: List[Tuple[Set[int], Set[str], List[str]]] = []
@@ -188,6 +222,7 @@ def enrich_pending_entities(
                 p["proposed_name"], c_a, mids_a, tids_a, dates_a,
                 other_p["proposed_name"], c_b, *p_profiles[jdx],
                 thread_pending_counts, date_window_days, max_thread_cohort, is_registered=False,
+                extra_ignore=participant_tokens,
             )
             if ev:
                 score, reasons = ev
@@ -204,6 +239,7 @@ def enrich_pending_entities(
                 p["proposed_name"], c_a, mids_a, tids_a, dates_a,
                 reg_e["name_or_alias"], c_b, *r_profiles[rdx],
                 thread_pending_counts, date_window_days, max_thread_cohort, is_registered=True,
+                extra_ignore=participant_tokens,
             )
             if ev:
                 score, reasons = ev
