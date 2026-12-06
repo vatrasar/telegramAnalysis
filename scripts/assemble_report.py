@@ -16,16 +16,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+from common.chapters import get_canonical_h2_headings
 from common.spheres import SPHERE_SECTION_REGEX
 
-_CANONICAL_H2 = {
-    "01_dossier": "## 1. Karta Profilu i Synteza Wykonawcza",
-    "04_attachment_ocean": "## 4. Profil Psychologiczny: Styl Przywiązania i Wielka Piątka (OCEAN)",
-    "05_reliability_and_defenses": "## 5. Mechanizmy Obronne, Ślepe Plamki i Wiarygodność Deklaracji",
-    "06_tactical_playbook": "## 6. Praktyczny Playbook Komunikacyjny",
-    "07_matrix": "## 7. Zbiorcza Macierz Podsumowująca",
-    "08_portrait_prompt": "## Dodatek: Portret Symboliczny (Prompt Obrazu)",
-}
+_CANONICAL_H2 = get_canonical_h2_headings()
 
 
 def find_section_files(sections_dir: str) -> List[str]:
