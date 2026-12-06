@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,7 +26,43 @@ SUBJECT: str = args.get("subject", "")
 MODE: str = str(args.get("mode", "full")).strip().lower()
 if MODE not in ("full", "vextra", "atena"):
     raise ValueError(f"Unknown pipeline mode '{MODE}'. Expected 'full', 'vextra', or 'atena'.")
-DEV_FEEDBACK: bool = bool(args.get("dev_feedback", False))
+def _parse_bool(value: Any) -> bool:
+    """Parse boolean configuration values safely (handling strings like 'true'/'false')."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _resolve_dev_feedback(workflow_args: Dict[str, Any], db_path: Path) -> Tuple[bool, str]:
+    """Resolve dev_feedback flag: explicit workflow args -> config/embeddings_config.json -> False."""
+    if "dev_feedback" in workflow_args and workflow_args["dev_feedback"] is not None:
+        return _parse_bool(workflow_args["dev_feedback"]), "args"
+
+    explicit_cfg = workflow_args.get("config_path")
+    if explicit_cfg:
+        candidates = [Path(str(explicit_cfg))]
+    else:
+        candidates = [Path("config/embeddings_config.json"), db_path.parent / "config" / "embeddings_config.json"]
+
+    for cfg_path in candidates:
+        if cfg_path.is_file():
+            try:
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                return _parse_bool(cfg.get("dev_feedback", False)), str(cfg_path)
+            except (OSError, json.JSONDecodeError) as exc:
+                sys.stderr.write(
+                    f"[WARNING] Failed to read dev_feedback from {cfg_path}: {exc}; defaulting to False.\n"
+                )
+                return False, "default_error"
+
+    return False, "default"
+
+
+DEV_FEEDBACK, DEV_FEEDBACK_SOURCE = _resolve_dev_feedback(args, DB_PATH)
 RESUME: bool = bool(args.get("resume", True))
 START_STAGE: int = int(args.get("start_stage", 0) or 0)
 if not 0 <= START_STAGE <= 6:
@@ -603,6 +640,8 @@ if pf.returncode != 0:
     log(f"❌ Pre-flight config check FAILED (rc={pf.returncode})")
     raise RuntimeError(f"Pre-flight failed (rc={pf.returncode}):\n{pf.stdout}\n{pf.stderr}")
 log("✅ Pre-flight config & OpenRouter connectivity verified")
+if DEV_FEEDBACK:
+    log(f"📝 Active dev_feedback ENABLED (source={DEV_FEEDBACK_SOURCE}, run_id={RUN_ID})")
 
 if not DB_PATH.exists():
     raise RuntimeError(f"Database not found at {DB_PATH}. Run db_builder.py + vector_indexer.py first.")

@@ -38,7 +38,8 @@ def init_and_load_config() -> Dict[str, Any]:
                 "model": "qwen/qwen3-embedding-8b",
                 "triage_model": "~perplexity/pplx-decider-latest",
                 "summary_model": "scaledown/summarize",
-                "extraction_model": "scaledown/extract"
+                "extraction_model": "scaledown/extract",
+                "dev_feedback": False
             }
             with open(CONFIG_PATH, "w", encoding="utf-8") as f:
                 json.dump(default_conf, f, indent=2)
@@ -286,6 +287,16 @@ def main() -> int:
     print("=" * 70)
     print("🔍 PRE-FLIGHT OPENROUTER CONFIG VALIDATION (config/embeddings_config.json)")
     print("=" * 70)
+    raw_feedback = config.get("dev_feedback", False)
+    if isinstance(raw_feedback, bool):
+        dev_feedback = raw_feedback
+    elif isinstance(raw_feedback, (int, float)):
+        dev_feedback = bool(raw_feedback)
+    elif isinstance(raw_feedback, str):
+        dev_feedback = raw_feedback.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        dev_feedback = bool(raw_feedback)
+    print(f"[*] Dev Feedback Mode: {'ENABLED (true)' if dev_feedback else 'DISABLED (false)'}")
 
     if check_embeddings:
         codes.append(test_embeddings_connectivity(api_key, embeddings_model))
