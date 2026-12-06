@@ -87,10 +87,12 @@ def build_epistemic_questions() -> Dict[str, Any]:
         "speaker_attribution_error": {
             "type": "noul",
             "instructions": (
-                "Speaker Attribution Gate: Given the VERIFIED QUOTE SENDERS mapping from chat.db, "
+                "Speaker & Beneficiary Attribution Gate: Given the VERIFIED QUOTE SENDERS mapping from chat.db, "
                 "does this section erroneously attribute a quote, action, or intention to the wrong "
                 "speaker (e.g., claiming Subject A said or initiated something whose cited [#ID] "
-                "was actually sent by Subject B / the interlocutor)?"
+                "was actually sent by Subject B / the interlocutor), OR invent an unstated recipient/beneficiary "
+                "(e.g., claiming Subject A offered to do/buy X 'for Subject B' when the verbatim quote does not "
+                "name Subject B as the recipient and may refer to Subject A's own need)?"
             )
         },
         "overall_epistemic_rating": {

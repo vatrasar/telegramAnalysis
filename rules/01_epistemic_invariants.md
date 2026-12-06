@@ -22,6 +22,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. `N` = cited message; `N
 ## 2. Attribution Gates
 - [MEDICAL: chronic illness / psychiatric diagnosis REQUIRE serious first-person self-declaration (sender == subject) !FORBID hearsay, jokes, teasing, passing remarks]
 - [THIRD-PARTY: nicknames, physical traits, occupations, medical/demographic descriptors of discussed people belong to that entity !FORBID leakage onto Subject/Interlocutor]
+- [BENEFICIARY: action/offer/intent ("buy tests", "help", "book") !FORBID inferring recipient/beneficiary ("for X", "to help Y") unless recipient is explicitly named in verbatim quote or verified in N-5..N+5/reply-parent context; ambiguous self-vs-other action => REQUIRE --around <msg_id> -n 5 --in-thread before committing]
 - [ACTUATION: biographical fact REQUIRE proof of execution/duration ("worked there 2 years", "graduated") !FORBID irrealis->fact ("offered", "wanted to", "applied", "planned", "dreamed", "chciał")]
 - [TIMELINE: multi-year span REQUIRE verified continuity across intervening years or explicit duration statement; distinguish "known casually since" vs "actively dated during" !FORBID bridging disjoint mentions into continuous span]
 
