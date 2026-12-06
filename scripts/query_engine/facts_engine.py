@@ -287,7 +287,16 @@ def record_discovered_fact(
             eff_tid = thread_id or (norm_quotes[0].get("thread_id") if norm_quotes else None)
             if eff_tid:
                 try:
-                    mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", row[1], spheres=merged_sph or "", coverage="full")
+                    mark_thread_inspected(
+                        conn,
+                        chat_id,
+                        eff_tid,
+                        inspected_by=discovered_by or "agent",
+                        stage="fact_extraction",
+                        findings=row[1],
+                        spheres=merged_sph or "",
+                        coverage="full",
+                    )
                 except Exception:
                     pass
             return {
@@ -329,7 +338,16 @@ def record_discovered_fact(
     if eff_tid:
         try:
             cov = "full" if len(norm_quotes) >= 2 else "partial"
-            mark_thread_inspected(conn, chat_id, eff_tid, discovered_by or "agent", agent or "facts_engine", fact_summary.strip(), spheres=canon_sph or "", coverage=cov)
+            mark_thread_inspected(
+                conn,
+                chat_id,
+                eff_tid,
+                inspected_by=discovered_by or "agent",
+                stage="fact_extraction",
+                findings=fact_summary.strip(),
+                spheres=canon_sph or "",
+                coverage=cov,
+            )
         except Exception:
             pass
     return {
