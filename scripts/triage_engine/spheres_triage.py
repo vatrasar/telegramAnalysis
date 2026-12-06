@@ -3,59 +3,17 @@
 import json
 from typing import Dict, Any, List, Set
 
+from common.spheres import get_sphere_triage_definitions
 from checklist_engine.spheres_def import CHECKLIST_DEFINITIONS
 
-# Coarse sphere-level questions (A-F) preserved alongside granular subsection questions
-SPHERE_DEFINITIONS: Dict[str, Dict[str, str]] = {
-    "A": {
-        "name": "sphere_a_social",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding friendships, "
-            "social circle, meeting friends, loyalty vs doorslamming, envy, or altruism?"
-        )
-    },
-    "B": {
-        "name": "sphere_b_career_money",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding work ethic, "
-            "career ambitions, unfulfilled dreams, attitude to money, frugality vs lavishness, or budgeting?"
-        )
-    },
-    "C": {
-        "name": "sphere_c_worldview_tech",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding politics, "
-            "ideology, ethics/tolerance, racism/discrimination, tech/AI posture, or socio-economic order?"
-        )
-    },
-    "D": {
-        "name": "sphere_d_family_domestic",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding parents, "
-            "childhood imprints, siblings, apartment cleanliness, or domestic environment?"
-        )
-    },
-    "E": {
-        "name": "sphere_e_romantic",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding romantic partners, "
-            "exes, dating etiquette/norms, intimacy avoidance, push-pull dynamics, or relationship conflicts?"
-        )
-    },
-    "F": {
-        "name": "sphere_f_leisure_lifestyle",
-        "instructions": (
-            "Does this thread contain substantive behavioral evidence regarding hobbies, "
-            "sports, gym/exercise, travel, vacations, pets/animals, or distinct lifestyle quirks?"
-        )
-    }
-}
+# Coarse sphere-level questions derived from common.spheres SSOT
+SPHERE_DEFINITIONS: Dict[str, Dict[str, str]] = get_sphere_triage_definitions()
 
 SUBSECTION_QUESTION_PREFIX = "sub_"
 
 
 def build_sphere_questions() -> Dict[str, Any]:
-    """Generate discrete binary noul questions covering all 6 spheres, 26 sections, and 50 subsections."""
+    """Generate discrete binary noul questions covering all active spheres, sections, and subsections."""
     questions: Dict[str, Any] = {}
     for _, meta in SPHERE_DEFINITIONS.items():
         questions[meta["name"]] = {
@@ -75,7 +33,7 @@ def build_sphere_questions() -> Dict[str, Any]:
 
 
 def parse_sphere_answers(answers: Dict[str, Any], threshold: float = 0.50) -> Dict[str, Any]:
-    """Parse Decisions API answers into spheres (A-F), sections (category), and subsections (item_id)."""
+    """Parse Decisions API answers into spheres, sections (category), and subsections (item_id)."""
     sphere_max_scores: Dict[str, float] = {}
     subsection_scores: Dict[str, float] = {}
     covered_spheres: Set[str] = set()

@@ -2,6 +2,8 @@
 
 import argparse
 
+from common.spheres import SPHERE_RANGE_LABEL, VALID_SPHERES
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Build and return argparse.ArgumentParser for query_chat."""
@@ -163,14 +165,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--export-facts", action="store_true", help="Export ONLY the specific facts listed in --fact-ids with verbatim quotes and citation status")
     parser.add_argument("--fact-ids", type=str, metavar="IDS", help="Comma- or space-separated fact IDs to export (e.g. '1,4,12') for --export-facts or --export-chapter-evidence")
     parser.add_argument("--category", type=str, help="Category for fact or filter for facts/evidence")
-    parser.add_argument("--sphere", type=str, help="Life sphere letter (A, B, C, D, E, F) for fact or inspection")
+    parser.add_argument("--sphere", type=str, help=f"Life sphere letter ({', '.join(VALID_SPHERES)}) for fact or inspection")
     parser.add_argument("--target-agent", type=str, help="Target subagent role for fact")
     parser.add_argument("--discovered-by", type=str, help="Agent role that discovered the fact")
     parser.add_argument("--fact-thread", type=str, help="Thread ID where fact was discovered")
     parser.add_argument("--anchor-id", type=int, help="Message ID anchor for fact")
     parser.add_argument("--tag", type=str, help="Filter by thematic tag")
     parser.add_argument("--facts", action="store_true", help="Display discovered facts repository")
-    parser.add_argument("--facts-for-sphere", type=str, help="Display pre-extracted facts tagged for a specific life sphere (A-F or name)")
+    parser.add_argument("--facts-for-sphere", type=str, help=f"Display pre-extracted facts tagged for a specific life sphere ({SPHERE_RANGE_LABEL} or name)")
     parser.add_argument("--facts-for-thread", type=str, metavar="THREAD_ID", help="Display discovered facts and anchored quotes for a specific thread")
     parser.add_argument("--semantic-facts", "--search-facts", dest="semantic_facts", type=str, help="Search discovered facts semantically using vector similarity")
     parser.add_argument("--index-facts", action="store_true", help="Embed unindexed discovered facts into SQLite vector store")
@@ -178,7 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Volume Assessment & Sharding flags
     parser.add_argument("--shard-entity", type=str, metavar="NAME", help="Assess volume and generate chronological thread shards for an entity")
-    parser.add_argument("--shard-sphere", type=str, metavar="SPHERE", help="Assess volume and generate thread shards for a life sphere (A-F)")
+    parser.add_argument("--shard-sphere", type=str, metavar="SPHERE", help=f"Assess volume and generate thread shards for a life sphere ({SPHERE_RANGE_LABEL})")
     parser.add_argument("--batch-size", type=int, default=15, help="Thread batch size per shard for --shard-entity / --shard-sphere (default: 15)")
 
     # Interlocutor Dyad & Entity Pre-Mapping flags

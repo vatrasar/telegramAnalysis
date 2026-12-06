@@ -2,8 +2,7 @@
 """
 Life Spheres Forensic Checklist & Verification Manager CLI Entrypoint.
 Tracks, audits, and enforces complete evidentiary coverage of foundational life spheres
-(Social Matrix, Work & Ambitions, Worldview & Tech, Family Roots, Romantic Attachment, Leisure & Animals)
-in the analytical SQLite database (chat.db).
+(configured in common/spheres.py) in the analytical SQLite database (chat.db).
 """
 
 import os
@@ -16,6 +15,7 @@ import argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common.db import get_default_db_path, connect_db
+from common.spheres import SPHERE_RANGE_LABEL, VALID_SPHERES, get_spheres_manifest
 from checklist_engine.spheres_def import (
     CHECKLIST_DEFINITIONS,
     MANDATORY_SEMANTIC_ITEMS,
@@ -90,7 +90,12 @@ def main():
     action_group.add_argument(
         "--status", "--summary",
         action="store_true",
-        help="Display completion progress and breakdown across all 6 life spheres"
+        help="Display completion progress and breakdown across all life spheres"
+    )
+    action_group.add_argument(
+        "--list-spheres",
+        action="store_true",
+        help="List all configured life spheres and criteria counts (no database required)"
     )
     action_group.add_argument(
         "--list",
@@ -128,7 +133,7 @@ def main():
         "--facts-for-sphere",
         type=str,
         metavar="SPHERE_OR_NAME",
-        help="Display pre-extracted facts and evidence tagged for a specific life sphere (A-F or name)"
+        help=f"Display pre-extracted facts and evidence tagged for a specific life sphere ({SPHERE_RANGE_LABEL} or name)"
     )
     action_group.add_argument(
         "--conclusions",
@@ -181,7 +186,7 @@ def main():
     parser.add_argument(
         "--sphere",
         type=str,
-        help="Filter items by sphere ID (A, B, C, D, E, F; comma-separated for --conclusions) or name"
+        help=f"Filter items by sphere ID ({', '.join(VALID_SPHERES)}; comma-separated for --conclusions) or name"
     )
     parser.add_argument(
         "--all",
@@ -210,6 +215,16 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if args.list_spheres:
+        manifest = get_spheres_manifest(CHECKLIST_DEFINITIONS)
+        if args.json:
+            print(json.dumps(manifest, indent=2, ensure_ascii=False))
+        else:
+            print(f"Life Spheres ({manifest['range_label']} | {manifest['total_criteria']} total criteria):")
+            for sp in manifest["spheres"]:
+                print(f"  [{sp['letter']}] {sp['english_name']} ({sp['criteria_count']} criteria) -> {sp['section_filename']}")
+        sys.exit(0)
 
     if not os.path.exists(args.db):
         print(f"[!] Error: Database not found at '{args.db}'. Ingest Telegram exports first.")

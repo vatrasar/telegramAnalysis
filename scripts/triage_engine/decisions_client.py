@@ -6,6 +6,7 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any
 
+from common.spheres import format_covered_spheres_schema_hint
 from triage_engine.spheres_triage import build_sphere_questions, parse_sphere_answers
 
 
@@ -337,7 +338,7 @@ def call_openrouter_chat_completions(
         '  "is_advice_seeking": boolean,\n'
         '  "mentions_third_party": boolean,\n'
         '  "articulates_stance_or_preference": boolean,\n'
-        '  "covered_spheres": "comma-separated letters from A, B, C, D, E, F representing evidenced life spheres",\n'
+        f'  "covered_spheres": "{format_covered_spheres_schema_hint()}",\n'
         '  "evidence_quote": "Verbatim sentence representing peak disclosure or conflict, or empty string",\n'
         '  "anomaly_notes": "Short 1-sentence description if special radars triggered, otherwise empty string",\n'
         '  "reason": "1-sentence concise diagnostic rationale"\n'

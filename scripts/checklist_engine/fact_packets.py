@@ -13,6 +13,8 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, List, Optional, Tuple
 
+from common.spheres import SPHERE_BY_LETTER
+
 DOMAIN_SPECS = {
     "family": {
         "name": "Rodzina i Wychowanie",
@@ -96,16 +98,16 @@ def _classify_fact_to_domain(category: str, sphere_id: str) -> str:
 
     if "conflict" in cat or "klotnia" in cat or "kłótnia" in cat or "argument" in cat or "playbook" in cat or "trigger" in cat:
         return "conflict_playbook"
-    if "fam" in cat or "parent" in cat or sid == "D":
-        return "family"
-    if "romant" in cat or "court" in cat or "relat" in cat or sid == "E":
-        return "romantic"
-    if "med" in cat or "health" in cat or "attach" in cat or "psycho" in cat or sid == "F":
+    if "med" in cat or "health" in cat or "somatic" in cat or "attach" in cat or "psycho" in cat:
         return "health_psychodynamics"
-    if "career" in cat or "academ" in cat or "politic" in cat or "socio" in cat or "cultur" in cat or sid in ("B", "C"):
-        return "career_values"
-    if sid == "A":
+    if "fam" in cat or "parent" in cat:
         return "family"
+    if "romant" in cat or "court" in cat or "relat" in cat:
+        return "romantic"
+    if "career" in cat or "academ" in cat or "politic" in cat or "socio" in cat or "cultur" in cat:
+        return "career_values"
+    if sid in SPHERE_BY_LETTER:
+        return SPHERE_BY_LETTER[sid].fact_packet_domain
 
     return "family"
 
