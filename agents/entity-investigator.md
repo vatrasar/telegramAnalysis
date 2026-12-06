@@ -84,10 +84,11 @@ python3 .agents/scripts/query_chat.py -C <chat_id> \
   --stage-entity "<Canonical_Name>" \
   --role "<Verified_Role>" \
   --circle subject|interlocutor|mutual \
+  --labels "<comma-separated shorthand chat labels from cluster/dialogue, e.g. 'US guy, American' or 'szef, lekarz'>" \
   --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>; Boundaries: <Negative_Boundaries>" \
   --source-thread <thread_id>
 ```
-Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>` (include `"circle": "subject"|"interlocutor"|"mutual"` per item).
+Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>` (include `"circle": "subject"|"interlocutor"|"mutual"` and `"labels": [...]` for any shorthand descriptors used in chat).
 
 ### Step 5: Disambiguation Scan Mode (Pair Comparison)
 When invoked for suspected conflation/collision (Entity A vs Entity B):

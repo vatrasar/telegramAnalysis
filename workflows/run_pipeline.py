@@ -160,6 +160,14 @@ RECONCILER_SCHEMA = {
                 "required": ["entity_a", "entity_b", "thread_ids"],
             },
         },
+        "confusable_cohorts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"label": STR, "entities": STR_ARR, "reason": STR},
+                "required": ["label", "entities", "reason"],
+            },
+        },
         "qualified_entities": STR_ARR,
     },
     "required": ["approved", "merged", "rejected", "disambiguation_needed", "qualified_entities"],
@@ -756,7 +764,7 @@ if MODE != "atena":
             "1. Inspect `--pending-entities` and `--entities`. Resolve pending staging items via `--resolve-entities-batch` (set `\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"` on approvals; `interlocutor`-only third parties stay in `chat_entities` for anti-hallucination grounding only). If >10 items remain, write a compact JSON array file (omit `canonical_name`/`role` when unchanged from staging) and pass `--resolve-entities-batch /tmp/reconcile_batch.json` (up to 200 items/file).\n"
             "2. Run `--conflation-audit` and clear HIGH_RISK collisions (`--auto-triage-conflation` or `--record-distinct-pair`).\n"
             "3. CRITICAL GATE: If ANY pairs require raw-thread disambiguation (`disambiguation_needed` non-empty), SKIP `--entity-profile-queue` in this pass and return `disambiguation_needed` with `qualified_entities: []` immediately so `Finalize` runs `--entity-profile-queue` ONCE after disambiguation workers finish.\n"
-            "4. Otherwise (no `disambiguation_needed`), run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery), apply PHASE-B-SALIENCE-GATE, and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
+            "4. Otherwise (no `disambiguation_needed`), run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery), apply PHASE-B-SALIENCE-GATE, populate `confusable_cohorts` for any 2+ distinct entities sharing an ambiguous shorthand chat label (in ANY language: nationality, profession, role, location), and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
         )
         rec = await tracked_agent(mode, prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
         if rec.get("disambiguation_needed"):
@@ -775,12 +783,27 @@ if MODE != "atena":
                     f"Finalize conflation audit & Phase B `qualified_entities` for chat `{CHAT_ID}` after disambiguation scans.\n"
                     "1. Resolve any remaining `--pending-entities` from disambiguation.\n"
                     "2. Run `--conflation-audit` / `--auto-triage-conflation` until High Risk Unresolved = 0.\n"
-                    "3. Run `--entity-profile-queue` ONCE (incremental SQLite cache reuses any prior scan), apply PHASE-B-SALIENCE-GATE, and return `qualified_entities`."
+                    "3. Run `--entity-profile-queue` ONCE (incremental SQLite cache reuses any prior scan), apply PHASE-B-SALIENCE-GATE, populate `confusable_cohorts` for any 2+ distinct entities sharing an ambiguous shorthand chat label (in ANY language), and return `qualified_entities`."
                 ),
                 RECONCILER_SCHEMA,
                 role=f"Entity Reconciler Finalize ({mode})",
                 type_name="entity-reconciler",
             )
+
+        if rec.get("confusable_cohorts"):
+            coh_res = run_cli(
+                [
+                    "python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID,
+                    "--record-cohorts-batch", json.dumps(rec["confusable_cohorts"], ensure_ascii=False), "--json",
+                ],
+                check=False,
+            )
+            if coh_res.returncode == 0 and coh_res.stdout.strip():
+                try:
+                    cobj = json.loads(coh_res.stdout[coh_res.stdout.index("{"):])
+                    log(f"🛡️ Recorded {cobj.get('cohorts_recorded', 0)} confusable cohort(s) ({cobj.get('pairs_recorded', 0)} distinct pairs + NOT boundaries)")
+                except (ValueError, KeyError):
+                    pass
 
         q_entities = rec.get("qualified_entities") or []
         batches: List[Dict[str, Any]] = []
@@ -930,7 +953,7 @@ if MODE != "atena":
                         f"CLUSTER DATA:\n{json.dumps(cl, ensure_ascii=False, indent=1)}\n"
                         f"HIGH CONFLATION RISKS:\n{json.dumps(high_risks, ensure_ascii=False)}\n"
                         "Use ONLY assigned canonical thread IDs (`-ts <tids> --mentions ...`). "
-                        "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch` (tag `--circle subject|interlocutor|mutual`; still stage interlocutor-only third parties with `interlocutor`), "
+                        "Stage verified entities immediately via `--stage-entity` / `--stage-entities-batch` (tag `--circle subject|interlocutor|mutual` and `--labels` / `\"labels\"` with any shorthand descriptors used in chat; still stage interlocutor-only third parties with `interlocutor`), "
                         f"record thread audits (`--record-thread-audit`) and incidental Subject facts (`--record-facts-batch{SUBJ_CLI_STR}`). "
                         "Return compact JSON receipt."
                     )

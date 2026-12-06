@@ -23,6 +23,7 @@ tools: [read_file, run_command]
   2. Key Romantic Figures (ex-partners, current romantic interests, serious suitors).
   3. Recurring / High-Salience: `>= 2` salient threads in `--entity-profile-queue`/`--entity-profile-map`, OR `1` thread with explicit conflict, trauma, abuse, authority pressure, clinical/mentor role, or deep confidant bond.
   !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal mentions, transactional bystanders, exclusive Interlocutor-sphere contacts]
+- [CONFUSABLE-COHORTS: inspect the full entity registry for any 2+ distinct entities sharing an ambiguous shorthand chat label in ANY language (e.g., same nationality/location like `"US guy"` or `"Indian guy"`, same profession like `"doctor"`/`"lekarz"` or `"boss"`/`"szef"`, same kinship role) and output them in `confusable_cohorts` (`[{"label": "<shorthand>", "entities": ["<A>", "<B>"], "reason": "<differentiating anchors>"}]`) so Python persists mutual `NOT <Other>` boundaries before Phase B]
 - [PHASE-B-BATCHING: deterministic Overlap-First clustering & balanced sharding run in Python (`--plan-profile-batches`) AFTER you return `qualified_entities` !FORBID manually constructing `batches` JSON]
 - [CROSS-CHAT-ATENA-MODE: inspect `query_chat.py -C all --subject "<subject>" --entity-briefs --json` -> identify duplicate third parties across chats -> persist merges via `query_chat.py -C all --subject "<subject>" --merge-subject-entities '[...]'`]
 
@@ -51,4 +52,4 @@ tools: [read_file, run_command]
    - Full Stage 2 Pass 1: **SKIP `--entity-profile-queue`** whenever `disambiguation_needed` is non-empty (return `qualified_entities: []` immediately so `Finalize` runs `--entity-profile-queue` ONCE after disambiguation workers finish).
    - Full Stage 2 (when `disambiguation_needed` is empty) or Finalize: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue` (incremental SQLite cache; compact 1-line-per-entity stdout).
    - Late-Discovery Mode (Stage 5): run `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.
-5. Apply `PHASE-B-SALIENCE-GATE` and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `qualified_entities`).
+5. Apply `PHASE-B-SALIENCE-GATE` and `CONFUSABLE-COHORTS`, and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `confusable_cohorts`, `qualified_entities`).

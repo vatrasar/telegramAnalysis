@@ -14,7 +14,7 @@ from .conflation_signals import (
     resolve_message_dates_and_threads,
     strip_boundary_sections,
 )
-from .entities import ensure_entities_tables, get_chat_entities
+from .entities import ensure_entities_tables, get_chat_entities, merge_source_labels
 
 
 def _parse_iso_day(day_str: str) -> Optional[datetime]:
@@ -281,7 +281,7 @@ def _lookup_registered_entity(
     """Find a registered entity row by entity_id or case-insensitive name_or_alias."""
     key = identifier.strip()
     cur.execute(
-        "SELECT entity_id, name_or_alias, verified_role, associated_descriptors, notes "
+        "SELECT entity_id, name_or_alias, verified_role, associated_descriptors, notes, COALESCE(source_labels, '') "
         "FROM chat_entities WHERE chat_id = ? AND (entity_id = ? OR lower(name_or_alias) = lower(?));",
         (chat_id, key, key),
     )
@@ -312,8 +312,8 @@ def merge_registered_entity(
         if not tgt_row:
             return {"error": f"Target entity '{target_entity}' not found in chat_entities for chat '{chat_id}'."}
 
-        src_id, src_name, _, src_desc, src_notes = src_row
-        tgt_id, tgt_name, _, tgt_desc, tgt_notes = tgt_row
+        src_id, src_name, _, src_desc, src_notes, src_labels = src_row
+        tgt_id, tgt_name, _, tgt_desc, tgt_notes, tgt_labels = tgt_row
         if src_id == tgt_id:
             return {"error": f"Cannot merge entity '{src_name}' into itself."}
 
@@ -324,11 +324,12 @@ def merge_registered_entity(
         merged_notes = _merge_text_field(tgt_notes or "", src_notes or "")
         if reason and reason.strip():
             merged_notes = _merge_text_field(merged_notes, f"Merged '{src_name}': {reason.strip()}")
+        merged_labels = merge_source_labels(tgt_labels, src_labels)
 
         cur.execute(
-            "UPDATE chat_entities SET associated_descriptors = ?, notes = ?, updated_at = ? "
+            "UPDATE chat_entities SET associated_descriptors = ?, notes = ?, source_labels = ?, updated_at = ? "
             "WHERE chat_id = ? AND entity_id = ?;",
-            (merged_desc, merged_notes, now_iso, chat_id, tgt_id),
+            (merged_desc, merged_notes, merged_labels, now_iso, chat_id, tgt_id),
         )
 
         cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='entity_disambiguation_pairs';")

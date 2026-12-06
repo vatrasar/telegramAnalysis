@@ -13,7 +13,7 @@ from .staging_entities import (
     reject_staging_entity,
     record_distinct_pair,
 )
-from .staging_batch import resolve_entities_batch, consolidate_pending_duplicates
+from .staging_batch import resolve_entities_batch, consolidate_pending_duplicates, record_confusable_cohorts_batch
 from .staging_neighbors import merge_registered_entity
 
 
@@ -34,6 +34,7 @@ def handle_staging_cli_actions(
         getattr(args, "record_distinct_pair", None),
         getattr(args, "resolve_entities_batch", None),
         getattr(args, "consolidate_pending_duplicates", False),
+        getattr(args, "record_cohorts_batch", None),
     ])
     if not has_staging_flag:
         return False
@@ -51,7 +52,8 @@ def handle_staging_cli_actions(
             desc=getattr(args, "desc", None),
             thread_id=getattr(args, "staging_thread", None),
             proposed_by=getattr(args, "inspected_by", None) or "entity-investigator",
-            circle=getattr(args, "circle", None)
+            circle=getattr(args, "circle", None),
+            source_labels=getattr(args, "labels", None),
         )
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -195,6 +197,17 @@ def handle_staging_cli_actions(
                 print(f"[!] Error: {res['error']}")
             else:
                 print(f"[✓] {res.get('resolution')}")
+        return True
+
+    if getattr(args, "record_cohorts_batch", None):
+        res = record_confusable_cohorts_batch(args.db, resolved_chat_id, args.record_cohorts_batch)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif "error" in res:
+            print(f"[!] Error: {res['error']}")
+            sys.exit(1)
+        else:
+            print(f"[✓] Recorded {res['cohorts_recorded']} confusable cohort(s) ({res['pairs_recorded']} pairs + NOT boundaries).")
         return True
 
     if getattr(args, "consolidate_pending_duplicates", False):

@@ -7,6 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from .entities import ensure_entities_tables, merge_source_labels
 from .staging_entities import (
     approve_staging_entity,
     ensure_staging_tables,
@@ -170,14 +171,18 @@ def consolidate_pending_duplicates(db_path: str, chat_id: str) -> Dict[str, Any]
     conn = sqlite3.connect(db_path)
     ensure_staging_tables(conn)
     cur = conn.cursor()
+    cur.execute("PRAGMA table_info(staging_entities);")
+    se_cols = {r[1] for r in cur.fetchall()}
+    has_labels = "source_labels" in se_cols
+    lbl_expr = "COALESCE(source_labels, '')" if has_labels else "''"
     cur.execute(
-        "SELECT staging_id, proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), "
-        "anchors, context_notes FROM staging_entities WHERE chat_id = ? AND status = 'pending' ORDER BY staging_id ASC;",
+        f"SELECT staging_id, proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), "
+        f"anchors, context_notes, {lbl_expr} FROM staging_entities WHERE chat_id = ? AND status = 'pending' ORDER BY staging_id ASC;",
         (chat_id,),
     )
     rows = cur.fetchall()
 
-    by_name: Dict[str, List[Tuple[int, str, str, str, str, str]]] = {}
+    by_name: Dict[str, List[Tuple[int, str, str, str, str, str, str]]] = {}
     for row in rows:
         key = _norm_staging_name(row[1])
         if key:
@@ -204,12 +209,22 @@ def consolidate_pending_duplicates(db_path: str, chat_id: str) -> Dict[str, Any]
             )
             merged_anchors = _merge_unique_csv([r[4] or "" for r in bucket])
             merged_notes = _merge_unique_notes([r[5] or "" for r in bucket])
+            merged_labels = ""
+            for r in bucket:
+                merged_labels = merge_source_labels(merged_labels, r[6])
 
-            cur.execute(
-                "UPDATE staging_entities SET proposed_role = ?, proposed_circle = ?, anchors = ?, context_notes = ? "
-                "WHERE chat_id = ? AND staging_id = ?;",
-                (merged_role, merged_circle, merged_anchors, merged_notes, chat_id, p_id),
-            )
+            if has_labels:
+                cur.execute(
+                    "UPDATE staging_entities SET proposed_role = ?, proposed_circle = ?, anchors = ?, context_notes = ?, source_labels = ? "
+                    "WHERE chat_id = ? AND staging_id = ?;",
+                    (merged_role, merged_circle, merged_anchors, merged_notes, merged_labels, chat_id, p_id),
+                )
+            else:
+                cur.execute(
+                    "UPDATE staging_entities SET proposed_role = ?, proposed_circle = ?, anchors = ?, context_notes = ? "
+                    "WHERE chat_id = ? AND staging_id = ?;",
+                    (merged_role, merged_circle, merged_anchors, merged_notes, chat_id, p_id),
+                )
             dup_ids = [r[0] for r in bucket[1:]]
             note = f"Auto-consolidated exact-name duplicate into staging #{p_id}"
             for did in dup_ids:
@@ -234,3 +249,82 @@ def consolidate_pending_duplicates(db_path: str, chat_id: str) -> Dict[str, Any]
         "remaining_pending": remaining,
         "groups": collapsed_details,
     }
+
+
+def record_confusable_cohorts_batch(db_path: str, chat_id: str, raw_payload: str) -> Dict[str, Any]:
+    """Persist confusable entity cohorts (pairwise verified_distinct, NOT boundaries, and source_labels)."""
+    try:
+        data = _load_payload(raw_payload)
+    except Exception as e:
+        return {"error": f"Invalid JSON payload for --record-cohorts-batch: {e}"}
+
+    cohorts = data.get("cohorts", data) if isinstance(data, dict) else data
+    if not isinstance(cohorts, list):
+        return {"error": "Payload must be a JSON array of {'label', 'entities', 'reason'} objects."}
+
+    conn = sqlite3.connect(db_path)
+    ensure_entities_tables(conn)
+    ensure_staging_tables(conn)
+    cur = conn.cursor()
+
+    cur.execute(
+        "SELECT entity_id, name_or_alias, COALESCE(notes, ''), COALESCE(source_labels, '') "
+        "FROM chat_entities WHERE chat_id = ?;",
+        (chat_id,),
+    )
+    by_key: Dict[str, Tuple[str, str, str, str]] = {}
+    for eid, name, notes, lbls in cur.fetchall():
+        by_key[eid.lower()] = (eid, name, notes, lbls)
+        by_key[name.lower()] = (eid, name, notes, lbls)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cohorts_recorded = 0
+    pairs_recorded = 0
+
+    for item in cohorts:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        reason = str(item.get("reason") or (f"Distinct cohort sharing label '{label}'" if label else "Distinct confusable cohort")).strip()
+        raw_members = item.get("entities") or []
+        members: List[Tuple[str, str]] = []
+        seen_eids: set = set()
+        for m in raw_members:
+            hit = by_key.get(str(m).strip().lower())
+            if hit and hit[0] not in seen_eids:
+                seen_eids.add(hit[0])
+                members.append((hit[0], hit[1]))
+        if len(members) < 2:
+            continue
+
+        cohorts_recorded += 1
+        for i in range(len(members)):
+            for j in range(i + 1, len(members)):
+                p1, p2 = sorted([members[i][1], members[j][1]])
+                cur.execute(
+                    "INSERT INTO entity_disambiguation_pairs (chat_id, entity_a, entity_b, status, audited_at, reason) "
+                    "VALUES (?, ?, ?, 'verified_distinct', ?, ?) "
+                    "ON CONFLICT(chat_id, entity_a, entity_b) DO UPDATE SET status='verified_distinct', audited_at=?, reason=?;",
+                    (chat_id, p1, p2, now_iso, reason, now_iso, reason),
+                )
+                pairs_recorded += 1
+
+        for eid, name in members:
+            _, _, cur_notes, cur_lbls = by_key[eid.lower()]
+            others = [m_name for m_eid, m_name in members if m_eid != eid]
+            new_notes = cur_notes
+            for oth in others:
+                tag = f"NOT {oth}"
+                if tag.lower() not in (new_notes or "").lower():
+                    new_notes = f"{new_notes}; {tag}" if new_notes else tag
+            new_lbls = merge_source_labels(cur_lbls, label) if label else cur_lbls
+            cur.execute(
+                "UPDATE chat_entities SET notes = ?, source_labels = ?, updated_at = ? WHERE chat_id = ? AND entity_id = ?;",
+                (new_notes, new_lbls, now_iso, chat_id, eid),
+            )
+            by_key[eid.lower()] = (eid, name, new_notes, new_lbls)
+            by_key[name.lower()] = (eid, name, new_notes, new_lbls)
+
+    conn.commit()
+    conn.close()
+    return {"status": "cohorts_recorded", "chat_id": chat_id, "cohorts_recorded": cohorts_recorded, "pairs_recorded": pairs_recorded}

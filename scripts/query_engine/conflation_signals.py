@@ -15,60 +15,12 @@ from vector_engine.client import (
 )
 from .candidate_vectors import build_cosine_similarity_matrix
 
-# Critical kinship and social role keywords prone to conflation
-ROLE_KEYWORDS = {
-    "sister": ["sister", "siostra", "sis"],
-    "brother": ["brother", "brat", "bro"],
-    "mother": ["mother", "matka", "mama", "mom"],
-    "father": ["father", "ojciec", "tata", "dad"],
-    "ex": ["ex", "były", "była", "ex-partner", "ex-boyfriend", "ex-girlfriend", "ekspartner"],
-    "boss": ["boss", "szef", "szefowa", "manager", "przełożony", "przełożona", "supervisor"],
-    "doctor": ["doctor", "lekarz", "lekarka", "psychiatra", "terapeuta", "therapist", "psycholog", "dr"],
-    "roommate": ["roommate", "współlokator", "współlokatorka", "flatmate"],
-    "coworker": ["coworker", "kolega z pracy", "koleżanka z pracy", "colleague"],
-    "suitor": ["suitor", "randka", "tinder", "badoo", "bumble", "date"]
-}
-
-# Salient demographic, geographic, or nationality descriptors
-DEMOGRAPHIC_KEYWORDS = {
-    "indian": ["indian", "hindus", "hinduska", "indie", "india"],
-    "british": ["british", "brytyjczyk", "anglik", "uk", "london", "londyn"],
-    "spanish": ["spanish", "hiszpan", "hiszpanka", "spain", "hiszpania"],
-    "american": ["american", "amerykanin", "amerykanka", "usa", "us"],
-    "german": ["german", "niemiec", "niemka", "germany"],
-    "french": ["french", "francuz", "francuzka", "france"],
-    "it_dev": ["developer", "programista", "software", "inżynier"]
-}
-
-NEGATIVE_BOUNDARY_PATTERNS = [
-    re.compile(r"\bnot\b", re.IGNORECASE),
-    re.compile(r"\bnie\b", re.IGNORECASE),
-    re.compile(r"to\s+nie\b", re.IGNORECASE),
-    re.compile(r"distinct\s+from", re.IGNORECASE),
-    re.compile(r"different\s+than", re.IGNORECASE),
-    re.compile(r"do\s+not\s+confuse", re.IGNORECASE),
-    re.compile(r"odr[eę]bn[ay]", re.IGNORECASE)
-]
-
-# Multilingual generic stopwords, prepositions, and structural noise words
+# Multilingual structural stopwords/prepositions only (zero hardcoded profession/nationality lists)
 GENERIC_IGNORE_TOKENS = {
-    "the", "and", "suitor", "friend", "person", "candidate", "someone",
-    "from", "with", "for", "about", "into", "over", "under", "near",
-    "across", "after", "before", "local", "online", "distant", "dist",
-    "school", "marriage", "maternal", "paternal", "village", "city",
-    "guy", "girl", "man", "woman", "boy", "male", "female", "prospect",
-    "matrimonial", "app", "divorced", "married", "single", "match", "ex",
-    "former", "past", "new", "other", "another", "first", "second", "third",
-    "one", "two", "indian", "indonesian", "american", "british", "english",
-    "german", "french", "polish", "russian", "australian", "dutch", "chinese",
-    "iranian", "who", "got", "met", "born", "old", "young", "close",
-    "closest", "high", "uni", "university", "mother", "father", "sister",
-    "brother", "uncle", "aunt", "wife", "husband", "boyfriend", "girlfriend",
-    "partner", "colleague", "coworker", "doctor", "teacher", "classmate",
-    "neighbor", "neighbour", "matchmaker", "convert", "muslim", "foreign",
-    "nearby", "town",
+    "the", "and", "from", "with", "for", "about", "into", "over", "under", "near",
+    "across", "after", "before", "who", "got", "met", "born", "one", "two",
     "dla", "pod", "nad", "przy", "przez", "oraz", "albo", "jego", "jej", "ich",
-    "dari", "pada", "yang", "untuk", "dengan", "dalam", "anak", "teman"
+    "dari", "pada", "yang", "untuk", "dengan", "dalam",
 }
 
 BOUNDARY_CUTOFF_RE = re.compile(
@@ -78,6 +30,15 @@ BOUNDARY_CUTOFF_RE = re.compile(
 MSG_ID_RE = re.compile(r"#(\d+)\b")
 DATE_STR_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 RARE_TOKEN_RE = re.compile(r"\b[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{4,}\b")
+NEGATIVE_BOUNDARY_PATTERNS = [
+    re.compile(r"\bnot\b", re.IGNORECASE),
+    re.compile(r"\bnie\b", re.IGNORECASE),
+    re.compile(r"to\s+nie\b", re.IGNORECASE),
+    re.compile(r"distinct\s+from", re.IGNORECASE),
+    re.compile(r"different\s+than", re.IGNORECASE),
+    re.compile(r"do\s+not\s+confuse", re.IGNORECASE),
+    re.compile(r"odr[eę]bn[ay]", re.IGNORECASE),
+]
 
 RARE_STOPWORDS = {
     "context", "anchors", "anchor", "aliases", "alias", "module", "subject",
@@ -260,13 +221,83 @@ def compute_rare_idf_tokens(
     return {eid: (toks & rare_vocab) for eid, toks in doc_tokens.items()}
 
 
+_ANCHOR_HEADER_RE = re.compile(r"Anchors:\s*(?:\[#\d+[^\]]*\]\s*,?\s*)+;?\s*", re.IGNORECASE)
+_INLINE_ANCHOR_RE = re.compile(r"\[#\d+(?:\s*\|\s*[^\]]+)?\]")
+_PAREN_ANCHOR_RE = re.compile(r"\(#\d+(?:\s*,\s*#\d+)*\)")
+_CONTEXT_PREFIX_RE = re.compile(r"(?:\bContext:\s*)+", re.IGNORECASE)
+
+
+def collect_entity_source_labels(
+    db_path: str,
+    chat_id: str,
+    entities: List[Dict[str, Any]],
+) -> Dict[str, Set[str]]:
+    """Collect normalized chat-origin shorthand labels per entity_id (from source_labels & chat_descriptors)."""
+    labels_by_eid: Dict[str, Set[str]] = {}
+    for e in entities:
+        eid = str(e.get("entity_id", ""))
+        raw = str(e.get("source_labels") or "")
+        labels_by_eid[eid] = {
+            seg.strip().lower()
+            for seg in re.split(r"[,;]+", raw)
+            if seg.strip()
+        }
+
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        if "chat_descriptors" in _existing_tables(cur):
+            cur.execute(
+                "SELECT descriptor, mapped_entity_ids FROM chat_descriptors WHERE chat_id = ?;",
+                (chat_id,),
+            )
+            for desc, mapped_str in cur.fetchall():
+                d_clean = (desc or "").strip().lower()
+                if not d_clean or not mapped_str:
+                    continue
+                for mid in re.split(r"[,;]+", str(mapped_str)):
+                    eid = mid.strip()
+                    if eid in labels_by_eid:
+                        labels_by_eid[eid].add(d_clean)
+        conn.close()
+    except sqlite3.Error:
+        pass
+    return labels_by_eid
+
+
+def compute_rare_name_tokens(
+    entities: List[Dict[str, Any]],
+    exclude_tokens: Set[str],
+    max_df: int = 4,
+) -> Dict[str, Set[str]]:
+    """Statistical DF filter on name_or_alias tokens (2 <= df <= max_df), zero hardcoded lists."""
+    tok_re = re.compile(r"\b[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}\b")
+    doc_tokens: Dict[str, Set[str]] = {}
+    df_counts: Counter = Counter()
+    for e in entities:
+        eid = str(e.get("entity_id", ""))
+        cleaned = re.sub(r"['’]s\b", "", str(e.get("name_or_alias") or "").lower())
+        toks = {w for w in tok_re.findall(cleaned) if w not in exclude_tokens}
+        doc_tokens[eid] = toks
+        for tok in toks:
+            df_counts[tok] += 1
+    rare_vocab = {tok for tok, cnt in df_counts.items() if 2 <= cnt <= max_df}
+    return {eid: (toks & rare_vocab) for eid, toks in doc_tokens.items()}
+
+
 def format_entity_embedding_text(entity: Dict[str, Any]) -> str:
-    """Format an entity's identity, role, and boundary-stripped context for embedding."""
+    """Format anchor-free, boundary-stripped identity, role, and context for multilingual embedding."""
     name = str(entity.get("name_or_alias", "")).strip()
     role = str(entity.get("verified_role") or "").strip()
     desc = strip_boundary_sections(str(entity.get("associated_descriptors") or ""))
     notes = strip_boundary_sections(str(entity.get("notes") or ""))
     body = " ".join(p for p in (desc, notes) if p).strip()
+    body = _ANCHOR_HEADER_RE.sub("", body)
+    body = _INLINE_ANCHOR_RE.sub("", body)
+    body = _PAREN_ANCHOR_RE.sub("", body)
+    body = _CONTEXT_PREFIX_RE.sub("", body)
+    body = re.sub(r"\s*;\s*(?:;\s*)+", "; ", body)
+    body = re.sub(r"\s{2,}", " ", body).strip(" ;,")
     header = f"{name} ({role})" if role else name
     return f"{header}: {body}" if body else header
 

@@ -9,13 +9,13 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 
 from .entities import get_chat_entities
 from .conflation_signals import (
-    ROLE_KEYWORDS,
-    DEMOGRAPHIC_KEYWORDS,
     NEGATIVE_BOUNDARY_PATTERNS,
     GENERIC_IGNORE_TOKENS,
     strip_boundary_sections,
     collect_entity_anchors,
+    collect_entity_source_labels,
     compute_rare_idf_tokens,
+    compute_rare_name_tokens,
     compute_entity_semantic_matrix,
     is_synthetic_dyad_entity,
     is_subject_interlocutor_pair,
@@ -74,12 +74,41 @@ def _check_negative_boundary(
     return mentions_other and has_neg_pattern
 
 
-def _matches_keyword(text: str, kws: List[str]) -> bool:
-    """Check if any keyword matches as a whole word in text."""
-    for kw in kws:
-        if re.search(r"\b" + re.escape(kw) + r"\b", text, re.IGNORECASE):
-            return True
-    return False
+def _slug_label(label: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", label.strip().lower()).strip("_") or "label"
+
+
+def _connected_components(pairs: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """Group collision pairs into connected components on the entity graph."""
+    adj: Dict[str, Set[str]] = {}
+    for p in pairs:
+        n1 = p["entity_1"]["name"]
+        n2 = p["entity_2"]["name"]
+        adj.setdefault(n1, set()).add(n2)
+        adj.setdefault(n2, set()).add(n1)
+
+    visited: Set[str] = set()
+    components: List[Tuple[Set[str], List[Dict[str, Any]]]] = []
+    for node in sorted(adj.keys()):
+        if node in visited:
+            continue
+        comp_nodes: Set[str] = set()
+        stack = [node]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            comp_nodes.add(cur)
+            stack.extend(adj[cur] - visited)
+        comp_pairs = [
+            p for p in pairs
+            if p["entity_1"]["name"] in comp_nodes and p["entity_2"]["name"] in comp_nodes
+        ]
+        components.append((comp_nodes, comp_pairs))
+
+    components.sort(key=lambda x: (-len(x[0]), -len(x[1]), sorted(x[0])[0].lower()))
+    return [cp for _, cp in components]
 
 
 def run_conflation_audit(
@@ -89,7 +118,7 @@ def run_conflation_audit(
     use_semantic: bool = True,
     precomputed_vectors: Optional[List[List[float]]] = None,
 ) -> Dict[str, Any]:
-    """Run anti-conflation and collision risk audit on registered entities with cluster grouping."""
+    """Run language-agnostic anti-conflation audit on registered entities with cohort grouping."""
     entities = get_chat_entities(db_path, chat_id=chat_id)
     if len(entities) < 2:
         return {
@@ -103,6 +132,8 @@ def run_conflation_audit(
 
     exclude_tokens = _get_chat_participant_tokens(db_path, chat_id)
     entity_anchors = collect_entity_anchors(db_path, chat_id, entities)
+    entity_labels = collect_entity_source_labels(db_path, chat_id, entities)
+    rare_name_by_eid = compute_rare_name_tokens(entities, exclude_tokens)
     rare_tokens_by_eid = compute_rare_idf_tokens(entities, exclude_tokens)
     semantic_matrix: Optional[List[List[float]]] = None
     semantic_fallback_reason: Optional[str] = None
@@ -133,9 +164,6 @@ def run_conflation_audit(
             e1 = entities[i]
             e2 = entities[j]
 
-            n1_low = e1["name_or_alias"].lower()
-            n2_low = e2["name_or_alias"].lower()
-
             # Synthetic dyads, Subject<->Interlocutor, and Participant<->Third-Party pairs are structurally distinct
             if (
                 is_synthetic_dyad_entity(e1) != is_synthetic_dyad_entity(e2)
@@ -150,32 +178,14 @@ def run_conflation_audit(
             if {c1, c2} == {"subject", "interlocutor"}:
                 continue
 
-            t1_name = _extract_tokens(e1["name_or_alias"], exclude_tokens)
-            t2_name = _extract_tokens(e2["name_or_alias"], exclude_tokens)
-            shared_name_tokens = t1_name.intersection(t2_name)
-
-            # Match roles strictly on name + verified_role (not descriptors with boundary texts)
-            role_text1 = f"{e1['name_or_alias']} {e1['verified_role'] or ''}".lower()
-            role_text2 = f"{e2['name_or_alias']} {e2['verified_role'] or ''}".lower()
-
-            shared_roles = []
-            for role_group, kws in ROLE_KEYWORDS.items():
-                if _matches_keyword(role_text1, kws) and _matches_keyword(role_text2, kws):
-                    shared_roles.append(role_group)
-
-            # Match demographics on name + verified_role + boundary-stripped descriptors/notes
-            stripped_1 = strip_boundary_sections(f"{e1.get('associated_descriptors') or ''} {e1.get('notes') or ''}")
-            stripped_2 = strip_boundary_sections(f"{e2.get('associated_descriptors') or ''} {e2.get('notes') or ''}")
-            demo_text1 = f"{role_text1} {stripped_1}".lower()
-            demo_text2 = f"{role_text2} {stripped_2}".lower()
-
-            shared_demographics = []
-            for demo_group, kws in DEMOGRAPHIC_KEYWORDS.items():
-                if _matches_keyword(demo_text1, kws) and _matches_keyword(demo_text2, kws):
-                    shared_demographics.append(demo_group)
-
             shared_anchors = sorted(
                 entity_anchors.get(e1["entity_id"], set()) & entity_anchors.get(e2["entity_id"], set())
+            )
+            shared_labels = sorted(
+                entity_labels.get(e1["entity_id"], set()) & entity_labels.get(e2["entity_id"], set())
+            )
+            shared_name_tokens = sorted(
+                rare_name_by_eid.get(e1["entity_id"], set()) & rare_name_by_eid.get(e2["entity_id"], set())
             )
             shared_rare = sorted(
                 rare_tokens_by_eid.get(e1["entity_id"], set()) & rare_tokens_by_eid.get(e2["entity_id"], set())
@@ -184,19 +194,16 @@ def run_conflation_audit(
             has_sem = sem_sim is not None and sem_sim >= semantic_threshold
 
             # Interlocutor-only entities never enter Phase B or Cast; only flag strong identity overlaps
-            if c1 == "interlocutor" and c2 == "interlocutor" and not shared_anchors and not shared_name_tokens:
+            if c1 == "interlocutor" and c2 == "interlocutor" and not shared_anchors and not shared_labels and not shared_name_tokens:
                 continue
 
-            has_other_signal = bool(shared_anchors or shared_name_tokens or shared_roles or len(shared_rare) >= 2 or has_sem)
             reasons = []
             if shared_anchors:
                 reasons.append(f"HARD_ANCHOR_OVERLAP: Shared message ID(s): [{', '.join(f'#{m}' for m in shared_anchors)}]")
+            if shared_labels:
+                reasons.append(f"SHARED_CHAT_LABEL: [{', '.join(shared_labels)}]")
             if shared_name_tokens:
-                reasons.append(f"Shared name token(s): [{', '.join(sorted(shared_name_tokens))}]")
-            if shared_roles:
-                reasons.append(f"Shared role category: [{', '.join(sorted(shared_roles))}]")
-            if shared_demographics and (len(shared_demographics) >= 2 or has_other_signal):
-                reasons.append(f"Shared demographic/trait: [{', '.join(sorted(shared_demographics))}]")
+                reasons.append(f"Shared rare name token(s): [{', '.join(shared_name_tokens)}]")
             if len(shared_rare) >= 2:
                 reasons.append(f"Shared rare descriptor token(s): [{', '.join(shared_rare)}]")
             if has_sem:
@@ -226,7 +233,7 @@ def run_conflation_audit(
                         "has_negative_boundary": e2_guarded
                     },
                     "reasons": reasons,
-                    "shared_roles": shared_roles,
+                    "shared_labels": shared_labels,
                     "risk_level": risk_level,
                     "status": "GUARDED" if is_fully_guarded else "UNRESOLVED_CONFLATION_RISK"
                 }
@@ -237,35 +244,38 @@ def run_conflation_audit(
                     pair_entry["semantic_similarity"] = round(sem_sim, 3)
                 collision_pairs.append(pair_entry)
 
-    # Group unresolved collision pairs into coherent thematic clusters
+    # Group unresolved pairs: label-based cohorts first, then connected components ('other', 'other_2', ...)
     cluster_buckets: Dict[str, Set[str]] = {}
     cluster_pairs: Dict[str, List[Dict[str, Any]]] = {}
+    cluster_titles: Dict[str, str] = {}
 
     unresolved_pairs = [p for p in collision_pairs if p["risk_level"] == "HIGH_RISK"]
+    unlabeled_pairs: List[Dict[str, Any]] = []
     for p in unresolved_pairs:
-        sroles = p.get("shared_roles", [])
-        if sroles:
-            cgroup = sroles[0]
+        slabels = p.get("shared_labels", [])
+        if slabels:
+            lbl = slabels[0]
+            cgroup = f"label:{_slug_label(lbl)}"
+            cluster_titles[cgroup] = f"Label: {lbl}"
+            cluster_buckets.setdefault(cgroup, set()).update([p["entity_1"]["name"], p["entity_2"]["name"]])
+            cluster_pairs.setdefault(cgroup, []).append(p)
         else:
-            cgroup = "other"
+            unlabeled_pairs.append(p)
 
-        if cgroup not in cluster_buckets:
-            cluster_buckets[cgroup] = set()
-            cluster_pairs[cgroup] = []
-
-        cluster_buckets[cgroup].add(p["entity_1"]["name"])
-        cluster_buckets[cgroup].add(p["entity_2"]["name"])
-        cluster_pairs[cgroup].append(p)
+    for idx, comp_pairs in enumerate(_connected_components(unlabeled_pairs), 1):
+        cgroup = "other" if idx == 1 else f"other_{idx}"
+        cluster_titles[cgroup] = "Other" if idx == 1 else f"Other #{idx}"
+        for p in comp_pairs:
+            cluster_buckets.setdefault(cgroup, set()).update([p["entity_1"]["name"], p["entity_2"]["name"]])
+            cluster_pairs.setdefault(cgroup, []).append(p)
 
     clusters_report = []
-    clustered_pair_count = 0
-    for cgroup, members in sorted(cluster_buckets.items(), key=lambda x: -len(x[1])):
+    for cgroup, members in sorted(cluster_buckets.items(), key=lambda x: (-len(x[1]), x[0])):
         if len(members) >= 2:
             cp_list = cluster_pairs[cgroup]
-            clustered_pair_count += len(cp_list)
             clusters_report.append({
                 "cluster_id": cgroup,
-                "title": cgroup.capitalize(),
+                "title": cluster_titles.get(cgroup, cgroup.capitalize()),
                 "member_count": len(members),
                 "members": sorted(list(members)),
                 "unresolved_pair_count": len(cp_list),
@@ -386,11 +396,12 @@ def resolve_entity_cluster(
     matched_entities: List[Dict[str, Any]] = []
     if matched_cluster is not None:
         matched_entities = [by_name[m] for m in matched_cluster.get("members", []) if m in by_name]
-    elif ck in ROLE_KEYWORDS:
-        kws = ROLE_KEYWORDS[ck]
+    elif ck:
+        label_key = ck[6:] if ck.startswith("label:") else ck
+        pat = re.compile(r"\b" + re.escape(label_key) + r"\b", re.IGNORECASE)
         for e in entities:
-            text = f"{e['name_or_alias']} {e['verified_role'] or ''}".lower()
-            if any(re.search(r"\b" + re.escape(kw) + r"\b", text, re.IGNORECASE) for kw in kws):
+            text = f"{e['name_or_alias']} {e.get('verified_role') or ''} {e.get('source_labels') or ''}"
+            if pat.search(text):
                 matched_entities.append(e)
 
     if len(matched_entities) < 2:
