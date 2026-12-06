@@ -395,14 +395,27 @@ def build_entity_profile_queue(
     batch_size: int = 15,
     min_salience: float = 0.8,
     concurrency: int = DEFAULT_CONCURRENCY,
+    include_interlocutor: bool = False,
 ) -> Dict[str, Any]:
     """Batch full-archive System-1 scan of all registered third-party entities into a Phase B queue."""
     cur = conn.cursor()
+    cur.execute("PRAGMA table_info(chat_entities);")
+    ce_cols = {r[1] for r in cur.fetchall()}
+    has_circle = "social_circle" in ce_cols
+    circle_select = "COALESCE(social_circle, 'subject')" if has_circle else "'subject'"
+    circle_filter = (
+        "AND LOWER(COALESCE(social_circle, 'subject')) NOT IN ('interlocutor', 'participant')"
+        if (has_circle and not include_interlocutor)
+        else ""
+    )
     cur.execute(
-        """
-        SELECT entity_id, name_or_alias, verified_role, notes
+        f"""
+        SELECT entity_id, name_or_alias, verified_role, notes, {circle_select}
         FROM chat_entities
-        WHERE chat_id = ? AND LOWER(name_or_alias) != 'interlocutor_dyad'
+        WHERE chat_id = ?
+          AND LOWER(name_or_alias) != 'interlocutor_dyad'
+          AND LOWER(COALESCE(verified_role, '')) NOT IN ('chat subject', 'primary interlocutor', 'primary interlocutor dyad')
+          {circle_filter}
         ORDER BY name_or_alias ASC;
         """,
         (chat_id,),
@@ -411,7 +424,7 @@ def build_entity_profile_queue(
 
     profile_contexts = {
         name: _load_entity_profile_context(conn, chat_id, name)
-        for _, name, _, _ in rows
+        for _, name, _, _, _ in rows
     }
 
     hits_by_entity: Optional[Dict[str, List[str]]] = None
@@ -428,14 +441,14 @@ def build_entity_profile_queue(
                 "context": profile_contexts[name]["context"],
                 "boundaries": profile_contexts[name]["boundaries"],
             }
-            for _, name, role, _ in rows
+            for _, name, role, _, _ in rows
         ]
         hits_by_entity = _sweep_all_threads_multi_entity_system1(
             transcripts, entity_specs, api_key, model, concurrency=concurrency
         )
 
     queue: List[Dict[str, Any]] = []
-    for entity_id, name, role, notes in rows:
+    for entity_id, name, role, notes, circle in rows:
         anchor_tids = profile_contexts[name]["anchor_thread_ids"]
         if hits_by_entity is not None:
             matched_tids = list(dict.fromkeys(hits_by_entity.get(name, []) + anchor_tids))
@@ -463,6 +476,7 @@ def build_entity_profile_queue(
             "entity_id": entity_id,
             "name": name,
             "role": role or "unknown",
+            "circle": (circle or "subject").strip().lower(),
             "salient_count": len(tids),
             "salient_thread_ids": tids,
             "aliases": pm.get("aliases", []),
