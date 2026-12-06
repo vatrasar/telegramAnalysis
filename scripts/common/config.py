@@ -49,8 +49,31 @@ def load_config(config_path: Optional[str] = None) -> Dict[str, Any]:
         return json.load(f)
 
 
+def _parse_bool(value: Any) -> bool:
+    """Parse boolean configuration values safely (handling strings like 'true'/'false')."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def get_api_key(config: Optional[Dict[str, Any]] = None) -> str:
     """Extract and validate OpenRouter API key from configuration."""
     cfg = config or load_config()
     api_key = str(cfg.get("api_key", "")).strip()
     return api_key
+
+
+def get_dev_feedback(config: Optional[Dict[str, Any]] = None) -> bool:
+    """Return whether dev_feedback is enabled in configuration (defaults to False if missing)."""
+    if config is None:
+        try:
+            cfg = load_config()
+        except FileNotFoundError:
+            return False
+    else:
+        cfg = config
+    return _parse_bool(cfg.get("dev_feedback", False))
