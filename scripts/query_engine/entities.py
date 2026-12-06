@@ -6,6 +6,21 @@ import datetime as dt_module
 from typing import List, Dict, Any, Optional
 
 
+def merge_source_labels(existing: Optional[str], incoming: Any) -> str:
+    """Merge comma/semicolon-separated or list chat labels uniquely, preserving order."""
+    parts = incoming if isinstance(incoming, list) else re.split(r"[,;]+", str(incoming or ""))
+    raw_items = re.split(r"[,;]+", str(existing or "")) + [str(x) for x in parts]
+    seen: set = set()
+    out: List[str] = []
+    for item in raw_items:
+        clean = item.strip()
+        low = clean.lower()
+        if clean and low not in seen:
+            seen.add(low)
+            out.append(clean)
+    return ", ".join(out)
+
+
 def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """Ensure chat_entities and chat_descriptors tables exist in the database."""
     cur = conn.cursor()
@@ -18,6 +33,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         associated_descriptors TEXT,
         is_ex_partner INTEGER DEFAULT 0,
         is_romantic INTEGER DEFAULT 0,
+        source_labels TEXT DEFAULT '',
         confidence TEXT DEFAULT 'unverified',
         first_msg_id INTEGER,
         notes TEXT,
@@ -26,6 +42,9 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         PRIMARY KEY (chat_id, entity_id)
     );
     """)
+    cur.execute("PRAGMA table_info(chat_entities);")
+    if "source_labels" not in {col[1] for col in cur.fetchall()}:
+        cur.execute("ALTER TABLE chat_entities ADD COLUMN source_labels TEXT DEFAULT '';")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON chat_entities(chat_id, name_or_alias);")
 
