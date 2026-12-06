@@ -302,7 +302,11 @@ def resolve_staged_facts_batch(
                 discovered_by=discovered_by,
                 subject=subject,
                 corroborate_with_system1=corroborate_with_system1,
+                force=bool(dec.get("force", False)),
             )
+            if res.get("status") == "error":
+                errors.append(f"Decision #{idx} (staging_id={sid}): {res.get('message') or res.get('error')}")
+                continue
             fid = res.get("fact_id")
             cur.execute(
                 "UPDATE staging_facts SET status = 'promoted', promoted_fact_id = ? WHERE staging_id = ?;",
@@ -350,7 +354,11 @@ def resolve_staged_facts_batch(
                 discovered_by=discovered_by,
                 subject=subject,
                 corroborate_with_system1=corroborate_with_system1,
+                force=bool(dec.get("force", False)),
             )
+            if res.get("status") == "error":
+                errors.append(f"Decision #{idx} (staging_ids={sids}): {res.get('message') or res.get('error')}")
+                continue
             fid = res.get("fact_id")
             for r in valid_rows:
                 cur.execute(

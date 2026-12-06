@@ -20,6 +20,11 @@ from .facts_engine import (
     export_chapter_evidence_package,
 )
 from .facts_export import export_facts_by_ids, parse_fact_ids_arg, print_scoped_facts_package
+from .facts_maintenance import (
+    handle_delete_facts_action,
+    print_record_fact_outcome,
+    print_record_facts_batch_outcome,
+)
 
 
 def _count_unscoped_facts(
@@ -189,22 +194,10 @@ def handle_facts_and_inspection_actions(
             fact_id=getattr(args, "fact_id", None),
             corroborate_with_system1=not getattr(args, "no_corroborate", False),
             default_role=getattr(args, "quote_role", "core_evidence"),
+            force=bool(getattr(args, "force_full", False)),
         )
         conn.close()
-        if args.json:
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-        else:
-            if res.get("status") == "corroborated":
-                print(f"\n[✓] Corroborated existing Fact #{res['fact_id']} for chat {resolved_chat_id}.")
-                print(f"    Summary: {res.get('fact_summary')}")
-                print(f"    Attached {res.get('quotes_added', 0)} new quotes to existing fact. Total input: {res.get('total_quotes_input', 0)}")
-            else:
-                print(f"\n[✓] Recorded new Fact #{res['fact_id']} for chat {resolved_chat_id} ({res.get('quotes_count', 1)} quotes).")
-                print(f"    Category: {res['category']} | Sphere: {res['sphere_id'] or 'None'} | Target: {res['target_agent']}")
-                print(f"    Summary: {res['fact_summary']}")
-            for w in res.get("warnings", []):
-                print(f"    [!] ATTRIBUTION WARNING: {w}")
-            print("")
+        print_record_fact_outcome(res, resolved_chat_id, as_json=bool(args.json))
         return True
 
     # 5. Record batch facts: --record-facts-batch <file_or_string>
@@ -237,46 +230,14 @@ def handle_facts_and_inspection_actions(
             default_thread_id=getattr(args, "fact_thread", None),
             default_subject=getattr(args, "subject", None),
             corroborate_with_system1=not getattr(args, "no_corroborate", False),
+            force=bool(getattr(args, "force_full", False)),
         )
         conn.close()
-        if args.json:
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-            if facts_list and res["recorded_count"] == 0:
-                sys.exit(1)
-        elif facts_list and res["recorded_count"] == 0:
-            print(
-                f"[!] Error: Recorded 0 of {len(facts_list)} facts into evidence repository for chat {resolved_chat_id}. "
-                "Each item requires 'summary' (or 'fact_summary'/'findings') and 'quote' (or 'quotes').",
-                file=sys.stderr,
-            )
-            for s in res.get("skipped", []):
-                print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
-            sys.exit(1)
-        else:
-            created_cnt = res.get("created_count", res["recorded_count"])
-            corrob_cnt = res.get("corroborated_count", 0)
-            print(
-                f"\n[✓] Processed {res['recorded_count']} fact(s) for chat {resolved_chat_id} "
-                f"({created_cnt} new, {corrob_cnt} corroborated)."
-            )
-            for f in res.get("facts", []):
-                if f.get("status") == "corroborated":
-                    print(
-                        f"    - Corroborated existing Fact #{f['fact_id']} "
-                        f"(+{f.get('quotes_added', 0)} quotes): {f.get('fact_summary', '')}"
-                    )
-                else:
-                    print(
-                        f"    - Recorded new Fact #{f['fact_id']} "
-                        f"({f.get('quotes_count', 1)} quotes): {f.get('fact_summary', '')}"
-                    )
-                for w in f.get("warnings", []):
-                    print(f"      [!] ATTRIBUTION WARNING: {w}")
-            if res.get("skipped_count", 0) > 0:
-                print(f"[!] Warning: Skipped {res['skipped_count']} invalid item(s):", file=sys.stderr)
-                for s in res.get("skipped", []):
-                    print(f"    - Item #{s.get('index')}: {s.get('reason')} (got keys: {s.get('keys', [])})", file=sys.stderr)
-            print()
+        print_record_facts_batch_outcome(res, resolved_chat_id, len(facts_list), as_json=bool(args.json))
+        return True
+
+    # 5b. Delete false/erroneous facts: --delete-fact / --delete-facts
+    if handle_delete_facts_action(args, resolved_chat_id):
         return True
 
     # 6. Retrieve facts for specific sphere: --facts-for-sphere <sphere_or_category>

@@ -21,7 +21,7 @@ from common.spheres import (
     get_sphere_target_agents,
     get_sphere_to_category,
 )
-from .quote_grounding import DEFAULT_QUOTE_DISPLAY_CHARS, backfill_quotes_metadata, check_subject_sender_mismatch, enrich_quotes_from_db, format_discovered_quote_line
+from .quote_grounding import backfill_quotes_metadata, check_subject_sender_mismatch, enrich_quotes_from_db
 
 SPHERE_TO_CATEGORY: Dict[str, str] = get_sphere_to_category()
 CATEGORY_TO_SPHERE: Dict[str, str] = {v: k for k, v in SPHERE_TO_CATEGORY.items()}
@@ -191,7 +191,8 @@ def record_discovered_fact(
     subject: str = "",
     fact_id: Optional[int] = None,
     corroborate_with_system1: bool = True,
-    default_role: str = "core_evidence"
+    default_role: str = "core_evidence",
+    force: bool = False,
 ) -> Dict[str, Any]:
     """
     Record an anchored discovered fact with 1:N quotes.
@@ -211,6 +212,16 @@ def record_discovered_fact(
         conn, chat_id, normalize_quote_entries(quotes, fallback_quote=verbatim_quote, default_anchor=anchor_msg_id, default_role=default_role)
     )
     attribution_warnings = check_subject_sender_mismatch(subj_val, norm_quotes)
+    if attribution_warnings and not force:
+        return {
+            "status": "error", "error": "attribution_mismatch", "fact_id": None,
+            "chat_id": chat_id, "subject": subj_val, "fact_summary": fact_summary.strip(),
+            "warnings": attribution_warnings,
+            "message": (
+                "Attribution mismatch: 'core_evidence' quote sender differs from subject. "
+                "Use --quote-role trigger/reaction/context (or per-quote 'role' in JSON), or pass --force to override."
+            ),
+        }
 
     # 1. Explicit target fact_id requested
     target_fact_id = fact_id
@@ -263,6 +274,7 @@ def record_discovered_fact(
                 "quotes_added": added_quotes,
                 "total_quotes_input": len(norm_quotes),
                 "warnings": attribution_warnings,
+                "forced": bool(force and attribution_warnings),
             }
 
     # CASE B: Create new fact + attach quotes
@@ -315,6 +327,7 @@ def record_discovered_fact(
         "quotes_count": len(norm_quotes),
         "created_at": now_iso,
         "warnings": attribution_warnings,
+        "forced": bool(force and attribution_warnings),
     }
 
 
@@ -326,10 +339,11 @@ def record_facts_batch(
     default_thread_id: Optional[str] = None,
     default_subject: Optional[str] = None,
     corroborate_with_system1: bool = True,
+    force: bool = False,
 ) -> Dict[str, Any]:
     """Batch record multiple discovered facts with 1:N quote support."""
     ensure_facts_tables(conn)
-    recorded, skipped = [], []
+    recorded, skipped, rejected = [], [], []
     for idx, item in enumerate(facts):
         if not isinstance(item, dict):
             skipped.append({"index": idx, "reason": "item is not a JSON object", "keys": []})
@@ -341,7 +355,7 @@ def record_facts_batch(
             reason = "missing summary" if not summary else "missing quote/quotes"
             skipped.append({"index": idx, "reason": reason, "keys": sorted(item.keys())})
             continue
-        recorded.append(record_discovered_fact(
+        item_res = record_discovered_fact(
             conn=conn, chat_id=chat_id, fact_summary=summary, verbatim_quote=single_quote,
             quotes=q_list, category=item.get("category") or item.get("suggested_category"),
             sphere_id=item.get("sphere") or item.get("sphere_id"),
@@ -350,12 +364,18 @@ def record_facts_batch(
             discovered_by=item.get("discovered_by") or discovered_by,
             subject=item.get("subject") or default_subject or "",
             fact_id=item.get("fact_id"), corroborate_with_system1=corroborate_with_system1,
-        ))
+            force=force or bool(item.get("force", False)),
+        )
+        if item_res.get("status") == "error":
+            item_res["index"] = idx
+            rejected.append(item_res)
+        else:
+            recorded.append(item_res)
 
     corroborated = [f for f in recorded if f.get("status") == "corroborated"]
     created = [f for f in recorded if f.get("status") != "corroborated"]
     return {
-        "status": "error" if (facts and not recorded) else "success",
+        "status": "error" if (rejected or (facts and not recorded)) else "success",
         "chat_id": chat_id,
         "recorded_count": len(recorded),
         "created_count": len(created),
@@ -363,6 +383,8 @@ def record_facts_batch(
         "corroborated_fact_ids": [f["fact_id"] for f in corroborated if f.get("fact_id") is not None],
         "skipped_count": len(skipped),
         "skipped": skipped,
+        "rejected_count": len(rejected),
+        "rejected": rejected,
         "facts": recorded,
     }
 
@@ -472,29 +494,4 @@ def export_chapter_evidence_package(
     }
 
 
-def print_discovered_facts(facts: List[Dict[str, Any]], filter_label: Optional[str] = None, max_quote_chars: int = DEFAULT_QUOTE_DISPLAY_CHARS) -> None:
-    """Pretty print discovered facts and their linked quotes in terminal format."""
-    print("\n" + "=" * 80)
-    title = f"📋 DISCOVERED FACTS & LINKED EVIDENCE"
-    if filter_label:
-        title += f" [{filter_label}]"
-    print(title)
-    print("=" * 80)
-
-    if not facts:
-        print("  (No facts recorded yet for this criteria)")
-        print("=" * 80 + "\n")
-        return
-
-    seen_quotes: Set[Tuple[int, str]] = set()
-    for f in facts:
-        subj_str = f"Subject: {f['subject']} | " if f.get("subject") else ""
-        sph_str = f"Sphere {f['sphere_id']} | " if f.get("sphere_id") else ""
-        tid_str = f"Thread: {f['thread_id']} | " if f.get("thread_id") else ""
-        quotes_count = len(f.get("quotes", []))
-        print(f"\n[Fact #{f['fact_id']}] {subj_str}{sph_str}Category: {f['category']} | Quotes: {quotes_count}")
-        print(f"  {tid_str}Discovered by: {f['discovered_by']} ({f['created_at'][:10]})")
-        print(f"  Summary: {f['fact_summary']}")
-        for q in f.get("quotes", []):
-            print(format_discovered_quote_line(q, seen_quotes, max_chars=max_quote_chars))
-    print("\n" + "=" * 80 + "\n")
+from .facts_maintenance import delete_discovered_facts, print_discovered_facts  # noqa: E402, F401
