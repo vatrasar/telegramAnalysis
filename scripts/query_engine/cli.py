@@ -387,7 +387,8 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
                 query=query_str,
                 is_anomaly=is_anomaly,
                 chat_id=resolved_chat_id,
-                window=snip_win
+                window=snip_win,
+                force=bool(getattr(args, "force", False)),
             )
             if args.json:
                 aggregated["thread_snippets"] = ext_data

@@ -252,10 +252,31 @@ def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int =
     }
 
 
-def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 15) -> Dict[str, Any]:
+def shard_sphere(
+    db_path: str,
+    chat_id: str,
+    sphere_letter: str,
+    batch_size: int = 15,
+    uninspected_only: bool = False,
+) -> Dict[str, Any]:
     """Assess thread volume for a life sphere and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_sphere_threads(conn, chat_id, sphere_letter)
+    if uninspected_only and threads:
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
+        if cur.fetchone()[0] > 0:
+            s_up = sphere_letter.strip().upper()
+            cur.execute(
+                """
+                SELECT thread_id FROM inspected_threads
+                WHERE chat_id = ? AND coalesce(coverage, 'full') = 'full'
+                  AND covered_spheres IS NOT NULL AND upper(covered_spheres) LIKE ?
+                """,
+                (chat_id, f"%{s_up}%"),
+            )
+            done_ids = {r[0] for r in cur.fetchall() if r[0]}
+            threads = [t for t in threads if t["thread_id"] not in done_ids]
     conn.close()
 
     total = len(threads)
@@ -311,9 +332,9 @@ def print_sharding_report(data: Dict[str, Any], json_output: bool = False) -> No
         print("WORKER ACTION GUIDANCE (Subagent Self-Scaling):")
         print(f"  1. DO NOT read all {total} threads into your primary context.")
         print(f"  2. Dispatch {len(shards)} worker subagents (TypeName: forensic-thread-investigator) in parallel.")
-        print("  3. Assign one shard (up to 5 threads) to each worker.")
-        print("  4. Workers extract anchored quotes and chronological dynamics.")
-        print("  5. Synthesize final dossier/section directly from returned shard summaries.")
+        print(f"  3. Assign one shard (up to {batch_size} threads) to each worker.")
+        print("  4. Workers persist anchored quotes to SQLite (`--record-facts-batch`).")
+        print("  5. Synthesize final dossier/section directly from SQLite (`--facts-for-sphere` / `--facts-for-entity`).")
     else:
         print("WORKER ACTION GUIDANCE:")
         print("  Single worker capacity verified. Proceed to investigate threads directly.")
