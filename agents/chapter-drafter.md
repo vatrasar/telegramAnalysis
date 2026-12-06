@@ -23,8 +23,8 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
    - Use `--export-facts --fact-ids <id1,id2,...>` for verbatim quotes, and drill down on demand into any cluster or cross-sphere topic via `query_chat.py -C <chat_id> --search-facts "<query>" --limit 25`.
    - Draft the entire chapter coherently in **one pass** directly to `reports/<chat_id>_sections/<chapter_filename>.md`.
 3. **Chapter 2.2 (`02_b_cast.md`) Exception:**
-   - ALWAYS deterministic via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing the Markdown table).
-   - [CAST-SUBJECT-CIRCLE-ONLY: include ONLY entities from the analyzed Subject's circle (`subject`/`mutual`, plus key participants if relevant) !FORBID third parties exclusive to the interlocutor's private circle (skip `[circle:interlocutor]` in `--entity-briefs` and any entity whose role/notes show it belongs solely to the interlocutor — e.g. interlocutor's crush, coworkers, friends/family with no substantive bond to Subject; they remain in `chat_entities` only for anti-hallucination grounding). If `--verify` flags `Interlocutor-Circle-Only`, remove via `cast_table.py -C <chat_id> --delete --entity-id <id>` and re-verify before `--render`.]
+   - ALWAYS deterministic via `cast_table.py --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (atomic upsert + SQLite/System-1 verify + render; `!FORBID` hand-writing the Markdown table).
+   - [CAST-SUBJECT-CIRCLE-ONLY: include ONLY entities from the analyzed Subject's circle (`subject`/`mutual`, plus key participants if relevant) !FORBID third parties exclusive to the interlocutor's private circle (skip `[circle:interlocutor]` in `--entity-briefs` and any entity whose role/notes show it belongs solely to the interlocutor — e.g. interlocutor's crush, coworkers, friends/family with no substantive bond to Subject; they remain in `chat_entities` only for anti-hallucination grounding). If `--commit-batch` flags `Interlocutor-Circle-Only`, remove via `cast_table.py -C <chat_id> --delete --entity-id <id>` and run `--verify` + `--render --strict-coverage -o <sections_dir>/02_b_cast.md`.]
 
 ## 2. Anti-Fluff, OCEAN Isolation & Polish Structure
 
@@ -54,7 +54,7 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
 - **`02_a_timeline.md` (Ch 2.1 — Chronologiczna Oś Czasu):**
   - `### 2.1. Chronologiczna Oś Czasu` — single unified chronological list grouped by years/phases as nested Markdown bullets with `[#ID | YYYY-MM-DD]` anchors (`!FORBID` splitting timeline into thematic mini-essays).
 - **`02_b_cast.md` (Ch 2.2 — Obsada Postaci):**
-  - `query_chat.py -C <chat_id> --entity-briefs` -> `--entity-briefs --ids ...` (Subject's circle + mutual acquaintances ONLY; skip `[circle:interlocutor]` / interlocutor-only figures) -> `cast_table.py -C <chat_id> --upsert-batch ...` -> `--verify` (if `Interlocutor-Circle-Only`, `--delete --entity-id <id>`) -> `--render -o <sections_dir>/02_b_cast.md`.
+  - Use pre-injected eligible entity briefs (or `query_chat.py -C <chat_id> --entity-briefs --ids ...`, skipping `[circle:interlocutor]` / interlocutor-only figures) -> `cast_table.py -C <chat_id> --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (only if verification fails: `--delete --entity-id <id>` then `--verify` + `--render`).
 - **`04_attachment_ocean.md` (Ch 4 — Styl Przywiązania i Wielka Piątka OCEAN):**
   - `### 4.1. Styl Przywiązania` (primary + secondary, deactivating/protest strategies, intimacy ceiling).
   - `### 4.2. Otwartość na doświadczenia (O)`, `### 4.3. Sumienność (C)`, `### 4.4. Ekstrawersja (E)`, `### 4.5. Ugodowość (A)`, `### 4.6. Neurotyczność (N)` — exactly 1 cohesive subsection per trait (+ concise subscale table where helpful; `!FORBID` splitting one trait into multiple sub-clusters).
@@ -68,4 +68,4 @@ Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agen
   - Tables and actionable lists ONLY (`### 6.1. Wyzwalacze Emocjonalne i Wczesne Sygnały`, `### 6.2. Procedura Deeskalacji w Fazie Ostrej`, `### 6.3. Kategoryczne Do's & Don'ts`, `### 6.4. Konstruktywne Stawianie Granic`; NO long psychological essays, NO OCEAN).
 
 ## 4. Epistemic Audit & Receipt
-Run `python3 .agents/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md` and `python3 .agents/scripts/editorial_qa.py -f reports/<chat_id>_sections/<chapter_filename>.md --strict`. Return structured JSON receipt (`status`, `file`, `words`, `quotes`, `blockers`).
+Run `python3 .agents/scripts/audit_epistemic.py -f reports/<chat_id>_sections/<chapter_filename>.md` and `python3 .agents/scripts/editorial_qa.py -f reports/<chat_id>_sections/<chapter_filename>.md --strict` (skip both for `02_b_cast.md`, which is already verified by `cast_table.py --commit-batch` + workflow QA). Return structured JSON receipt (`status`, `file`, `words`, `quotes`, `blockers`).

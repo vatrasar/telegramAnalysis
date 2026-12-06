@@ -167,8 +167,8 @@ RECONCILER_SCHEMA = {
 
 EDITOR_SCHEMA = {
     "type": "object",
-    "properties": {"matrix_file": STR, "qa_passed": BOOL, "fixes_made": STR_ARR, "attachment_style": STR, "ocean_summary": STR, "core_thesis": STR},
-    "required": ["matrix_file", "qa_passed", "attachment_style", "ocean_summary", "core_thesis"],
+    "properties": {"dossier_file": STR, "matrix_file": STR, "qa_passed": BOOL, "fixes_made": STR_ARR, "attachment_style": STR, "ocean_summary": STR, "core_thesis": STR},
+    "required": ["dossier_file", "matrix_file", "qa_passed", "attachment_style", "ocean_summary", "core_thesis"],
 }
 
 
@@ -1441,14 +1441,9 @@ else:
 
     t_s = time.monotonic()
     phase("📝 Stage 6 · Chapter Drafting, Epistemic Audit & Final Assembly")
-    DOSSIER_SPEC: Tuple[str, str, bool] = (
-        "01_dossier.md",
-        "Chapter 1 — Karta Profilu i Synteza Wykonawcza (opening motto, case file header table with 1-row OCEAN summary, 4-5 core theses; NO block quotes, NO OCEAN deep dive)",
-        True,
-    )
     CHAPTER_SPECS = [
         ("02_a_timeline.md", "Chapter 2.1 — Chronologiczna Oś Czasu (single unified chronological bullet list grouped by years/phases with [#ID | YYYY-MM-DD] anchors; NO OCEAN)", True),
-        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (MANDATORY: Subject's circle + mutual acquaintances ONLY; !FORBID interlocutor-only third parties — skip `[circle:interlocutor]` and keep them in `chat_entities` only; cast_table.py --upsert-batch -> --verify [if Interlocutor-Circle-Only: --delete --entity-id <id>] -> --render -o reports/.../02_b_cast.md; never hand-write Markdown table)", False),
+        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (Subject's circle + mutual acquaintances ONLY; skip `[circle:interlocutor]`; atomic `cast_table.py --commit-batch '<JSON>' --strict-coverage -o reports/.../02_b_cast.md`; never hand-write Markdown table)", False),
         ("04_attachment_ocean.md", "Chapter 4 — Profil Psychologiczny: Styl Przywiązania i Wielka Piątka OCEAN (ONLY chapter analyzing Big Five O/C/E/A/N — 1 cohesive subsection per trait + Attachment + Triangulation)", True),
         ("05_reliability_and_defenses.md", "Chapter 5 — Mechanizmy Obronne, Ślepe Plamki i Wiarygodność Deklaracji (reliability index table, blind spots, unspoken core need, defusing distortions; NO OCEAN)", True),
         ("06_tactical_playbook.md", "Chapter 6 — Praktyczny Playbook Komunikacyjny (tables and actionable lists ONLY: triggers, early warnings, de-escalation, Do's & Don'ts, boundaries; NO long essays, NO OCEAN)", True),
@@ -1505,46 +1500,92 @@ else:
             if eqa_pre.returncode == 0 and (aud_pre is None or aud_pre.returncode == 0):
                 log(f"✅ `{fname}` already drafted & passed QA/audit — skipping")
                 return {"file": out_path, "status": "skipped_existing", "blockers": ""}
-        plan_res = run_cli(
-            ["python3", ".agents/scripts/plan_chapter_draft.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--chapter", fname, "--json"],
-            check=False,
-        )
-        plan_json = plan_res.stdout.strip() if plan_res.returncode == 0 and plan_res.stdout.strip() else "{}"
-        try:
-            plan_obj = json.loads(plan_json)
-        except ValueError:
-            plan_obj = {}
-
-        if plan_obj.get("mode") == "TARGETED_INDEX_WITH_TOC":
-            log(
-                f"📚 `{fname}`: {plan_obj.get('total_groups', 0)} groups -> "
-                f"Targeted Top-{plan_obj.get('selected_groups_count', 0)} + Global TOC "
-                f"({plan_obj.get('toc_clusters_count', 0)} clusters, 0 reducers)"
-            )
-
-        ocean_rule = (
-            "- OCEAN & ATTACHMENT ALLOWED HERE ONLY: analyze Attachment Style + all 5 Big Five (OCEAN) dimensions cleanly (1 subsection per trait)."
-            if fname == "04_attachment_ocean.md"
-            else "- HARD OCEAN & ATTACHMENT ISOLATION: !FORBID Big Five / OCEAN terminology AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) except a 1-row summary inside the Case File Header table in `01_dossier.md`. Describe concrete behaviors instead."
-        )
-
         drafter_role = f"Chapter Drafter - {fname}"
         drafter = agent(role=drafter_role, type_name="chapter-drafter")
-        res = await drafter(
-            with_feedback_prompt(
+        if fname == "02_b_cast.md":
+            eligible_ids: List[str] = []
+            miss_res = run_cli(
+                ["python3", ".agents/scripts/cast_table.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--missing", "--json"],
+                check=False,
+            )
+            if miss_res.returncode == 0 and miss_res.stdout.strip():
+                try:
+                    eligible_ids.extend(
+                        m["entity_id"] for m in json.loads(miss_res.stdout).get("missing", []) if m.get("entity_id")
+                    )
+                except ValueError:
+                    pass
+            list_res = run_cli(
+                ["python3", ".agents/scripts/cast_table.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--list", "--json"],
+                check=False,
+            )
+            if list_res.returncode == 0 and list_res.stdout.strip():
+                try:
+                    for row in json.loads(list_res.stdout).get("rows", []):
+                        if row.get("entity_id") and row["entity_id"] not in eligible_ids:
+                            eligible_ids.append(row["entity_id"])
+                except ValueError:
+                    pass
+            brief_cmd = ["python3", ".agents/scripts/query_chat.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--entity-briefs"]
+            if eligible_ids:
+                brief_cmd.extend(["--ids", ",".join(eligible_ids)])
+            briefs_res = run_cli(brief_cmd, check=False)
+            pre_briefs = briefs_res.stdout.strip() if briefs_res.returncode == 0 else ""
+            cast_prompt = (
                 f"Draft `{out_path}` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`).\n"
                 f"SCOPE: {desc}\n"
-                f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
-                "STRICT RULES:\n"
-                "- If `mode == INDEX_SINGLE_PASS`: read `index_file` (100% of groups, ranked for this chapter) + `--subject-brief` + `--entity-briefs` (and `checklist.py --conclusions` for sphere/cross-sphere baseline), then zoom in on needed `fact_id`s via `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
-                "- If `mode == TARGETED_INDEX_WITH_TOC`: read `index_file` (Top-K chapter-targeted groups) + `toc_file` (Global Cluster TOC of all remaining groups) + `--subject-brief` + `--entity-briefs` + `checklist.py --conclusions`; drill down on demand into any cluster or cross-sphere topic via `--search-facts \"<query>\" --limit 25` or `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
                 f"{anchor_rule}\n"
-                f"{ocean_rule}\n"
-                "- Polish 3-part rhythm (`#### 📌 Teza` -> `#### 🧠 Omówienie` -> `#### 🔍 Cytaty`, NO `Key Takeaway`) for analytical chapters; tables/lists for `06_tactical_playbook.md` and Reliability Index. Zero shard artifacts (`(Część A)`, `Part B:`), zero English boilerplate headings, zero pop-psychology, zero placeholders. Repeated `#ID` quotes are allowed when substantively relevant. Return JSON receipt."
-                + (f"\n{extra_context}" if extra_context else "")
-            ),
-            with_feedback_schema(RECEIPT_SCHEMA),
-        )
+                "PRE-INJECTED ELIGIBLE ENTITY BRIEFS (already filtered to Subject circle + mutual + participants; `[circle:interlocutor]` excluded):\n"
+                f"{pre_briefs[:12000]}\n\n"
+                "ATOMIC COMMIT WORKFLOW (1 COMMAND — DO NOT RUN `--help`, `--list`, `--missing`, `--entity-briefs`, `--export-facts`, `audit_epistemic.py`, `editorial_qa.py`, or `read_file`):\n"
+                "1. Build a JSON array matching this exact 5-field schema per entity:\n"
+                '   `[{"entity_id": "<id>", "display_name": "<Name>", "role_pl": "<Polish role>", "status_text": "<verified facts with [#ID | YYYY-MM-DD]>", "motifs_text": "<relational dynamics>", "msg_ids": [123, 456]}]`\n'
+                "2. Execute this single atomic command (upserts + SQLite/System-1 verifies + renders markdown):\n"
+                f"   `python3 .agents/scripts/cast_table.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --commit-batch '<JSON>' --strict-coverage -o {out_path}`\n"
+                "3. Only if `--commit-batch` fails (e.g. `Interlocutor-Circle-Only`), fix/delete (`--delete --entity-id <id>`) and re-run `--verify` + `--render --strict-coverage -o "
+                f"{out_path}`.\n"
+                "Return JSON receipt."
+            )
+            res = await drafter(with_feedback_prompt(cast_prompt), with_feedback_schema(RECEIPT_SCHEMA))
+        else:
+            plan_res = run_cli(
+                ["python3", ".agents/scripts/plan_chapter_draft.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--chapter", fname, "--json"],
+                check=False,
+            )
+            plan_json = plan_res.stdout.strip() if plan_res.returncode == 0 and plan_res.stdout.strip() else "{}"
+            try:
+                plan_obj = json.loads(plan_json)
+            except ValueError:
+                plan_obj = {}
+
+            if plan_obj.get("mode") == "TARGETED_INDEX_WITH_TOC":
+                log(
+                    f"📚 `{fname}`: {plan_obj.get('total_groups', 0)} groups -> "
+                    f"Targeted Top-{plan_obj.get('selected_groups_count', 0)} + Global TOC "
+                    f"({plan_obj.get('toc_clusters_count', 0)} clusters, 0 reducers)"
+                )
+
+            ocean_rule = (
+                "- OCEAN & ATTACHMENT ALLOWED HERE ONLY: analyze Attachment Style + all 5 Big Five (OCEAN) dimensions cleanly (1 subsection per trait)."
+                if fname == "04_attachment_ocean.md"
+                else "- HARD OCEAN & ATTACHMENT ISOLATION: !FORBID Big Five / OCEAN terminology AND clinical Attachment Theory labels (`styl przywiązania`, `Fearful-Avoidant`, `Dismissive-Avoidant`, `lękowo-unikający`, `Bowlby`, `Ainsworth`) except a 1-row summary inside the Case File Header table in `01_dossier.md`. Describe concrete behaviors instead."
+            )
+
+            res = await drafter(
+                with_feedback_prompt(
+                    f"Draft `{out_path}` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`).\n"
+                    f"SCOPE: {desc}\n"
+                    f"PRE-COMPUTED DRAFTING PLAN (from `plan_chapter_draft.py` — do NOT re-run planner):\n{plan_json}\n"
+                    "STRICT RULES:\n"
+                    "- If `mode == INDEX_SINGLE_PASS`: read `index_file` (100% of groups, ranked for this chapter) + `--subject-brief` + `--entity-briefs` (and `checklist.py --conclusions` for sphere/cross-sphere baseline), then zoom in on needed `fact_id`s via `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
+                    "- If `mode == TARGETED_INDEX_WITH_TOC`: read `index_file` (Top-K chapter-targeted groups) + `toc_file` (Global Cluster TOC of all remaining groups) + `--subject-brief` + `--entity-briefs` + `checklist.py --conclusions`; drill down on demand into any cluster or cross-sphere topic via `--search-facts \"<query>\" --limit 25` or `--export-facts --fact-ids ...` and draft in 1 coherent pass.\n"
+                    f"{anchor_rule}\n"
+                    f"{ocean_rule}\n"
+                    "- Polish 3-part rhythm (`#### 📌 Teza` -> `#### 🧠 Omówienie` -> `#### 🔍 Cytaty`, NO `Key Takeaway`) for analytical chapters; tables/lists for `06_tactical_playbook.md` and Reliability Index. Zero shard artifacts (`(Część A)`, `Part B:`), zero English boilerplate headings, zero pop-psychology, zero placeholders. Repeated `#ID` quotes are allowed when substantively relevant. Return JSON receipt."
+                    + (f"\n{extra_context}" if extra_context else "")
+                ),
+                with_feedback_schema(RECEIPT_SCHEMA),
+            )
         record_agent_feedback("stage6", drafter_role, res)
         if Path(out_path).exists():
             eqa = run_cli(
@@ -1580,6 +1621,8 @@ else:
                 log(f"🔧 `{fname}` revised after Audit/QA")
             elif run_audit:
                 log(f"✅ `{fname}` passed epistemic & editorial QA cleanly")
+            else:
+                log(f"✅ `{fname}` passed editorial QA cleanly")
         del drafter
         return {"file": out_path, **res}
 
@@ -1601,27 +1644,101 @@ else:
     draft_results = await parallel(CHAPTER_SPECS, draft_and_audit_chapter)
     portrait_res = await portrait_task if portrait_task else {"status": "skipped_existing", "blockers": ""}
 
-    log("▸ Running Dossier Editor (synthesizing `07_matrix.md` from SQLite baselines & `04_attachment_ocean.md`)...")
-    editor_res = await tracked_agent(
-        "stage6",
-        f"Synthesize `{SECTIONS_DIR}/07_matrix.md` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`) from SQLite "
-        f"(`--entity-briefs`, `checklist.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --conclusions`) and only opening lines (1–90) of "
-        f"`{SECTIONS_DIR}/04_attachment_ocean.md` if needed. Do NOT read full chapters (editorial_qa.py handles mechanical QA). "
-        "Return structured JSON.",
-        EDITOR_SCHEMA,
-        role="Dossier Editor (Matrix)",
-        type_name="dossier-editor",
-    )
+    any_chapter_drafted = any(r.get("status") != "skipped_existing" for r in draft_results)
+    matrix_path = SECTIONS_DIR / "07_matrix.md"
+    dossier_path = SECTIONS_DIR / "01_dossier.md"
+    skip_editor = False
+    if (
+        RESUME
+        and START_SUBSTAGE != "6_matrix"
+        and not any_chapter_drafted
+        and matrix_path.exists() and matrix_path.stat().st_size > 0
+        and dossier_path.exists() and dossier_path.stat().st_size > 0
+    ):
+        eqa_ed = run_cli(["python3", ".agents/scripts/editorial_qa.py", "-f", str(dossier_path), "-f", str(matrix_path), "--strict", "--json"], check=False)
+        aud_dos = run_cli(["python3", ".agents/scripts/audit_epistemic.py", "-f", str(dossier_path), "--db", str(DB_PATH), "-C", STAGE6_CHAT_ARG, "--strict", "--json"], check=False)
+        aud_mat = run_cli(["python3", ".agents/scripts/audit_epistemic.py", "-f", str(matrix_path), "--db", str(DB_PATH), "-C", STAGE6_CHAT_ARG, "--strict", "--json"], check=False)
+        if eqa_ed.returncode == 0 and aud_dos.returncode == 0 and aud_mat.returncode == 0:
+            log("✅ `07_matrix.md` & `01_dossier.md` already exist & passed QA/audit — skipping Dossier Editor")
+            skip_editor = True
+            editor_res = {
+                "dossier_file": str(dossier_path),
+                "matrix_file": str(matrix_path),
+                "qa_passed": True,
+                "fixes_made": [],
+                "attachment_style": "see 07_matrix.md",
+                "ocean_summary": "see 07_matrix.md",
+                "core_thesis": "see 07_matrix.md",
+            }
 
-    log("▸ Drafting `01_dossier.md` (executive summary aligned with `04_attachment_ocean.md` & `07_matrix.md`)...")
-    dossier_ctx = (
-        "CANONICAL AUTHORITATIVE BASELINES (MUST MATCH VERBATIM IN TABLE 1.1 — DO NOT DIVERGE FROM `04_attachment_ocean.md` / `07_matrix.md`):\n"
-        f"- Attachment Style: {editor_res.get('attachment_style', '')}\n"
-        f"- OCEAN Summary: {editor_res.get('ocean_summary', '')}\n"
-        f"- Core Thesis: {editor_res.get('core_thesis', '')}"
-    )
-    dossier_res = await draft_and_audit_chapter(DOSSIER_SPEC, extra_context=dossier_ctx)
-    draft_results = [dossier_res, *draft_results]
+    if not skip_editor:
+        log("▸ Running Dossier Editor (synthesizing `07_matrix.md` + `01_dossier.md` from SQLite & `04_attachment_ocean.md`)...")
+        stats_parts: List[str] = []
+        for cid in SUBJECT_CHATS[:4]:
+            st_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", cid, "--stats"], check=False)
+            if st_res.returncode == 0 and st_res.stdout.strip():
+                stats_parts.append(f"[{cid}]\n{st_res.stdout.strip()[:1500]}")
+        sb_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--subject-brief"], check=False)
+        sb_text = sb_res.stdout.strip()[:4500] if sb_res.returncode == 0 else ""
+        ocean_path = SECTIONS_DIR / "04_attachment_ocean.md"
+        ocean_snippet = ""
+        if ocean_path.exists():
+            ocean_lines = ocean_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            ocean_snippet = "\n".join(ocean_lines[:90])[:4000]
+
+        editor_role = "Dossier Editor (Matrix + Dossier)"
+        editor = agent(role=editor_role, type_name="dossier-editor")
+        editor_res = await editor(
+            with_feedback_prompt(
+                f"Synthesize BOTH `{matrix_path}` (Ch. 7) AND `{dossier_path}` (Ch. 1) in one pass for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`).\n"
+                f"{anchor_rule}\n"
+                "PRE-INJECTED BASELINES (do NOT re-run `--stats` or `--subject-brief`):\n"
+                f"--- STATS ---\n{chr(10).join(stats_parts)}\n"
+                f"--- SUBJECT BRIEF ---\n{sb_text}\n"
+                f"--- 04_attachment_ocean.md (opening lines) ---\n{ocean_snippet}\n\n"
+                "Run `--entity-briefs` and `checklist.py --conclusions` (and read `04_attachment_ocean.md` summary table if needed), "
+                "then write `07_matrix.md` and `01_dossier.md` with identical OCEAN/Attachment baselines (NO block quotes in 1.2). "
+                "Do NOT read full chapters. Return structured JSON."
+            ),
+            with_feedback_schema(EDITOR_SCHEMA),
+        )
+        record_agent_feedback("stage6", editor_role, editor_res)
+
+        editor_check_files = [
+            ("01_dossier.md", dossier_path),
+            ("07_matrix.md", matrix_path),
+        ]
+        ed_reasons: List[str] = []
+        for ef_name, ef_path in editor_check_files:
+            if not ef_path.exists():
+                ed_reasons.append(f"MISSING FILE: `{ef_path}` was not written.")
+                continue
+            eqa_ef = run_cli(["python3", ".agents/scripts/editorial_qa.py", "-f", str(ef_path), "--strict", "--json"], check=False)
+            aud_ef = run_cli(
+                ["python3", ".agents/scripts/audit_epistemic.py", "-f", str(ef_path), "--db", str(DB_PATH), "-C", STAGE6_CHAT_ARG, "--strict", "--json"],
+                check=False,
+            )
+            if aud_ef.returncode != 0:
+                ed_reasons.append(f"EPISTEMIC AUDIT ({ef_name}):\n{aud_ef.stdout[-1500:]}")
+            if eqa_ef.returncode != 0:
+                ed_reasons.append(f"EDITORIAL QA ({ef_name}):\n{eqa_ef.stdout[-1000:]}")
+        if ed_reasons:
+            log("⚠️ Audit/QA flagged `01_dossier.md` / `07_matrix.md` — sending targeted fix turn to Dossier Editor...")
+            editor_res = await editor(
+                with_feedback_prompt(
+                    "Automated checks flagged issues in `01_dossier.md` / `07_matrix.md`:\n"
+                    + "\n\n".join(ed_reasons)
+                    + "\nFix every flagged issue while keeping verified SQLite anchors and identical OCEAN/Attachment baselines. Return structured JSON."
+                ),
+                with_feedback_schema(EDITOR_SCHEMA),
+            )
+            record_agent_feedback("stage6_retry", editor_role, editor_res)
+            log("🔧 `01_dossier.md` / `07_matrix.md` revised after Audit/QA")
+        else:
+            log("✅ `07_matrix.md` & `01_dossier.md` passed epistemic & editorial QA cleanly")
+        del editor
+
+    draft_results = [{"file": editor_res.get("dossier_file", str(dossier_path)), "status": "completed"}, *draft_results]
     qa_all = run_cli(
         ["python3", ".agents/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
         check=False,

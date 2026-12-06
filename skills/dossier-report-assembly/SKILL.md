@@ -19,7 +19,7 @@ description: >-
 
 ### Chapter 2 (`02_a_timeline.md` + `02_b_cast.md`): Oś Czasu i Obsada Postaci
 - **`02_a_timeline.md` (`### 2.1. Chronologiczna Oś Czasu`):** single unified chronological list grouped by years/phases as nested Markdown bullets with `[#ID | YYYY-MM-DD]` anchors.
-- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing). Include ONLY Subject's circle (`subject`/`mutual`, plus key participants); exclude third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
+- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (atomic upsert + verify + render; `!FORBID` hand-writing). Include ONLY Subject's circle (`subject`/`mutual`, plus key participants); exclude third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
 
 ### Chapter 3 (`03_<letter>_<name>.md`): Sfery Życia (Fakty i Zachowania)
 - Domains surfaced in logs (`03_a_social_matrix.md` .. `03_g_health_and_somatics.md`); omit `no_data` spheres.
@@ -37,8 +37,8 @@ description: >-
 ### Chapter 6 (`06_tactical_playbook.md`): Praktyczny Playbook Komunikacyjny
 - Tables and actionable lists ONLY (`### 6.1. Wyzwalacze Emocjonalne i Wczesne Sygnały`, `### 6.2. Procedura Deeskalacji w Fazie Ostrej`, `### 6.3. Kategoryczne Do's & Don'ts`, `### 6.4. Konstruktywne Stawianie Granic`; NO long essays, NO OCEAN).
 
-### Chapter 7 (`07_matrix.md`) & Appendix (`08_portrait_prompt.md`)
-- `07_matrix.md`: `## 7. Zbiorcza Macierz Podsumowująca` (single summary table across OCEAN 1-row summary, Styl Przywiązania, Postawa Społeczna, Odpowiedzialność / Obrony, Niezaspokojona Potrzeba).
+### Chapter 7 (`07_matrix.md`), Chapter 1 (`01_dossier.md`) & Appendix (`08_portrait_prompt.md`)
+- `07_matrix.md` & `01_dossier.md`: synthesized together at the end of Stage 6 by `dossier-editor` after `04_attachment_ocean.md` so OCEAN/Attachment baselines match verbatim (`07_matrix.md`: `## 7. Zbiorcza Macierz Podsumowująca`; `01_dossier.md`: motto, Case File Header table, 4–5 crisp theses in `### 1.2. Synteza Wykonawcza`).
 - `08_portrait_prompt.md`: `## Dodatek: Portret Symboliczny (Prompt Obrazu)` (`portrait-prompter`).
 
 ## 2. Scalable Knowledge Flow & Assembly (Stage 6)

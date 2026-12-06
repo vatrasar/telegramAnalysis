@@ -37,10 +37,10 @@ Before dispatching `chapter-drafter`, refresh the Master Brief (`python3 .agents
 For each target chapter, run `plan_chapter_draft.py -C <chat_id> --chapter <name> --json` (0 reducer subagents in all modes):
 - `INDEX_SINGLE_PASS` (`G <= 350` groups): dispatch one `chapter-drafter` with `index_file` (100% of groups, ranked for the chapter).
 - `TARGETED_INDEX_WITH_TOC` (`G > 350` groups): dispatch one `chapter-drafter` with `index_file` (Top-K balanced per subsection) + `toc_file` (Global Cluster TOC of all remaining groups) + live `--search-facts` drill-down.
-- `CAST_TABLE_SINGLE_AGENT` (`02_b_cast.md`): deterministic `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (Subject's circle + mutual acquaintances ONLY; exclude `[circle:interlocutor]` / interlocutor-only third parties, which stay in `chat_entities` only).
+- `CAST_TABLE_SINGLE_AGENT` (`02_b_cast.md`): deterministic `cast_table.py --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (Subject's circle + mutual acquaintances ONLY; exclude `[circle:interlocutor]` / interlocutor-only third parties, which stay in `chat_entities` only).
 
-### Step 3: Concluding Summary Matrix & Deterministic QA
-1. **Chapter 7 (`07_matrix.md`):** Dispatch `dossier-editor` or draft standardized Markdown summary table across: OCEAN, Styl Przywiązania, Postawa Społeczna, Odpowiedzialność / Obrony, Niezaspokojona Potrzeba.
+### Step 3: Concluding Summary Matrix, Dossier Header & Deterministic QA
+1. **Chapters 7 & 1 (`07_matrix.md` + `01_dossier.md`):** Dispatch `dossier-editor` at the end (after `04_attachment_ocean.md`) to synthesize both `07_matrix.md` and `01_dossier.md` in one pass from SQLite baselines + `04_attachment_ocean.md`.
 2. **Portrait Prompt (`08_portrait_prompt.md`):** Dispatch `portrait-prompter` (`Model: "inherit"`).
 3. **Editorial QA (`editorial_qa.py --sections-dir ... --strict`):** Verifies zero OCEAN leakage, zero shard/English boilerplate headings, closed fences, no Mermaid/ASCII trees.
 

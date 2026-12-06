@@ -28,6 +28,18 @@ def _parse_msg_ids(raw: str) -> List[int]:
     return [int(p) for p in parts]
 
 
+def _load_batch_payload(raw_arg: str, flag_name: str, parser: argparse.ArgumentParser) -> List[dict]:
+    """Load a JSON array payload from a file path or inline JSON string."""
+    if os.path.exists(raw_arg):
+        with open(raw_arg, "r", encoding="utf-8") as f:
+            rows_payload = json.load(f)
+    else:
+        rows_payload = json.loads(raw_arg)
+    if not isinstance(rows_payload, list):
+        parser.error(f"{flag_name} expects a JSON array of row objects.")
+    return rows_payload
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Stage, verify (SQLite + System-1), and render Cast of Characters table."
@@ -40,6 +52,7 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--upsert", action="store_true", help="Insert or update a cast table row in SQLite")
     action.add_argument("--upsert-batch", type=str, metavar="JSON_OR_PATH", help="Batch upsert cast table rows from JSON array string or file")
+    action.add_argument("--commit-batch", type=str, metavar="JSON_OR_PATH", help="Atomically batch-upsert, verify (SQLite + System-1), and render verified cast rows to 02_b_cast.md")
     action.add_argument("--list", action="store_true", help="List staged cast table rows")
     action.add_argument("--missing", action="store_true", help="List chat_entities missing from cast_table_drafts")
     action.add_argument("--verify", action="store_true", help="Verify staged rows (SQLite + System-1 Decisions API)")
@@ -94,19 +107,74 @@ def main() -> None:
                 print(f"[✓] Staged cast row for entity '{res['entity_id']}' (status: pending verification).")
 
         elif args.upsert_batch:
-            raw_arg = args.upsert_batch
-            if os.path.exists(raw_arg):
-                with open(raw_arg, "r", encoding="utf-8") as f:
-                    rows_payload = json.load(f)
-            else:
-                rows_payload = json.loads(raw_arg)
-            if not isinstance(rows_payload, list):
-                parser.error("--upsert-batch expects a JSON array of row objects.")
+            rows_payload = _load_batch_payload(args.upsert_batch, "--upsert-batch", parser)
             res_list = upsert_cast_rows_batch(conn, args.chat_id, rows_payload, subject=args.subject)
             if args.json:
                 print(json.dumps({"staged_count": len(res_list), "rows": res_list}, indent=2, ensure_ascii=False))
             else:
                 print(f"[✓] Batch-staged {len(res_list)} cast rows (status: pending verification).")
+
+        elif args.commit_batch:
+            rows_payload = _load_batch_payload(args.commit_batch, "--commit-batch", parser)
+            res_list = upsert_cast_rows_batch(conn, args.chat_id, rows_payload, subject=args.subject)
+            results = verify_cast_rows(
+                conn=conn,
+                chat_id=args.chat_id,
+                entity_id=None,
+                use_system1=not args.no_system1,
+                threshold=args.threshold,
+                model=args.model,
+                subject=args.subject,
+            )
+            failed = [r for r in results if not r.passed]
+            total_cost = sum(r.cost_usd for r in results)
+            if failed:
+                if args.json:
+                    print(json.dumps({
+                        "status": "verification_failed",
+                        "staged_count": len(res_list),
+                        "total": len(results),
+                        "passed": len(results) - len(failed),
+                        "failed": len(failed),
+                        "cost_usd": round(total_cost, 5),
+                        "failed_rows": [
+                            {
+                                "entity_id": r.entity_id,
+                                "display_name": r.display_name,
+                                "verdict": r.verdict,
+                                "deterministic_errors": r.deterministic_errors,
+                                "system1_breaches": r.system1_breaches,
+                                "scores": r.scores,
+                            }
+                            for r in failed
+                        ],
+                    }, indent=2, ensure_ascii=False))
+                else:
+                    print(f"\n[!] Cast Table --commit-batch verification failed: {len(results) - len(failed)}/{len(results)} passed (cost=${total_cost:.5f})")
+                    for r in failed:
+                        print(f"  [🚨 FAIL] {r.entity_id} ({r.display_name}) | verdict={r.verdict}")
+                        for err in r.deterministic_errors + r.system1_breaches:
+                            print(f"      - {err}")
+                    print("  Tip: if a row is Interlocutor-Circle-Only, remove it with `--delete --entity-id <id>`, then re-run `--verify` and `--render`.")
+                sys.exit(1)
+
+            out_path = write_cast_markdown(
+                conn=conn,
+                chat_id=args.chat_id,
+                output_path=args.output,
+                strict_coverage=args.strict_coverage,
+                subject=args.subject,
+            )
+            if args.json:
+                print(json.dumps({
+                    "status": "committed",
+                    "rendered_path": out_path,
+                    "staged_count": len(res_list),
+                    "passed": len(results),
+                    "cost_usd": round(total_cost, 5),
+                }, indent=2, ensure_ascii=False))
+            else:
+                print(f"[✓] Committed {len(res_list)} cast rows ({len(results)}/{len(results)} verified, cost=${total_cost:.5f}) -> {out_path}")
 
         elif args.list:
             rows = list_cast_rows(conn, args.chat_id, subject=args.subject)
