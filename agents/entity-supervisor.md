@@ -26,7 +26,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
   2. **Key Romantic Figures:** ex-partners, current romantic interests, serious matrimonial candidates/suitors.
   3. **Recurring / High-Salience:** `>= 2` salient threads (`--entity-profile-map` / `--entity-profile-queue`), OR `1` thread with explicit relational conflict, trauma, abuse, authority pressure, clinical/mentor role, or deep confidant attachment.
   !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal/illustrative mentions without sustained emotional/relational impact, episodic transactional bystanders (couriers, taxi drivers, passersby), exclusive Interlocutor-sphere contacts.]
-- [PHASE-B-BATCHING: `<= 5` entities and `<= 15` combined unique salient threads per `entity-deep-profiler`; dedicated worker only for heavy entities (`> 10` salient threads)]
+- [PHASE-B-BATCHING: deterministic Overlap-First clustering via `query_chat.py -C <chat_id> --plan-profile-batches --qualified-entities '<json>' --json` (heavy overlap >=55% up to 4 entities; satellites >=70% up to 5; standard <=6 entities & <=25 unique threads; balanced shards >25)]
 - [DOWNSTREAM-MAP: Spheres A (Social Matrix & Friendship), B (Work, Ambition & Financial Psychology), C (Worldview, Politics & Technology), D (Family Roots & Domestic Environment), E (Romantic Attachment & Relational Patterns), F (Leisure, Sports, Travel & Animals); Modules: Biography & Formative Timeline, Psychodynamics & Defense Mechanisms, OCEAN Big Five Traits, Operational User Playbook]
 
 ## 2. Operational Execution Workflow
@@ -131,13 +131,11 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue
 *(Use `--entity-profile-map "<Canonical_Name>"` only when re-evaluating a single newly approved entity in isolation.)*
 Apply `PHASE-B-SALIENCE-GATE` (Step 6 / Section 1) and define negative disambiguation boundaries (`NOT <Other>`).
 
-#### Step 8: Batched Parallel Profiling Dispatch (Up to 5 Entities & <= 15 Combined Threads per Worker)
-Dispatch in parallel (`Model: "inherit"`):
+#### Step 8: Overlap-First Batched Parallel Profiling Dispatch
+Run `python3 .agents/scripts/query_chat.py -C <chat_id> --plan-profile-batches --qualified-entities '[...]' --json` and dispatch in parallel (`Model: "inherit"`):
 - **Interlocutor Dyad:** 1 `interlocutor-dyad-profiler`.
-- **Third Parties (`entity-deep-profiler`):**
-  1. **Heavy (`> 10` salient threads):** dedicated `entity-deep-profiler` (self-scales via `entity-shard-auditor` if `> 15` threads, up to 15 threads/shard, synthesizing `send_message` reports).
-  2. **Standard / Light (`<= 10` salient threads):** pack into thematic batches (*Family*, *Romantic/Suitors*, *Friends*) of `<= 5` entities and `<= 15` unique salient threads/worker (!FORBID 1 worker per light entity).
-- [PER-ENTITY-MAPPING: REQUIRE explicit per-entity block in prompt (canonical name, verified role, `NOT <Other>`, verified aliases, exact pre-mapped thread IDs from `--entity-profile-queue`) !FORBID undifferentiated cluster thread dump]
+- **Third Parties (`entity-deep-profiler`):** 1 worker per Overlap-First batch (`<= 25` unique threads direct; `> 25` self-scales via pre-balanced `entity-shard-auditor` shards + `staging_facts` IPC).
+- [PER-ENTITY-MAPPING: REQUIRE explicit per-entity block in prompt (canonical name, verified role, `NOT <Other>`, verified aliases, `batch_key`, and pre-balanced `shards` or `union_thread_ids`) !FORBID undifferentiated cluster thread dump]
 - Shared batch threads are read ONCE; worker persists Module A & B facts to `discovered_facts` and `chat_entities.notes` (SQLite-only).
 
 #### Step 9: Wave-2 Completion & Hand-off to Main Coordinator

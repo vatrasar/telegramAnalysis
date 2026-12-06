@@ -5,6 +5,8 @@ import re
 import sqlite3
 from typing import Dict, Any, List, Optional, Set
 
+from .profiler_batching import build_balanced_shards
+
 
 def _extract_clean_aliases(conn: sqlite3.Connection, chat_id: str, entity_name: str) -> Set[str]:
     """Extract strictly verified aliases for target entity, avoiding negative boundary bleed."""
@@ -211,13 +213,12 @@ def find_sphere_threads(conn: sqlite3.Connection, chat_id: str, sphere_letter: s
     ]
 
 
-def build_shards_from_threads(threads: List[Dict[str, Any]], batch_size: int = 5) -> List[Dict[str, Any]]:
-    """Build chronological shards from a list of sorted threads."""
+def build_shards_from_threads(threads: List[Dict[str, Any]], batch_size: int = 25) -> List[Dict[str, Any]]:
+    """Build balanced chronological shards from a list of sorted threads."""
     if not threads:
         return []
     shards = []
-    for i in range(0, len(threads), batch_size):
-        chunk = threads[i:i + batch_size]
+    for chunk in build_balanced_shards(threads, max_shard_size=batch_size):
         s_date = (chunk[0]["start_date"] or "unknown")[:10]
         e_date = (chunk[-1]["end_date"] or chunk[-1]["start_date"] or "unknown")[:10]
         label = f"{s_date} to {e_date}" if s_date != e_date else s_date
@@ -230,7 +231,7 @@ def build_shards_from_threads(threads: List[Dict[str, Any]], batch_size: int = 5
     return shards
 
 
-def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 15) -> Dict[str, Any]:
+def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int = 25) -> Dict[str, Any]:
     """Assess thread volume for an entity and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_entity_threads(conn, chat_id, entity_name)
@@ -252,7 +253,7 @@ def shard_entity(db_path: str, chat_id: str, entity_name: str, batch_size: int =
     }
 
 
-def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 15) -> Dict[str, Any]:
+def shard_sphere(db_path: str, chat_id: str, sphere_letter: str, batch_size: int = 25) -> Dict[str, Any]:
     """Assess thread volume for a life sphere and return chronological shards."""
     conn = sqlite3.connect(db_path)
     threads = find_sphere_threads(conn, chat_id, sphere_letter)
@@ -285,17 +286,17 @@ def print_sharding_report(data: Dict[str, Any], json_output: bool = False) -> No
     total = data.get("total_threads", 0)
     status = data.get("status", "SINGLE_WORKER")
     shards = data.get("shards", [])
-    batch_size = data.get("batch_size", 5)
+    batch_size = data.get("batch_size", 25)
 
     print("=" * 80)
     print(f"VOLUME ASSESSMENT & SHARDING REPORT: {target} ({t_type.upper()})")
     print(f"Chat ID: {data.get('chat_id')} | Total Associated Threads: {total}")
     status_str = f"[{status}]"
     if status == "SPLIT_REQUIRED":
-        print(f"Status: {status_str} -> Exceeds single worker capacity (>{batch_size+1} threads).")
-        print(f"Recommended Shards: {len(shards)} (Chronological batch size: {batch_size})")
+        print(f"Status: {status_str} -> Exceeds single worker capacity (>{batch_size} threads).")
+        print(f"Recommended Shards: {len(shards)} (Balanced batch size ceiling: {batch_size})")
     else:
-        print(f"Status: {status_str} -> Optimal for single worker (<= {batch_size+1} threads).")
+        print(f"Status: {status_str} -> Optimal for single worker (<= {batch_size} threads).")
     print("=" * 80)
 
     if not shards:
@@ -311,7 +312,7 @@ def print_sharding_report(data: Dict[str, Any], json_output: bool = False) -> No
         print("WORKER ACTION GUIDANCE (Subagent Self-Scaling):")
         print(f"  1. DO NOT read all {total} threads into your primary context.")
         print(f"  2. Dispatch {len(shards)} worker subagents (TypeName: forensic-thread-investigator) in parallel.")
-        print("  3. Assign one shard (up to 5 threads) to each worker.")
+        print(f"  3. Assign one shard (up to {batch_size} threads) to each worker.")
         print("  4. Workers extract anchored quotes and chronological dynamics.")
         print("  5. Synthesize final dossier/section directly from returned shard summaries.")
     else:

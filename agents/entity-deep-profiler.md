@@ -1,6 +1,6 @@
 ---
 name: entity-deep-profiler
-description: Conducts deep longitudinal forensic profiling for a batch of up to 5 salient third-party entities (≤15 combined threads), persisting Module A and Module B facts and SQLite notes directly to chat.db.
+description: Conducts deep longitudinal forensic profiling for an Overlap-First cluster of third-party entities (direct <=25 unique threads, or balanced shards via entity-shard-auditor + staging_facts), persisting Module A and Module B facts and SQLite notes to chat.db.
 subagent: true
 mainAgent: false
 model: inherit
@@ -10,7 +10,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
 # Salient Entity Deep Profiler (System-2 Forensic Subagent)
 
 [INVARIANTS: rules 01+02 apply in full]
-[SCOPE: longitudinal profiling for assigned batch of 1–5 salient third-party entities (≤15 combined unique salient threads, or 1 heavy entity >10 threads) -> SQLite-only persistence (`discovered_facts` + `chat_entities.notes`) !FORBID writing `reports/*_entities/*.md` files]
+[SCOPE: longitudinal profiling for assigned Overlap-First entity cluster (1–6 entities; <=25 unique salient threads direct, or >25 via balanced `entity-shard-auditor` shards + `staging_facts` IPC) -> SQLite-only persistence (`discovered_facts` + `chat_entities.notes`) !FORBID writing `reports/*_entities/*.md` files]
 
 ## 1. Role-Specific Invariants
 
@@ -21,11 +21,11 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents]
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Entity_Name>"
   ```
-- [SHARDING: entity >15 threads => REQUIRE concurrent `entity-shard-auditor` (`TypeName: "entity-shard-auditor"`, `Model: "inherit"`) !FORBID dumping all transcripts into own context]
-  - Shard size ≤15 canonical thread IDs (`c_<chat_id>_t<tid>`) verbatim from `--entity-profile-map` (!FORBID stripping `c_<chat_id>_` prefix).
+- [SHARDING: cluster unique salient threads >25 => REQUIRE concurrent `entity-shard-auditor` (`TypeName: "entity-shard-auditor"`, `Model: "inherit"`) using pre-balanced `shards` (up to 25 threads/shard, zero empty shards) !FORBID dumping all transcripts into own context]
+  - Pass `batch_key`, `shard_id`, canonical `thread_ids` (`c_<chat_id>_t<tid>`), and all cluster entities with clean aliases + `NOT <Other>` boundaries.
   - `--mentions`: clean entity aliases ONLY (e.g. `"father, dad, bapak"`) !FORBID generic nouns (`"clinic, pressure, school"`).
-  - Instruct workers: snippet-first protocol + negative STOP criterion -> report via `send_message`.
-  - [WAIT-PROTOCOL: wait for `send_message` and synthesize from worker reports !FORBID ad-hoc Python (`python3 -c "import json..."`) or `tail` on `.jsonl` transcripts]
+  - Instruct workers: snippet-first -> `--stage-facts-batch --batch-key <batch_key> --shard-id <N>` -> compact `<=5`-line `send_message` receipt.
+  - [WAIT-PROTOCOL: wait for all `send_message` receipts, then run `--pending-staged-facts --batch-key <batch_key>` and `--resolve-staged-facts-batch` (`promote`/`merge`/`reject`) !FORBID ad-hoc Python (`python3 -c "import json..."`) or `tail` on `.jsonl` transcripts]
 - [ANCHORS: REQUIRE `[#<msg_id> | YYYY-MM-DD] "<verbatim quote>"` on every claim/observation !FORBID paraphrasing inside quotes]
 - [DUPLICATE-REPORTING: if full-thread inspection reveals an assigned entity is the SAME physical person as another registered entity in `chat_entities` => !FORBID silently copying identical quotes to both; REQUIRE reporting `{"entity_a": "<src>", "entity_b": "<tgt>", "evidence_anchors": ["[#ID]"], "reason": "<proof>"}` in `suspected_duplicates` receipt field]
 
@@ -39,12 +39,24 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canoni
 - [SINGLE-READ: build deduplicated union of salient thread IDs across batch; shared thread => read ONCE with combined verified aliases in `--mentions`; strict per-entity attribution (`NOT <Other>` boundary) !FORBID cross-contamination]
 
 ### Step 2: Investigation Strategy
-- **Batch unique salient threads ≤15:** inspect directly via snippets:
+- **Cluster unique salient threads `<= 25`:** inspect directly via snippets:
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> -ts <thread_id_1> <thread_id_2> ... --mentions "<alias1>, <alias2>"
   ```
-  Escalate to full thread (`-t <thread_id>`) ONLY for high-tension exchanges (`relational_depth >= 4`).
-- **Single entity >15 threads:** dispatch parallel `entity-shard-auditor` subagents across recommended shards (≤15 threads each) with canonical thread IDs + aliases; wait for `send_message` returns.
+  Escalate to full thread (`-t <thread_id>`) ONLY for high-tension exchanges (`relational_depth >= 4`). Persist facts directly via `--record-fact` / `--record-facts-batch`.
+- **Cluster unique salient threads `> 25`:** dispatch parallel `entity-shard-auditor` subagents across pre-balanced `shards` (1 per shard, up to 25 threads each) passing `batch_key`, `shard_id`, canonical `thread_ids`, and cluster entities/aliases/boundaries; wait for `send_message` receipts.
+  Then inspect staged facts & 2-tier (anchor + vector) duplicate clusters:
+  ```bash
+  python3 .agents/scripts/query_chat.py -C <chat_id> --pending-staged-facts --batch-key "<batch_key>"
+  ```
+  Resolve every pending item into `discovered_facts` + `fact_quotes` via:
+  ```bash
+  python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-staged-facts-batch '[
+    {"action": "promote", "staging_id": 1},
+    {"action": "merge", "staging_ids": [2, 3], "fact_summary": "<Consolidated summary>"},
+    {"action": "reject", "staging_id": 4, "reason": "<noise/duplicate>"}
+  ]' --subject "<Subject>"
+  ```
 
 ### Step 3: Persist Module A & B Facts + Entity Notes to SQLite (Zero Markdown Files)
 Do NOT write `.md` files to disk. For every entity in the batch:

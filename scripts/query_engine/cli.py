@@ -15,6 +15,7 @@ from .cli_actions import (
 )
 from .dyad_actions import handle_dyad_and_profile_actions
 from .facts_actions import handle_facts_and_inspection_actions
+from .staging_facts_actions import handle_staging_facts_actions
 from .catalog import get_chats_catalog, resolve_chat_scope, print_chats_catalog
 from .stats_overview import (
     get_stats,
@@ -113,6 +114,9 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
         return
 
     if handle_facts_and_inspection_actions(args, batch_config, resolved_chat_id, resolved_chat_name):
+        return
+
+    if handle_staging_facts_actions(args, batch_config, resolved_chat_id):
         return
 
     if handle_watchdog_actions(args, resolved_chat_id):

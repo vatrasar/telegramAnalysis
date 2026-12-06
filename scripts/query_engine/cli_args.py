@@ -179,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Volume Assessment & Sharding flags
     parser.add_argument("--shard-entity", type=str, metavar="NAME", help="Assess volume and generate chronological thread shards for an entity")
     parser.add_argument("--shard-sphere", type=str, metavar="SPHERE", help="Assess volume and generate thread shards for a life sphere (A-F)")
-    parser.add_argument("--batch-size", type=int, default=15, help="Thread batch size per shard for --shard-entity / --shard-sphere (default: 15)")
+    parser.add_argument("--batch-size", type=int, default=25, help="Thread batch size per shard for --shard-entity / --shard-sphere (default: 25)")
 
     # Interlocutor Dyad & Entity Pre-Mapping flags
     parser.add_argument(
@@ -194,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dyad-episodes", action="store_true", help="Extract and classify pivotal interaction episodes of the central relational dyad via System-1")
     parser.add_argument("--entity-profile-map", type=str, metavar="NAME", help="Pre-map threads and extract Module A (Bio) & Module B (Relational) facts for target entity via System-1")
     parser.add_argument("--entity-profile-queue", action="store_true", help="Batch pre-map all registered entities via System-1 dual-gate into a compact Phase B dispatch queue")
+    parser.add_argument("--plan-profile-batches", action="store_true", help="Deterministically pack qualified Phase B entities into Overlap-First clusters and balanced shards")
+    parser.add_argument("--qualified-entities", type=str, metavar="LIST_OR_JSON", help="Qualified entity names (JSON array, file path, or comma-separated) for --plan-profile-batches")
     parser.add_argument("--merge-subject-entities", type=str, metavar="JSON", help="Persist cross-chat canonical entity merges for --subject (JSON array)")
+
+    # Staging Facts IPC flags (entity-shard-auditor -> entity-deep-profiler)
+    parser.add_argument("--stage-facts-batch", type=str, metavar="JSON", help="Stage shard-extracted facts into staging_facts (JSON array or file path)")
+    parser.add_argument("--batch-key", type=str, help="Profiler batch key for --stage-facts-batch / --pending-staged-facts")
+    parser.add_argument("--shard-id", type=int, default=0, help="Shard number for --stage-facts-batch")
+    parser.add_argument("--pending-staged-facts", action="store_true", help="Inspect pending staged facts with 2-tier (anchor + vector) duplicate clusters")
+    parser.add_argument("--resolve-staged-facts-batch", type=str, metavar="JSON", help="Promote, merge, or reject staged facts into discovered_facts (JSON array or file path)")
+    parser.add_argument("--no-vector-dedup", action="store_true", help="Disable vector similarity in --pending-staged-facts (uses lexical fallback with disclosure)")
 
     return parser

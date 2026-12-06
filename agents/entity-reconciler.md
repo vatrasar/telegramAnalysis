@@ -1,6 +1,6 @@
 ---
 name: entity-reconciler
-description: Narrow LLM decision judge for Stage 2 and Stage 5 Late-Discovery Reconciliation. Resolves staging_entities (approve/merge/reject), clears conflation risks, and forms Phase B Salience Gate batches as structured JSON.
+description: Narrow LLM decision judge for Stage 2 and Stage 5 Late-Discovery Reconciliation. Resolves staging_entities (approve/merge/reject), clears conflation risks, and outputs qualified_entities under Phase B Salience Gate.
 subagent: true
 mainAgent: false
 model: inherit
@@ -23,7 +23,7 @@ tools: [read_file, run_command]
   2. Key Romantic Figures (ex-partners, current romantic interests, serious suitors).
   3. Recurring / High-Salience: `>= 2` salient threads in `--entity-profile-queue`/`--entity-profile-map`, OR `1` thread with explicit conflict, trauma, abuse, authority pressure, clinical/mentor role, or deep confidant bond.
   !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal mentions, transactional bystanders, exclusive Interlocutor-sphere contacts]
-- [PHASE-B-BATCHING: pack light/standard entities (`<= 10` salient threads) into thematic batches of `<= 5` entities and `<= 15` combined unique salient threads; heavy entities (`> 10` salient threads) get a dedicated single-entity batch]
+- [PHASE-B-BATCHING: deterministic Overlap-First clustering & balanced sharding run in Python (`--plan-profile-batches`) AFTER you return `qualified_entities` !FORBID manually constructing `batches` JSON]
 - [CROSS-CHAT-ATENA-MODE: inspect `query_chat.py -C all --subject "<subject>" --entity-briefs --json` -> identify duplicate third parties across chats -> persist merges via `query_chat.py -C all --subject "<subject>" --merge-subject-entities '[...]'`]
 
 ## 2. Execution Procedure
@@ -50,4 +50,4 @@ tools: [read_file, run_command]
 4. Build Phase B profiling queue:
    - Full Stage 2 mode: `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue`
    - Late-Discovery Mode (Stage 5): run `python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"` ONLY for newly approved entities.
-5. Apply `PHASE-B-SALIENCE-GATE` & `PHASE-B-BATCHING` and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `batches`).
+5. Apply `PHASE-B-SALIENCE-GATE` and return structured JSON matching the caller's schema (`approved`, `merged`, `rejected`, `disambiguation_needed`, `qualified_entities`).

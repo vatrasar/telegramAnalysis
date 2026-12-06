@@ -31,6 +31,10 @@ from .entity_profile_formatters import (
     print_entity_profile_map_report,
     print_entity_profile_queue_report,
 )
+from .profiler_batching import (
+    build_balanced_shards,
+    save_entity_profile_queue_cache,
+)
 
 DEFAULT_CONCURRENCY = 6
 MULTI_ENTITY_CHUNK_SIZE = 25
@@ -279,7 +283,7 @@ def map_entity_profile_system1(
     conn: sqlite3.Connection,
     chat_id: str,
     entity_name: str,
-    batch_size: int = 15,
+    batch_size: int = 25,
     min_salience: float = 0.8,
     concurrency: int = DEFAULT_CONCURRENCY,
     candidate_thread_ids: Optional[List[str]] = None,
@@ -360,10 +364,9 @@ def map_entity_profile_system1(
 
     shards = []
     if len(sorted_threads) > batch_size:
-        for i in range(0, len(sorted_threads), batch_size):
-            chunk = sorted_threads[i : i + batch_size]
+        for idx, chunk in enumerate(build_balanced_shards(sorted_threads, max_shard_size=batch_size), 1):
             shards.append({
-                "shard_id": (i // batch_size) + 1,
+                "shard_id": idx,
                 "thread_ids": [t["thread_id"] for t in chunk],
                 "avg_salience": round(sum(t.get("max_salience", 0.0) for t in chunk) / len(chunk), 2),
                 "avg_depth": round(sum(t.get("relational_depth", 0.0) for t in chunk) / len(chunk), 2),
@@ -392,7 +395,7 @@ def map_entity_profile_system1(
 def build_entity_profile_queue(
     conn: sqlite3.Connection,
     chat_id: str,
-    batch_size: int = 15,
+    batch_size: int = 25,
     min_salience: float = 0.8,
     concurrency: int = DEFAULT_CONCURRENCY,
 ) -> Dict[str, Any]:
@@ -471,9 +474,11 @@ def build_entity_profile_queue(
             "negative_boundaries": profile_contexts[name]["boundaries"],
         })
 
-    return {
+    result = {
         "chat_id": chat_id,
         "min_salience_threshold": min_salience,
         "entity_count": len(queue),
         "queue": queue,
     }
+    save_entity_profile_queue_cache(conn, chat_id, result)
+    return result

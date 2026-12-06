@@ -119,26 +119,9 @@ RECONCILER_SCHEMA = {
                 "required": ["entity_a", "entity_b", "thread_ids"],
             },
         },
-        "batches": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "batch_name": STR,
-                    "entities": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {"canonical_name": STR, "role": STR, "not_other": STR, "aliases": STR_ARR, "thread_ids": STR_ARR},
-                            "required": ["canonical_name", "role", "thread_ids"],
-                        },
-                    },
-                },
-                "required": ["batch_name", "entities"],
-            },
-        },
+        "qualified_entities": STR_ARR,
     },
-    "required": ["approved", "merged", "rejected", "disambiguation_needed", "batches"],
+    "required": ["approved", "merged", "rejected", "disambiguation_needed", "qualified_entities"],
 }
 
 EDITOR_SCHEMA = {
@@ -689,7 +672,7 @@ if MODE != "atena":
             "1. Inspect `--pending-entities` and `--entities`, resolve all pending staging items via `--resolve-entities-batch`.\n"
             "2. Run `--conflation-audit` and clear HIGH_RISK collisions (`--auto-triage-conflation` or `--record-distinct-pair`).\n"
             "3. Run `--entity-profile-queue` (stage2) or `--entity-profile-map` for newly approved entities only (late_discovery).\n"
-            "4. Apply PHASE-B-SALIENCE-GATE & PHASE-B-BATCHING and return structured JSON."
+            "4. Apply PHASE-B-SALIENCE-GATE and return `qualified_entities` (canonical names only; Python computes Overlap-First batches & balanced shards)."
         )
         rec = await tracked_agent(mode, prompt, RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
         if rec.get("disambiguation_needed"):
@@ -704,19 +687,60 @@ if MODE != "atena":
             await run_batched(rec["disambiguation_needed"], make_disambig)
             rec = await tracked_agent(
                 mode,
-                f"Finalize conflation audit & Phase B queue for chat `{CHAT_ID}` after disambiguation scans.",
+                f"Finalize conflation audit & Phase B `qualified_entities` for chat `{CHAT_ID}` after disambiguation scans.",
                 RECONCILER_SCHEMA,
                 role=f"Entity Reconciler Finalize ({mode})",
                 type_name="entity-reconciler",
             )
+
+        q_entities = rec.get("qualified_entities") or []
+        batches: List[Dict[str, Any]] = []
+        if q_entities:
+            plan_res = run_cli(
+                [
+                    "python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID,
+                    "--plan-profile-batches", "--qualified-entities", json.dumps(q_entities, ensure_ascii=False), "--json",
+                ],
+                check=False,
+            )
+            if plan_res.returncode == 0 and plan_res.stdout.strip():
+                try:
+                    plan_obj = json.loads(plan_res.stdout[plan_res.stdout.index("{"):])
+                    batches = plan_obj.get("batches", [])
+                    st = plan_obj.get("stats", {})
+                    log(
+                        f"📦 Overlap-First batching: {st.get('total_entities', len(q_entities))} entities -> "
+                        f"{st.get('total_batches', len(batches))} batch(es) ({st.get('total_shards', 0)} balanced shards) | "
+                        f"overlap {st.get('overlap_multiplier_before', 0.0):.2f}x -> {st.get('overlap_multiplier_after', 0.0):.2f}x"
+                    )
+                except (ValueError, KeyError) as exc:
+                    log(f"⚠️ Could not parse `--plan-profile-batches` JSON ({exc})")
+        rec["batches"] = batches
         return rec
 
     def make_profiler_agent(batch: Dict[str, Any]):
         bname = batch["batch_name"]
+        bkey = batch.get("batch_key", bname)
+        shards = batch.get("shards") or []
+        union_tids = batch.get("union_thread_ids") or []
+        if shards:
+            shard_directive = (
+                f"PRE-BALANCED SHARDS ({len(shards)} shards; >25 unique threads -> MUST dispatch parallel `entity-shard-auditor` workers, "
+                f"1 per shard, passing `batch_key=\"{bkey}\"`, `shard_id`, assigned `thread_ids`, and all cluster entities/aliases/boundaries):\n"
+                f"{json.dumps(shards, ensure_ascii=False, indent=1)}\n"
+                f"After shard `send_message` receipts arrive, run `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --pending-staged-facts --batch-key {bkey}`, "
+                f"review anchor/vector duplicate clusters, and resolve them via `--resolve-staged-facts-batch` (`promote`/`merge`/`reject`) into `discovered_facts`."
+            )
+        else:
+            shard_directive = (
+                f"CLUSTER UNIQUE SALIENT THREADS ({len(union_tids)} <= 25 -> inspect directly via `-ts` snippets; no shard workers needed):\n"
+                f"{json.dumps(union_tids, ensure_ascii=False)}"
+            )
         prompt = (
-            f"Deep-profile assigned entity batch `{bname}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            f"ENTITIES & PRE-MAPPED THREADS:\n{json.dumps(batch['entities'], ensure_ascii=False, indent=1)}\n"
-            "Persist Module A & B facts to `discovered_facts` and concise synthesis via `--update-entity-notes` "
+            f"Deep-profile assigned entity cluster `{bname}` (batch_key=`{bkey}`) for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            f"CLUSTER ENTITIES & BOUNDARIES:\n{json.dumps(batch['entities'], ensure_ascii=False, indent=1)}\n"
+            f"{shard_directive}\n"
+            "Persist Module A & B facts to `discovered_facts` and concise synthesis per entity via `--update-entity-notes` "
             "(SQLite-only; do NOT write `.md` files). If threads show an entity is the SAME person as another "
             "registered entity, report it in `suspected_duplicates` instead of duplicating quotes, and return JSON receipt."
         )
