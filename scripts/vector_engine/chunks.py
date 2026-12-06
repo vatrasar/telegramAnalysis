@@ -259,7 +259,8 @@ def format_snippet_messages(messages: List[Dict[str, Any]]) -> str:
     """Format a contiguous list of messages into an inspection snippet."""
     lines = []
     for m in messages:
-        date_str = m["date"][11:16] if len(m["date"]) >= 16 else m["date"]
+        raw_date = str(m.get("date", ""))
+        date_str = raw_date[:16].replace("T", " ") if len(raw_date) >= 16 else raw_date
         txt = m["text"].strip() if m.get("text") else "<empty>"
         lines.append(f"[#{m['id']} | {date_str}] {m['sender']}: {txt}")
     return "\n".join(lines)
