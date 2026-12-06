@@ -85,7 +85,7 @@ def _matches_keyword(text: str, kws: List[str]) -> bool:
 def run_conflation_audit(
     db_path: str,
     chat_id: str,
-    semantic_threshold: float = 0.72,
+    semantic_threshold: float = 0.82,
     use_semantic: bool = True,
     precomputed_vectors: Optional[List[List[float]]] = None,
 ) -> Dict[str, Any]:
@@ -144,12 +144,10 @@ def run_conflation_audit(
             ):
                 continue
 
-            # Separate interlocutor kinship from subject kinship
-            is_szymon_1 = "szymon's" in n1_low or "szymona" in n1_low
-            is_szymon_2 = "szymon's" in n2_low or "szymona" in n2_low
-            is_subject_1 = ("ismi's" in n1_low or "ismi" in n1_low) and not is_szymon_1
-            is_subject_2 = ("ismi's" in n2_low or "ismi" in n2_low) and not is_szymon_2
-            if (is_szymon_1 and is_subject_2) or (is_szymon_2 and is_subject_1):
+            # Separate Subject-circle third parties from Interlocutor-circle third parties
+            c1 = (e1.get("social_circle") or "subject").strip().lower()
+            c2 = (e2.get("social_circle") or "subject").strip().lower()
+            if {c1, c2} == {"subject", "interlocutor"}:
                 continue
 
             t1_name = _extract_tokens(e1["name_or_alias"], exclude_tokens)
@@ -183,7 +181,13 @@ def run_conflation_audit(
                 rare_tokens_by_eid.get(e1["entity_id"], set()) & rare_tokens_by_eid.get(e2["entity_id"], set())
             )
             sem_sim = semantic_matrix[i][j] if semantic_matrix is not None else None
+            has_sem = sem_sim is not None and sem_sim >= semantic_threshold
 
+            # Interlocutor-only entities never enter Phase B or Cast; only flag strong identity overlaps
+            if c1 == "interlocutor" and c2 == "interlocutor" and not shared_anchors and not shared_name_tokens:
+                continue
+
+            has_other_signal = bool(shared_anchors or shared_name_tokens or shared_roles or len(shared_rare) >= 2 or has_sem)
             reasons = []
             if shared_anchors:
                 reasons.append(f"HARD_ANCHOR_OVERLAP: Shared message ID(s): [{', '.join(f'#{m}' for m in shared_anchors)}]")
@@ -191,11 +195,11 @@ def run_conflation_audit(
                 reasons.append(f"Shared name token(s): [{', '.join(sorted(shared_name_tokens))}]")
             if shared_roles:
                 reasons.append(f"Shared role category: [{', '.join(sorted(shared_roles))}]")
-            if shared_demographics:
+            if shared_demographics and (len(shared_demographics) >= 2 or has_other_signal):
                 reasons.append(f"Shared demographic/trait: [{', '.join(sorted(shared_demographics))}]")
             if len(shared_rare) >= 2:
                 reasons.append(f"Shared rare descriptor token(s): [{', '.join(shared_rare)}]")
-            if sem_sim is not None and sem_sim >= semantic_threshold:
+            if has_sem:
                 reasons.append(f"SEMANTIC_OVERLAP (cos={sem_sim:.2f})")
 
             if reasons:

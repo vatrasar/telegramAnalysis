@@ -56,6 +56,17 @@ GENERIC_IGNORE_TOKENS = {
     "from", "with", "for", "about", "into", "over", "under", "near",
     "across", "after", "before", "local", "online", "distant", "dist",
     "school", "marriage", "maternal", "paternal", "village", "city",
+    "guy", "girl", "man", "woman", "boy", "male", "female", "prospect",
+    "matrimonial", "app", "divorced", "married", "single", "match", "ex",
+    "former", "past", "new", "other", "another", "first", "second", "third",
+    "one", "two", "indian", "indonesian", "american", "british", "english",
+    "german", "french", "polish", "russian", "australian", "dutch", "chinese",
+    "iranian", "who", "got", "met", "born", "old", "young", "close",
+    "closest", "high", "uni", "university", "mother", "father", "sister",
+    "brother", "uncle", "aunt", "wife", "husband", "boyfriend", "girlfriend",
+    "partner", "colleague", "coworker", "doctor", "teacher", "classmate",
+    "neighbor", "neighbour", "matchmaker", "convert", "muslim", "foreign",
+    "nearby", "town",
     "dla", "pod", "nad", "przy", "przez", "oraz", "albo", "jego", "jej", "ich",
     "dari", "pada", "yang", "untuk", "dengan", "dalam", "anak", "teman"
 }

@@ -343,6 +343,7 @@ def auto_triage_conflations(
     drilled_down_clusters = []
     flagged_merges = []
     resolved_pairs_count = 0
+    processed_cluster_pairs: Set[Tuple[str, str]] = set()
     now_iso = datetime.now(timezone.utc).isoformat()
 
     # 1. Process clusters (cohort check -> pairwise drill-down on duplicate risk)
@@ -356,6 +357,10 @@ def auto_triage_conflations(
         distinct_reason = res.get("distinct_reason", "System-1 verified distinct cohort members.")
 
         if status == "all_distinct":
+            for p in cl.get("pairs", []):
+                processed_cluster_pairs.add(tuple(sorted([p["entity_1"]["name"].lower(), p["entity_2"]["name"].lower()])))
+            for n1, n2 in combinations(members_names, 2):
+                processed_cluster_pairs.add(tuple(sorted([n1.lower(), n2.lower()])))
             if not dry_run:
                 resolve_res = resolve_entity_cluster(db_path, chat_id, cid, distinct_reason)
                 prs = resolve_res.get("pairs_recorded", cl.get("unresolved_pair_count", 0))
@@ -409,6 +414,7 @@ def auto_triage_conflations(
             cluster_resolved_pairs = 0
             cluster_flagged_pairs = 0
             for (n1, n2, _, _), pair_res in zip(pair_items, pair_results):
+                processed_cluster_pairs.add(tuple(sorted([n1.lower(), n2.lower()])))
                 verdict = pair_res.get("verdict", "obviously_distinct")
                 pair_reason = pair_res.get("reason", "System-1 pairwise evaluation.")
                 if verdict == "obviously_distinct" and not pair_res.get("is_duplicate", False):
@@ -436,39 +442,39 @@ def auto_triage_conflations(
                 "pairs_flagged": cluster_flagged_pairs,
             })
 
-    # 2. Process isolated high-risk pairs
+    # 2. Process isolated high-risk pairs not already covered by any cluster
     isolated_pairs = [
         p for p in all_pairs
-        if p["risk_level"] == "HIGH_RISK" and (not p.get("shared_roles") or p.get("shared_roles")[0] == "other")
+        if p["risk_level"] == "HIGH_RISK"
+        and tuple(sorted([p["entity_1"]["name"].lower(), p["entity_2"]["name"].lower()])) not in processed_cluster_pairs
     ]
 
     resolved_isolated = []
+    iso_items = [
+        (
+            p["entity_1"]["name"],
+            p["entity_2"]["name"],
+            entities_by_name.get(p["entity_1"]["name"].lower(), p["entity_1"]),
+            entities_by_name.get(p["entity_2"]["name"].lower(), p["entity_2"]),
+        )
+        for p in isolated_pairs
+    ]
+    if len(iso_items) <= 1:
+        iso_results = [evaluate_pair_system1(e1_f, e2_f, api_key, model=chosen_model) for _, _, e1_f, e2_f in iso_items]
+    else:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            iso_results = list(pool.map(lambda it: evaluate_pair_system1(it[2], it[3], api_key, model=chosen_model), iso_items))
 
-    for p in isolated_pairs:
-        e1 = p["entity_1"]
-        e2 = p["entity_2"]
-        e1_full = entities_by_name.get(e1["name"].lower(), e1)
-        e2_full = entities_by_name.get(e2["name"].lower(), e2)
-        res = evaluate_pair_system1(e1_full, e2_full, api_key, model=chosen_model)
+    for (n1, n2, _, _), res in zip(iso_items, iso_results):
         verdict = res.get("verdict", "obviously_distinct")
         reason = res.get("reason", "System-1 verified distinct.")
-
         if verdict == "obviously_distinct" and not res.get("is_duplicate", False):
             if not dry_run:
-                _record_distinct_pair_sqlite(db_path, chat_id, e1["name"], e2["name"], now_iso, reason)
-
-            resolved_isolated.append({
-                "entity_1": e1["name"],
-                "entity_2": e2["name"],
-                "reason": reason
-            })
+                _record_distinct_pair_sqlite(db_path, chat_id, n1, n2, now_iso, reason)
+            resolved_isolated.append({"entity_1": n1, "entity_2": n2, "reason": reason})
             resolved_pairs_count += 1
         else:
-            flagged_merges.append({
-                "source": e1["name"],
-                "target": e2["name"],
-                "reason": reason
-            })
+            flagged_merges.append({"source": n1, "target": n2, "reason": reason})
 
     elapsed = round(time.time() - start_time, 2)
 

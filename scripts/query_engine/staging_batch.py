@@ -1,16 +1,21 @@
-"""Batch resolution helper for staged candidate entities (max 10 per call)."""
+"""Batch resolution and deterministic exact-name consolidation for staged candidate entities."""
 
 import json
 import os
-from typing import Any, Dict, List
+import re
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from .staging_entities import (
     approve_staging_entity,
+    ensure_staging_tables,
     merge_staging_entity,
     reject_staging_entity,
 )
 
 MAX_RESOLVE_BATCH_SIZE = 10
+MAX_FILE_BATCH_SIZE = 200
 
 
 def _load_payload(raw_payload: str) -> Any:
@@ -25,9 +30,9 @@ def resolve_entities_batch(
     db_path: str,
     chat_id: str,
     raw_payload: str,
-    max_batch: int = MAX_RESOLVE_BATCH_SIZE,
+    max_batch: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Resolve up to max_batch (default 10) staged entities in a single call.
+    """Resolve staged entities in batch (max 10 inline JSON, max 200 via JSON file path).
 
     Each item in the JSON array must specify:
       - staging_id (int)
@@ -36,6 +41,10 @@ def resolve_entities_batch(
       - merge fields: into_entity (req), reason (opt)
       - reject fields: reason (req)
     """
+    is_file = os.path.isfile(raw_payload)
+    effective_max = max_batch if max_batch is not None else (
+        MAX_FILE_BATCH_SIZE if is_file else MAX_RESOLVE_BATCH_SIZE
+    )
     try:
         data = _load_payload(raw_payload)
     except Exception as e:
@@ -51,11 +60,11 @@ def resolve_entities_batch(
     if not items:
         return {"error": "Empty resolution batch provided."}
 
-    if len(items) > max_batch:
+    if len(items) > effective_max:
         return {
             "error": (
-                f"Batch size {len(items)} exceeds maximum allowed limit of {max_batch} "
-                f"entities per call. Split into chunks of <= {max_batch}."
+                f"Batch size {len(items)} exceeds maximum allowed limit of {effective_max} "
+                f"entities per call. Split into chunks of <= {effective_max}."
             )
         }
 
@@ -124,4 +133,113 @@ def resolve_entities_batch(
         "error_count": len(errors),
         "results": results,
         "errors": errors,
+    }
+
+
+def _norm_staging_name(name: str) -> str:
+    return re.sub(r"[\s_\-]+", " ", (name or "").strip().lower()).strip()
+
+
+def _merge_unique_csv(parts: List[str]) -> str:
+    seen: set = set()
+    out: List[str] = []
+    for raw in parts:
+        for seg in (raw or "").split(","):
+            s = seg.strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+    return ", ".join(out)
+
+
+def _merge_unique_notes(parts: List[str]) -> str:
+    seen: set = set()
+    out: List[str] = []
+    for raw in parts:
+        for seg in (raw or "").split(";"):
+            s = seg.strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+    return "; ".join(out)
+
+
+def consolidate_pending_duplicates(db_path: str, chat_id: str) -> Dict[str, Any]:
+    """Deterministically collapse exact-name duplicate pending rows in staging_entities."""
+    conn = sqlite3.connect(db_path)
+    ensure_staging_tables(conn)
+    cur = conn.cursor()
+    cur.execute("PRAGMA table_info(staging_entities);")
+    has_circle = "proposed_circle" in {r[1] for r in cur.fetchall()}
+    circle_expr = "COALESCE(proposed_circle, 'unknown')" if has_circle else "'unknown'"
+    cur.execute(
+        f"SELECT staging_id, proposed_name, proposed_role, {circle_expr}, "
+        "anchors, context_notes FROM staging_entities WHERE chat_id = ? AND status = 'pending' ORDER BY staging_id ASC;",
+        (chat_id,),
+    )
+    rows = cur.fetchall()
+
+    by_name: Dict[str, List[Tuple[int, str, str, str, str, str]]] = {}
+    for row in rows:
+        key = _norm_staging_name(row[1])
+        if key:
+            by_name.setdefault(key, []).append(row)
+
+    groups_collapsed = 0
+    duplicates_merged = 0
+    collapsed_details: List[Dict[str, Any]] = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for _, name_rows in by_name.items():
+        if len(name_rows) < 2:
+            continue
+        inter_rows = [r for r in name_rows if (r[3] or "unknown").strip().lower() == "interlocutor"]
+        other_rows = [r for r in name_rows if (r[3] or "unknown").strip().lower() != "interlocutor"]
+        buckets = [b for b in (inter_rows, other_rows) if len(b) >= 2]
+        for bucket in buckets:
+            primary = bucket[0]
+            p_id, p_name = primary[0], primary[1]
+            merged_role = next((r[2] for r in bucket if r[2] and r[2].strip()), "")
+            merged_circle = next(
+                (r[3].strip().lower() for r in bucket if r[3] and r[3].strip().lower() != "unknown"),
+                "unknown",
+            )
+            merged_anchors = _merge_unique_csv([r[4] or "" for r in bucket])
+            merged_notes = _merge_unique_notes([r[5] or "" for r in bucket])
+
+            if has_circle:
+                cur.execute(
+                    "UPDATE staging_entities SET proposed_role = ?, proposed_circle = ?, anchors = ?, context_notes = ? "
+                    "WHERE chat_id = ? AND staging_id = ?;",
+                    (merged_role, merged_circle, merged_anchors, merged_notes, chat_id, p_id),
+                )
+            else:
+                cur.execute(
+                    "UPDATE staging_entities SET proposed_role = ?, anchors = ?, context_notes = ? "
+                    "WHERE chat_id = ? AND staging_id = ?;",
+                    (merged_role, merged_anchors, merged_notes, chat_id, p_id),
+                )
+            dup_ids = [r[0] for r in bucket[1:]]
+            note = f"Auto-consolidated exact-name duplicate into staging #{p_id}"
+            for did in dup_ids:
+                cur.execute(
+                    "UPDATE staging_entities SET status = 'merged', resolution_notes = ?, reviewed_at = ? "
+                    "WHERE chat_id = ? AND staging_id = ?;",
+                    (note, now_iso, chat_id, did),
+                )
+            groups_collapsed += 1
+            duplicates_merged += len(dup_ids)
+            collapsed_details.append({"primary_id": p_id, "name": p_name, "merged_ids": dup_ids})
+
+    conn.commit()
+    cur.execute("SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status = 'pending';", (chat_id,))
+    remaining = int(cur.fetchone()[0])
+    conn.close()
+    return {
+        "status": "consolidated",
+        "chat_id": chat_id,
+        "groups_collapsed": groups_collapsed,
+        "duplicates_merged": duplicates_merged,
+        "remaining_pending": remaining,
+        "groups": collapsed_details,
     }

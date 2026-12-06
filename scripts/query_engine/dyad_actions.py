@@ -78,7 +78,11 @@ def handle_dyad_and_profile_actions(
             min_sal = getattr(args, "min_salience", None)
             min_salience = min_sal if (min_sal is not None and min_sal > 0.0) else 0.8
             queue = build_entity_profile_queue(
-                conn, resolved_chat_id, batch_size=batch_size, min_salience=min_salience
+                conn,
+                resolved_chat_id,
+                batch_size=batch_size,
+                min_salience=min_salience,
+                force_refresh=getattr(args, "force_full", False),
             )
             if getattr(args, "json", False):
                 import json

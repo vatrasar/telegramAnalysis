@@ -31,6 +31,11 @@ from .entity_profile_formatters import (
     print_entity_profile_map_report,
     print_entity_profile_queue_report,
 )
+from .profiler_batching import (
+    load_entity_profile_queue_cache,
+    save_entity_profile_queue_cache,
+    split_cached_queue_entities,
+)
 
 DEFAULT_CONCURRENCY = 6
 MULTI_ENTITY_CHUNK_SIZE = 25
@@ -396,8 +401,9 @@ def build_entity_profile_queue(
     min_salience: float = 0.8,
     concurrency: int = DEFAULT_CONCURRENCY,
     include_interlocutor: bool = False,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Batch full-archive System-1 scan of all registered third-party entities into a Phase B queue."""
+    """Batch full-archive System-1 scan of registered third-party entities into a Phase B queue."""
     cur = conn.cursor()
     cur.execute("PRAGMA table_info(chat_entities);")
     ce_cols = {r[1] for r in cur.fetchall()}
@@ -412,8 +418,7 @@ def build_entity_profile_queue(
         f"""
         SELECT entity_id, name_or_alias, verified_role, notes, {circle_select}
         FROM chat_entities
-        WHERE chat_id = ?
-          AND LOWER(name_or_alias) != 'interlocutor_dyad'
+        WHERE chat_id = ? AND LOWER(name_or_alias) != 'interlocutor_dyad'
           AND LOWER(COALESCE(verified_role, '')) NOT IN ('chat subject', 'primary interlocutor', 'primary interlocutor dyad')
           {circle_filter}
         ORDER BY name_or_alias ASC;
@@ -421,14 +426,12 @@ def build_entity_profile_queue(
         (chat_id,),
     )
     rows = cur.fetchall()
-
-    profile_contexts = {
-        name: _load_entity_profile_context(conn, chat_id, name)
-        for _, name, _, _, _ in rows
-    }
+    profile_contexts = {name: _load_entity_profile_context(conn, chat_id, name) for _, name, _, _, _ in rows}
+    cached = None if force_refresh else load_entity_profile_queue_cache(conn, chat_id)
+    reused_items, scan_rows = split_cached_queue_entities(cached, rows, min_salience, profile_contexts)
 
     hits_by_entity: Optional[Dict[str, List[str]]] = None
-    if len(rows) > 1:
+    if len(scan_rows) > 1:
         cfg = load_config()
         api_key = get_api_key(cfg)
         model = _resolve_triage_model(cfg)
@@ -441,38 +444,28 @@ def build_entity_profile_queue(
                 "context": profile_contexts[name]["context"],
                 "boundaries": profile_contexts[name]["boundaries"],
             }
-            for _, name, role, _, _ in rows
+            for _, name, role, _, _ in scan_rows
         ]
         hits_by_entity = _sweep_all_threads_multi_entity_system1(
             transcripts, entity_specs, api_key, model, concurrency=concurrency
         )
 
-    queue: List[Dict[str, Any]] = []
-    for entity_id, name, role, notes, circle in rows:
+    scanned_items: List[Dict[str, Any]] = []
+    for entity_id, name, role, notes, circle in scan_rows:
         anchor_tids = profile_contexts[name]["anchor_thread_ids"]
         if hits_by_entity is not None:
             matched_tids = list(dict.fromkeys(hits_by_entity.get(name, []) + anchor_tids))
             if matched_tids:
                 pm = map_entity_profile_system1(
-                    conn,
-                    chat_id,
-                    name,
-                    batch_size=batch_size,
-                    min_salience=min_salience,
-                    concurrency=concurrency,
-                    candidate_thread_ids=matched_tids,
+                    conn, chat_id, name, batch_size=batch_size, min_salience=min_salience,
+                    concurrency=concurrency, candidate_thread_ids=matched_tids,
                 )
             else:
-                pm = {
-                    "aliases": sorted(list(_extract_clean_aliases(conn, chat_id, name))),
-                    "threads": [],
-                }
+                pm = {"aliases": sorted(list(_extract_clean_aliases(conn, chat_id, name))), "threads": []}
         else:
-            pm = map_entity_profile_system1(
-                conn, chat_id, name, batch_size=batch_size, min_salience=min_salience
-            )
+            pm = map_entity_profile_system1(conn, chat_id, name, batch_size=batch_size, min_salience=min_salience)
         tids = [t["thread_id"] for t in pm.get("threads", [])]
-        queue.append({
+        scanned_items.append({
             "entity_id": entity_id,
             "name": name,
             "role": role or "unknown",
@@ -483,9 +476,14 @@ def build_entity_profile_queue(
             "negative_boundaries": profile_contexts[name]["boundaries"],
         })
 
-    return {
+    queue = sorted(reused_items + scanned_items, key=lambda x: x["name"].lower())
+    result = {
         "chat_id": chat_id,
         "min_salience_threshold": min_salience,
         "entity_count": len(queue),
+        "cache_reused": len(reused_items),
+        "newly_scanned": len(scan_rows),
         "queue": queue,
     }
+    save_entity_profile_queue_cache(conn, chat_id, result)
+    return result

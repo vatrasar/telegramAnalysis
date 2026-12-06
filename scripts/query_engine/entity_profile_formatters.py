@@ -52,17 +52,19 @@ def print_entity_profile_map_report(profile_map: Dict[str, Any]) -> None:
 
 
 def print_entity_profile_queue_report(queue_data: Dict[str, Any]) -> None:
-    """Print a compact Phase B dispatch queue table for entity-supervisor."""
+    """Print a compact 1-line-per-entity Phase B dispatch queue for entity-reconciler/supervisor."""
     items = queue_data.get("queue", [])
-    print(f"\n📋 PHASE B SALIENCE QUEUE [Chat: {queue_data['chat_id']} | Entities: {len(items)} | MinSalience: {queue_data.get('min_salience_threshold', 0.8)}]")
+    cache_part = ""
+    if "cache_reused" in queue_data or "newly_scanned" in queue_data:
+        cache_part = f" | Cached: {queue_data.get('cache_reused', 0)} | Scanned: {queue_data.get('newly_scanned', len(items))}"
+    print(f"\n📋 PHASE B SALIENCE QUEUE [Chat: {queue_data['chat_id']} | Entities: {len(items)} | MinSalience: {queue_data.get('min_salience_threshold', 0.8)}{cache_part}]")
     print("-" * 100)
     if not items:
         print("  (No registered third-party entities found.)")
     for item in items:
-        tids = ", ".join(item["salient_thread_ids"]) if item["salient_thread_ids"] else "NONE"
-        aliases = ", ".join(item["aliases"]) if item["aliases"] else "-"
-        bounds = "; ".join(item["negative_boundaries"]) if item["negative_boundaries"] else "None"
         circle = item.get("circle", "subject")
-        print(f"• {item['name']} [id={item['entity_id']} | role={item['role']} | circle={circle}] -> {item['salient_count']} salient threads: [{tids}]")
-        print(f"  aliases: [{aliases}] | boundaries: {bounds}")
-    print("-" * 100 + "\n")
+        extra_aliases = [a for a in (item.get("aliases") or []) if a.lower() != item["name"].lower()][:3]
+        alias_part = f" | aliases=[{', '.join(extra_aliases)}]" if extra_aliases else ""
+        print(f"• {item['name']} [role={item['role']} | circle={circle}] -> {item['salient_count']} salient threads{alias_part}")
+    print("-" * 100)
+    print("(Full salient_thread_ids & boundaries cached in SQLite for --plan-profile-batches; use --json to inspect raw IDs.)\n")
