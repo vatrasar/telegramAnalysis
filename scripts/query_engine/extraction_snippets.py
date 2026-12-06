@@ -343,10 +343,11 @@ def resolve_single_thread_extraction_snippet(
         res["thread_id"] = thread_id
         return res
 
-    dialogue_text = "\n".join([
-        f"[#{m['id']} | {m['date']}] {m['sender']}: {m['text']}"
-        for m in messages
-    ])
+    dialogue_lines = []
+    for m in messages:
+        reply_prefix = f"[Reply to #{m['reply_to_id']}] " if m.get("reply_to_id") else ""
+        dialogue_lines.append(f"[#{m['id']} | {m['date']}] {m['sender']}: {reply_prefix}{m['text']}")
+    dialogue_text = "\n".join(dialogue_lines)
 
     extracted_quotes = call_scaledown_extraction(dialogue_text, focus_prompt, config)
     res = build_extraction_snippet_from_quotes(
@@ -451,11 +452,9 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
         print(f"\n--- [THREAD: {tid}] ({t_sel}/{t_tot} msgs | {mode_str}) ---")
         quotes = info.get("verified_quotes", [])
         if quotes:
-            print("  📌 Key Extracted Facts:")
+            print("  📌 Key Extracted Quotes:")
             for q in quotes:
                 print(f"     • [#{q['message_id']} | {q['date']}] {q['sender']}: \"{q['verbatim_quote']}\"")
-                if q.get("fact_summary"):
-                    print(f"       ↳ Fact: {q['fact_summary']}")
 
         print("\n" + info.get("formatted_snippet", ""))
     print("\n" + "=" * 80)
