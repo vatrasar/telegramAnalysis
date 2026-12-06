@@ -10,9 +10,10 @@ from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from common.config import load_config
-from triage_engine.schema import init_triage_table
+from triage_engine.schema import init_triage_table, init_chain_summaries_table
 from triage_engine.deciders import evaluate_single_thread
 from triage_engine.scaledown_client import call_openrouter_summary, call_openrouter_extraction
+from triage_engine.chain_summaries import run_chain_enrichment, summarize_chain
 from triage_engine.reporting import print_reduction_report
 
 
@@ -226,8 +227,14 @@ def run_enrichment(
         print("[ERROR] OpenRouter API key missing in config/embeddings_config.json")
         return 2
 
-    summary_model = str(config.get("summary_model", "scaledown/summarize")).strip()
-    extraction_model = str(config.get("extraction_model", "scaledown/extract")).strip()
+    summary_model = str(config.get("summary_model") or "").strip()
+    extraction_model = str(config.get("extraction_model") or "").strip()
+    if do_summary and not summary_model:
+        print("[ERROR] Missing summary_model in config/embeddings_config.json")
+        return 2
+    if do_extraction and not extraction_model:
+        print("[ERROR] Missing extraction_model in config/embeddings_config.json")
+        return 2
     concurrency = concurrency_override or int(config.get("concurrency", 4))
 
     conn = sqlite3.connect(db_path)
@@ -292,6 +299,14 @@ def run_enrichment(
     if not rows:
         print("[✓] All qualifying threads are already enriched with summaries/entities! (Use --force to regenerate).")
         conn.close()
+        if do_summary:
+            return run_chain_enrichment(
+                db_path=db_path,
+                limit=limit,
+                force=force,
+                concurrency_override=concurrency_override,
+                chat_id=chat_id,
+            )
         return 0
 
     tp_count = sum(1 for r in rows if r[8] == 1)
@@ -342,4 +357,12 @@ def run_enrichment(
 
     conn.close()
     print(f"[✓] Successfully enriched {completed} threads with summaries and entity candidates.")
+    if do_summary:
+        return run_chain_enrichment(
+            db_path=db_path,
+            limit=limit,
+            force=force,
+            concurrency_override=concurrency_override,
+            chat_id=chat_id,
+        )
     return 0

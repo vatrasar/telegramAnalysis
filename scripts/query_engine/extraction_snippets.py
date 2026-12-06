@@ -15,15 +15,9 @@ import sqlite3
 from common.config import load_config, get_api_key
 from .formatters import format_snippet_messages
 from .thread_resolver import resolve_canonical_thread_id
-from .reply_context import (
-    fetch_missing_reply_parents,
-    resolve_in_memory_reply_parents,
-    format_missing_reply_parents_block,
-)
-from .extraction_cache import (
-    resolve_sphere_targets_and_prompt,
-    check_snippet_cache_or_acquire_lock,
-)
+from .reply_context import fetch_missing_reply_parents, resolve_in_memory_reply_parents, format_missing_reply_parents_block
+from .extraction_cache import resolve_sphere_targets_and_prompt, check_snippet_cache_or_acquire_lock
+from .chain_context import BATCH_SLM_NOTICE, attach_thread_context_fields, format_part_badge, format_snippet_context_footer, has_batch_slm_context
 
 SHORT_THREAD_THRESHOLD: int = 15
 DEFAULT_WINDOW_RADIUS: int = 4
@@ -341,11 +335,9 @@ def resolve_single_thread_extraction_snippet(
 
     msg_chat_id = messages[0].get("chat_id")
     if len(messages) <= SHORT_THREAD_THRESHOLD:
-        res = build_extraction_snippet_from_quotes(
-            messages, [], window_radius=window_radius, conn=conn, chat_id=msg_chat_id
-        )
+        res = build_extraction_snippet_from_quotes(messages, [], window_radius=window_radius, conn=conn, chat_id=msg_chat_id)
         res["thread_id"] = thread_id
-        return res
+        return attach_thread_context_fields(conn, thread_id, res)
 
     dialogue_lines = []
     for m in messages:
@@ -354,11 +346,9 @@ def resolve_single_thread_extraction_snippet(
     dialogue_text = "\n".join(dialogue_lines)
 
     extracted_quotes = call_scaledown_extraction(dialogue_text, focus_prompt, config)
-    res = build_extraction_snippet_from_quotes(
-        messages, extracted_quotes, window_radius=window_radius, conn=conn, chat_id=msg_chat_id
-    )
+    res = build_extraction_snippet_from_quotes(messages, extracted_quotes, window_radius=window_radius, conn=conn, chat_id=msg_chat_id)
     res["thread_id"] = thread_id
-    return res
+    return attach_thread_context_fields(conn, thread_id, res)
 
 
 def run_extraction_thread_snippets(
@@ -459,8 +449,11 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
     print("\n" + "=" * 80)
     print(f"🎯 EXTRACTION SNIPPETS BATCH [{focus}]")
     print(f"   Threads: {t_count} | Selected Messages: {sel_m} / {orig_m} ({red_pct}% context reduction)")
+    if has_batch_slm_context(data):
+        print(f"   {BATCH_SLM_NOTICE}")
     print("=" * 80)
 
+    seen_chains: Dict[str, str] = {}
     for tid, info in data.get("threads", {}).items():
         spheres_tag = f" [Target Spheres: {', '.join(info['target_spheres'])}]" if info.get("target_spheres") else ""
         if info.get("cache_hit"):
@@ -479,8 +472,10 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
         t_red = info.get("reduction_pct", 0)
         is_full = info.get("is_full_thread", False)
         mode_str = "Full Thread" if is_full else f"Snippets ({t_red}% reduced)"
+        badge = format_part_badge(info.get("chain_context"))
+        part_tag = f" | {badge}" if badge else ""
 
-        print(f"\n--- [THREAD: {tid}]{spheres_tag} ({t_sel}/{t_tot} msgs | {mode_str}) ---")
+        print(f"\n--- [THREAD: {tid}]{spheres_tag} ({t_sel}/{t_tot} msgs | {mode_str}{part_tag}) ---")
         quotes = info.get("verified_quotes", [])
         if quotes:
             print("  📌 Key Extracted Quotes:")
@@ -488,4 +483,13 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
                 print(f"     • [#{q['message_id']} | {q['date']}] {q['sender']}: \"{q['verbatim_quote']}\"")
 
         print("\n" + info.get("formatted_snippet", ""))
+        footer = format_snippet_context_footer(
+            info.get("chain_context"),
+            info.get("summary_short"),
+            is_full_thread=is_full,
+            seen_chains=seen_chains,
+            current_tid=tid,
+        )
+        if footer:
+            print(f"\n{footer}")
     print("\n" + "=" * 80)

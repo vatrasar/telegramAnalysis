@@ -86,3 +86,24 @@ def init_triage_table(conn: sqlite3.Connection):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_triage_spheres ON thread_triage(covered_spheres);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_triage_subsections ON thread_triage(covered_subsections);")
     conn.commit()
+    init_chain_summaries_table(conn)
+
+
+def init_chain_summaries_table(conn: sqlite3.Connection):
+    """Ensure the thread_chain_summaries table exists for whole-chain SLM summaries."""
+    cur = conn.cursor()
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS thread_chain_summaries (
+        root_thread_id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        part_count INTEGER NOT NULL,
+        part_ids_json TEXT NOT NULL,
+        input_tokens_est INTEGER NOT NULL,
+        chunk_count INTEGER NOT NULL DEFAULT 1,
+        summary_short TEXT,
+        summary_map TEXT,
+        created_at TEXT NOT NULL
+    );
+    """)
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_chain_summaries_chat ON thread_chain_summaries(chat_id);")
+    conn.commit()

@@ -398,13 +398,14 @@ def run_query_cli(argv: Optional[List[str]] = None) -> None:
         else:
             snippet_window = window if window > 0 else 4
             snippet_results: Dict[str, Any] = {}
+            seen_chains: Dict[str, str] = {}
             for ts_id in thread_snippets:
                 snip_obj = get_thread_snippets(args.db, ts_id, mentions=explicit_mentions, window=snippet_window, chat_id=resolved_chat_id)
                 if snip_obj:
                     if args.json:
                         snippet_results[str(ts_id)] = snip_obj
                     else:
-                        print_thread_snippets(snip_obj)
+                        print_thread_snippets(snip_obj, seen_chains=seen_chains)
                 else:
                     if args.json:
                         snippet_results[str(ts_id)] = None
