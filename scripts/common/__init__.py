@@ -10,6 +10,17 @@ from common.citation_tracker import (
     get_cited_quotes_map,
     format_citation_guidance,
 )
+from common.spheres import (
+    SphereSpec,
+    SPHERE_SPECS,
+    VALID_SPHERES,
+    VALID_SPHERES_SET,
+    SPHERE_BY_LETTER,
+    SPHERE_RANGE_LABEL,
+    SPHERE_SECTION_REGEX,
+    parse_sphere_letters,
+    get_spheres_manifest,
+)
 
 __all__ = [
     "get_workspace_root",
@@ -29,4 +40,13 @@ __all__ = [
     "record_citations_from_text",
     "get_cited_quotes_map",
     "format_citation_guidance",
+    "SphereSpec",
+    "SPHERE_SPECS",
+    "VALID_SPHERES",
+    "VALID_SPHERES_SET",
+    "SPHERE_BY_LETTER",
+    "SPHERE_RANGE_LABEL",
+    "SPHERE_SECTION_REGEX",
+    "parse_sphere_letters",
+    "get_spheres_manifest",
 ]

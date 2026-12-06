@@ -15,23 +15,19 @@ from .inspected_threads import (
     get_thread_audit_and_facts,
     print_inspected_threads,
 )
+from common.spheres import (
+    VALID_SPHERES_SET as VALID_SPHERES,
+    get_sphere_category_aliases,
+    get_sphere_target_agents,
+    get_sphere_to_category,
+)
 from .quote_grounding import DEFAULT_QUOTE_DISPLAY_CHARS, backfill_quotes_metadata, check_subject_sender_mismatch, enrich_quotes_from_db, format_discovered_quote_line
 
-VALID_SPHERES: Set[str] = {"A", "B", "C", "D", "E", "F"}
-
-SPHERE_TO_CATEGORY: Dict[str, str] = {
-    "A": "sphere_a_social", "B": "sphere_b_career", "C": "sphere_c_politics",
-    "D": "sphere_d_family", "E": "sphere_e_romantic", "F": "sphere_f_leisure",
-}
+SPHERE_TO_CATEGORY: Dict[str, str] = get_sphere_to_category()
 CATEGORY_TO_SPHERE: Dict[str, str] = {v: k for k, v in SPHERE_TO_CATEGORY.items()}
 
 CATEGORY_ALIASES: Dict[str, Tuple[str, Optional[str]]] = {
-    "social": ("sphere_a_social", "A"), "friends": ("sphere_a_social", "A"), "friendship": ("sphere_a_social", "A"), "a": ("sphere_a_social", "A"),
-    "career": ("sphere_b_career", "B"), "work": ("sphere_b_career", "B"), "job": ("sphere_b_career", "B"), "finance": ("sphere_b_career", "B"), "finances": ("sphere_b_career", "B"), "b": ("sphere_b_career", "B"),
-    "politics": ("sphere_c_politics", "C"), "political": ("sphere_c_politics", "C"), "worldview": ("sphere_c_politics", "C"), "tech": ("sphere_c_politics", "C"), "technology": ("sphere_c_politics", "C"), "c": ("sphere_c_politics", "C"),
-    "family": ("sphere_d_family", "D"), "parents": ("sphere_d_family", "D"), "roots": ("sphere_d_family", "D"), "childhood": ("sphere_d_family", "D"), "d": ("sphere_d_family", "D"),
-    "romantic": ("sphere_e_romantic", "E"), "romance": ("sphere_e_romantic", "E"), "attachment": ("sphere_e_romantic", "E"), "partner": ("sphere_e_romantic", "E"), "e": ("sphere_e_romantic", "E"),
-    "leisure": ("sphere_f_leisure", "F"), "sports": ("sphere_f_leisure", "F"), "travel": ("sphere_f_leisure", "F"), "animals": ("sphere_f_leisure", "F"), "hobbies": ("sphere_f_leisure", "F"), "f": ("sphere_f_leisure", "F"),
+    **get_sphere_category_aliases(),
     "biography": ("biography_timeline", None), "timeline": ("biography_timeline", None), "history": ("biography_timeline", None),
     "psychodynamics": ("psychodynamics", None), "defense": ("psychodynamics", None), "trauma": ("psychodynamics", None), "crisis": ("psychodynamics", None),
     "ocean": ("personality_ocean", None), "bigfive": ("personality_ocean", None), "traits": ("personality_ocean", None),
@@ -40,9 +36,7 @@ CATEGORY_ALIASES: Dict[str, Tuple[str, Optional[str]]] = {
 }
 
 DEFAULT_TARGET_AGENTS: Dict[str, str] = {
-    "sphere_a_social": "life-sphere-investigator", "sphere_b_career": "life-sphere-investigator",
-    "sphere_c_politics": "life-sphere-investigator", "sphere_d_family": "life-sphere-investigator",
-    "sphere_e_romantic": "life-sphere-investigator", "sphere_f_leisure": "life-sphere-investigator",
+    **get_sphere_target_agents(),
     "biography_timeline": "chapter-drafter", "psychodynamics": "forensic-thread-investigator",
     "personality_ocean": "chapter-drafter", "operational_playbook": "chapter-drafter", "relational_conflict": "chapter-drafter",
 }

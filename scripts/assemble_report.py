@@ -12,6 +12,12 @@ import re
 import sys
 from typing import List, Optional, Tuple
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from common.spheres import SPHERE_SECTION_REGEX
+
 _CANONICAL_H2 = {
     "01_dossier": "## 1. Karta Profilu i Synteza Wykonawcza",
     "04_attachment_ocean": "## 4. Profil Psychologiczny: Styl Przywiązania i Wielka Piątka (OCEAN)",
@@ -37,7 +43,7 @@ def find_section_files(sections_dir: str) -> List[str]:
         base = os.path.basename(path).lower()
         match = re.match(r"^(\d+)", base)
         num = int(match.group(1)) if match else 999999
-        # Ensure 03_custom_* appears after 03_a..f and before 04_*
+        # Ensure 03_custom_* appears after 03_<sphere>_* and before 04_*
         sub_order = 1 if base.startswith("03_custom_") else 0
         return (num, sub_order, base)
 
@@ -192,7 +198,7 @@ def normalize_section_headings(
             blocks.append(f"{sub_h}\n\n{shifted}".strip())
             continue
 
-        if re.match(r"^03_[a-f]_", key):
+        if SPHERE_SECTION_REGEX.match(key):
             if not emitted_ch3_header:
                 blocks.append("## 3. Sfery Życia (Fakty i Zachowania)")
                 emitted_ch3_header = True

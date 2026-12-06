@@ -20,6 +20,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from common.config import get_workspace_root
+from common.spheres import SPHERE_RANGE_LABEL
 from common.citation_tracker import get_cited_quotes_map, format_citation_guidance
 from common.scope import discover_chats_for_subject, is_all_chats_token
 from vector_engine.client import deserialize_vector, dot_product
@@ -244,7 +245,7 @@ def main() -> None:
     parser.add_argument("-C", "--chat-id", required=True, help="Chat ID to query facts from")
     parser.add_argument("--db-path", default=None, help="Path to SQLite database (default: auto from config)")
     parser.add_argument("--category", default=None, help="Filter by fact category")
-    parser.add_argument("--sphere", default=None, help="Filter by life sphere (A-F)")
+    parser.add_argument("--sphere", default=None, help=f"Filter by life sphere ({SPHERE_RANGE_LABEL})")
     parser.add_argument("--target-agent", default=None, help="Filter by target agent")
     parser.add_argument("--subtopic", default=None, help="Keyword filter for subtopic")
     parser.add_argument("--subject", default=None, help="Filter by subject alias")

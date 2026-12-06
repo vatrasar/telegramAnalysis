@@ -600,14 +600,25 @@ def plan_stage2_resume(
 # =============================================================================
 import re
 
-SPHERES = [
-    ("A", "social_matrix", "Social Matrix & Friendship Dynamics"),
-    ("B", "professional_sphere", "Professional Sphere, Ambitions & Financial Psychology"),
-    ("C", "worldview_and_tech", "Worldview, Politics, Technology & Socio-Economic Philosophy"),
-    ("D", "family_roots", "Family Roots, Parental Imprints & Domestic Environment"),
-    ("E", "romantic_attachment", "Romantic Attachment, Courtship & Relational Patterns"),
-    ("F", "leisure_and_animals", "Health, Somatics, Traumatic Stress, Leisure & Animals"),
-]
+def load_spheres_manifest() -> Tuple[List[Tuple[str, str, str]], str, int, str]:
+    """Load active life spheres dynamically from checklist.py (Single Source of Truth)."""
+    script_candidates = (
+        Path(".agents/scripts/checklist.py"),
+        Path("project/scripts/checklist.py"),
+    )
+    script_path = next((p for p in script_candidates if p.is_file()), None)
+    if script_path is None:
+        raise FileNotFoundError("Cannot locate checklist.py (.agents/scripts/checklist.py) to load spheres manifest.")
+    res = run_cli(["python3", str(script_path), "--list-spheres", "--json"])
+    data = json.loads(res.stdout)
+    spheres = [(sp["letter"], sp["slug"], sp["english_name"]) for sp in data["spheres"]]
+    letters_str = "".join(sp[0] for sp in spheres)
+    total_criteria = int(data["total_criteria"])
+    range_label = str(data.get("range_label") or letters_str)
+    return spheres, letters_str, total_criteria, range_label
+
+
+SPHERES, VALID_SPHERE_LETTERS, TOTAL_SPHERE_CRITERIA, SPHERE_RANGE_LABEL = load_spheres_manifest()
 
 
 def discover_subject_chats(subject: str) -> List[str]:
@@ -1018,11 +1029,11 @@ if MODE != "atena":
     STAGE3A_TURN_SIZE = 16
 
     def _parse_sphere_set(raw: Optional[str]) -> set:
-        if not raw:
+        if not raw or not VALID_SPHERE_LETTERS:
             return set()
-        tokens = re.findall(r"\b([A-F])\b", str(raw).upper())
+        tokens = re.findall(rf"\b([{re.escape(VALID_SPHERE_LETTERS)}])\b", str(raw).upper())
         if not tokens:
-            tokens = [ch for ch in str(raw).upper() if ch in "ABCDEF"]
+            tokens = [ch for ch in str(raw).upper() if ch in VALID_SPHERE_LETTERS]
         return set(tokens)
 
     def collect_pending_stage3a_threads() -> List[Tuple[str, str]]:
@@ -1080,7 +1091,7 @@ if MODE != "atena":
             f"1. Load `--subject-brief` and `--entity-briefs` once at start.\n"
             f"2. Process these {len(turns)} sequential turns in order (to maximize prompt cache reuse; escalate to `-t <tid>` ONLY if a snippet is ambiguous):\n"
             f"{turns_block}\n"
-            f"3. After each turn: persist atomic facts with verbatim quotes via `--record-facts-batch{SUBJ_CLI_STR}` setting each fact's `\"sphere\"` to its matching target letter (`A`..`F`); "
+            f"3. After each turn: persist atomic facts with verbatim quotes via `--record-facts-batch{SUBJ_CLI_STR}` setting each fact's `\"sphere\"` to its matching target letter ({SPHERE_RANGE_LABEL}); "
             f"stage any unmapped human third parties via `--stage-entity`; "
             f"and mark every audited thread via `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --record-thread-audit <tid> --sphere \"<spheres>\" --stage stage3a --coverage full --findings \"<1-sentence summary>\"`.\n"
             "4. Do NOT run `--anomaly-check`, do NOT update `checklist.py` or `thread_checklist.py`, and do NOT draft `.md` files.\n"
@@ -1119,7 +1130,7 @@ if MODE != "atena":
     if RESUME and START_STAGE > 3:
         skip_stage3 = True
         log(f"▸ Stage 3 skipped (start_stage={START_STAGE}) [{fmt_time(t_s)}]")
-    elif RESUME and db_count("life_spheres_checklist", "chat_id = ?", (SCOPED_CHAT_ID,)) >= 50:
+    elif RESUME and db_count("life_spheres_checklist", "chat_id = ?", (SCOPED_CHAT_ID,)) >= TOTAL_SPHERE_CRITERIA:
         gate2_pre = run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=False)
         if gate2_pre.returncode == 0:
             skip_stage3 = True
@@ -1238,7 +1249,7 @@ if MODE != "atena":
             run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
         comp_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'completed'", (SCOPED_CHAT_ID,))
         nodata_cnt = db_count("life_spheres_checklist", "chat_id = ? AND status = 'no_data'", (SCOPED_CHAT_ID,))
-        log(f"✅ Gate #2 PASSED · 50/50 criteria ({comp_cnt} with evidence · {nodata_cnt} no_data) · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} total facts [{fmt_time(t_s)}]")
+        log(f"✅ Gate #2 PASSED · {comp_cnt + nodata_cnt}/{TOTAL_SPHERE_CRITERIA} criteria ({comp_cnt} with evidence · {nodata_cnt} no_data) · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} total facts [{fmt_time(t_s)}]")
 
         log("▸ Refreshing Subject Master Brief (post-Stage 3 synthesis via scaledown/summarize)...")
         sb3 = run_cli(

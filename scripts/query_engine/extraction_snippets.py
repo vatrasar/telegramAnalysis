@@ -13,6 +13,7 @@ from typing import List, Dict, Any, Optional
 import sqlite3
 
 from common.config import load_config, get_api_key
+from common.spheres import get_sphere_extraction_prompts
 from .formatters import format_snippet_messages
 from .thread_resolver import resolve_canonical_thread_id
 from .reply_context import fetch_missing_reply_parents, resolve_in_memory_reply_parents, format_missing_reply_parents_block
@@ -23,32 +24,7 @@ SHORT_THREAD_THRESHOLD: int = 15
 DEFAULT_WINDOW_RADIUS: int = 4
 MAX_COVERAGE_RATIO: float = 0.70
 
-SPHERE_EXTRACTION_PROMPTS: Dict[str, str] = {
-    "A": (
-        "Extract key verbatim quotes reflecting interpersonal relationships, friendship, loyalty, "
-        "social boundaries, peers, interpersonal trust, or altruism."
-    ),
-    "B": (
-        "Extract key verbatim quotes reflecting professional career, ambitions, work ethic, diligence, "
-        "financial habits, money psychology, studying, or employment struggles."
-    ),
-    "C": (
-        "Extract key verbatim quotes reflecting religious beliefs, worldview, moral principles, "
-        "stances on interfaith marriage, and cultural or social norms."
-    ),
-    "D": (
-        "Extract key verbatim quotes reflecting family dynamics, relationships with parents (mother/father), "
-        "siblings, upbringing, childhood memories, and family conflicts."
-    ),
-    "E": (
-        "Extract key verbatim quotes reflecting romantic attachment, courtship, dating standards, "
-        "emotional intimacy, breakups, or partner expectations."
-    ),
-    "F": (
-        "Extract key verbatim quotes reflecting physical and mental health, somatics, trauma, "
-        "stress coping, sleep, medical events, or leisure."
-    ),
-}
+SPHERE_EXTRACTION_PROMPTS: Dict[str, str] = get_sphere_extraction_prompts()
 
 ANOMALY_EXTRACTION_PROMPT: str = (
     "Extract key verbatim quotes demonstrating psychological anomalies, acute vulnerability, "

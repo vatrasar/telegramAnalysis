@@ -9,7 +9,7 @@ description: >-
 [INVARIANTS: rules 01+02 apply in full (N-5..N+5 audit, anti-snippet, System-1/SLM candidate-only, single-audit, late-entity `--stage-entity`, DB-first IPC, <=5 line / <=150 token handshake, no ad-hoc SQL, DELTA-TRIAGE/FRAUD).]
 
 ## 1. Prerequisites & Timing
-- [TIMING: REQUIRE run strictly after Step B.3 Life Spheres (`checklist.py` 50-dimension baseline + entity catalog complete)]
+- [TIMING: REQUIRE run strictly after Step B.3 Life Spheres (`checklist.py` baseline + entity catalog complete)]
 - [DELTA: $\Delta = \text{Thread} \setminus \text{Baseline}$; resolve baseline-corroborating threads as redundant; deep-dive novel only]
 - [ISOLATION: subagents run with `Model: "inherit"`; raw transcripts stay in subagent sandbox]
 

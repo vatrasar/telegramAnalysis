@@ -116,13 +116,14 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --record-fact \
 ### Step 7: Direct Chapter Section Synthesis
 Draft to `reports/<chat_id>_sections/03_<sphere_letter>_<canonical_name>.md`.
 
-**Canonical Filenames:**
+**Canonical Filenames (`checklist.py --list-spheres` is SSOT):**
 - Sphere A (Social Matrix): `reports/<chat_id>_sections/03_a_social_matrix.md`
 - Sphere B (Professional Sphere): `reports/<chat_id>_sections/03_b_professional_sphere.md`
 - Sphere C (Worldview & Tech): `reports/<chat_id>_sections/03_c_worldview_and_tech.md`
 - Sphere D (Family Roots): `reports/<chat_id>_sections/03_d_family_roots.md`
 - Sphere E (Romantic Attachment): `reports/<chat_id>_sections/03_e_romantic_attachment.md`
 - Sphere F (Leisure & Animals): `reports/<chat_id>_sections/03_f_leisure_and_animals.md`
+- Sphere G (Health & Somatics): `reports/<chat_id>_sections/03_g_health_and_somatics.md`
 
 **Drafting Standards:**
 - [LANGUAGE: REQUIRE Polish default; concrete, behavior-focused analytical prose]

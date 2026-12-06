@@ -2,14 +2,16 @@
 
 from typing import Dict, List, Tuple
 
+from common.spheres import VALID_SPHERES, get_sphere_chapter_map
+
 # Canonical subsection blueprints: (slug, title, default_spheres, keywords)
 CHAPTER_BLUEPRINTS: Dict[str, List[Tuple[str, str, List[str], List[str]]]] = {
     "01_dossier": [
-        ("01_header_and_executive_summary", "Karta Profilu i Synteza Wykonawcza", ["A", "B", "C", "D", "E", "F"],
+        ("01_header_and_executive_summary", "Karta Profilu i Synteza Wykonawcza", list(VALID_SPHERES),
          ["identity", "personality", "defense", "conflict", "attachment", "worldview", "core", "coping", "pattern", "relational", "religion", "faith", "self", "dyad"]),
     ],
     "02_a_timeline": [
-        ("01_chronological_life_timeline", "Chronologiczna Oś Czasu i Wydarzenia Przełomowe", ["B", "D", "E", "F"],
+        ("01_chronological_life_timeline", "Chronologiczna Oś Czasu i Wydarzenia Przełomowe", ["B", "D", "E", "G"],
          ["timeline", "childhood", "born", "grew up", "school", "university", "college", "graduat", "career", "job", "work", "surgery", "ill", "sick", "deaf", "year", "201", "202", "age", "moved", "past", "ex", "marriage", "divorce", "family"]),
     ],
     "04_attachment_ocean": [
@@ -23,7 +25,7 @@ CHAPTER_BLUEPRINTS: Dict[str, List[Tuple[str, str, List[str], List[str]]]] = {
          ["extraver", "introver", "social", "friend", "awkward", "weird", "alone", "energy", "party", "crowd", "small talk", "solitud", "call", "meet"]),
         ("05_ocean_agreeableness", "Wielka Piątka (OCEAN): Ugodowość (A)", ["A", "D", "E"],
          ["agreeable", "empathy", "boundary", "apolog", "conflict", "trust", "altruis", "blunt", "honest", "stubborn", "kind", "forgiv", "door-slam"]),
-        ("06_ocean_neuroticism", "Wielka Piątka (OCEAN): Neurotyczność (N)", ["D", "E", "F"],
+        ("06_ocean_neuroticism", "Wielka Piątka (OCEAN): Neurotyczność (N)", ["D", "E", "G"],
          ["anxiety", "worry", "stress", "neuroti", "mood", "sleep", "hypersomnia", "guilt", "sensitiv", "cry", "sad", "panic", "health", "somatic", "overthink", "phobia"]),
         ("07_triangulation_and_archetypes", "Triangulacja danych i Archetypy Relacyjne", ["A", "D", "E"],
          ["triangul", "archetype", "compar", "third party", "rival", "jealous", "mentor", "savior", "caregiver", "control", "dynamic", "suitor", "peer", "interlocutor"]),
@@ -33,13 +35,13 @@ CHAPTER_BLUEPRINTS: Dict[str, List[Tuple[str, str, List[str], List[str]]]] = {
          ["promise", "plan", "declar", "contradict", "wishful", "dream", "future", "follow-through", "consisten", "reliable", "truth", "claim", "goal", "ambition"]),
         ("02_cognitive_blind_spots", "Ślepe Plamki Poznawcze", ["A", "B", "C", "D", "E"],
          ["blind spot", "rationaliz", "denial", "minimiz", "unaware", "self-decept", "contradict", "bias", "paradox", "cognitive", "rehearsal", "distortion"]),
-        ("03_unspoken_core_need", "Niewypowiedziana Potrzeba Podstawowa", ["D", "E", "F"],
+        ("03_unspoken_core_need", "Niewypowiedziana Potrzeba Podstawowa", ["D", "E", "G"],
          ["need", "longing", "validat", "safety", "love", "belong", "approval", "fear", "lonely", "abandon", "worth", "insecure", "burden", "care"]),
         ("04_defusing_distortions_and_defenses", "Mechanizmy Obronne i Neutralizacja Zniekształceń", ["A", "D", "E"],
          ["defense", "deflect", "humor", "joke", "intellectualiz", "avoid", "project", "guilt", "manipulat", "test", "passive", "withdraw", "cope", "positive"]),
     ],
     "06_tactical_playbook": [
-        ("01_emotional_triggers_and_warnings", "Wyzwalacze Emocjonalne i Wczesne Sygnały Ostrzegawcze", ["A", "D", "E", "F"],
+        ("01_emotional_triggers_and_warnings", "Wyzwalacze Emocjonalne i Wczesne Sygnały Ostrzegawcze", ["A", "D", "E", "G"],
          ["trigger", "red button", "anger", "upset", "hurt", "warning", "withdraw", "silent", "stress", "fear", "jealous", "critic", "overwhelm", "pressure", "worry"]),
         ("02_acute_deescalation_protocols", "Procedura Deeskalacji w Fazie Ostrej", ["D", "E"],
          ["de-escalat", "calm", "reassur", "cooldown", "conflict", "fight", "argument", "repair", "apolog", "space", "patience", "soothe", "dyad", "gap"]),
@@ -50,12 +52,5 @@ CHAPTER_BLUEPRINTS: Dict[str, List[Tuple[str, str, List[str], List[str]]]] = {
     ],
 }
 
-# Life sphere chapter keys -> (sphere_letter, canonical_title) for Atena synthesis mode
-SPHERE_CHAPTER_MAP: Dict[str, Tuple[str, str]] = {
-    "03_a_social_matrix": ("A", "Matryca Społeczna i Dynamika Przyjaźni"),
-    "03_b_professional_sphere": ("B", "Życie Zawodowe, Ambicje i Psychologia Finansowa"),
-    "03_c_worldview_and_tech": ("C", "Światopogląd, Polityka, Technologia i Filozofia Społeczno-Ekonomiczna"),
-    "03_d_family_roots": ("D", "Korzenie Rodzinne, Wzorce Rodzicielskie i Środowisko Domowe"),
-    "03_e_romantic_attachment": ("E", "Przywiązanie Romantyczne, Zaloty i Wzorce Relacyjne"),
-    "03_f_leisure_and_animals": ("F", "Zdrowie, Somatyka, Stres Traumatyczny, Czas Wolny i Zwierzęta"),
-}
+# Life sphere chapter keys -> (sphere_letter, canonical_title) derived from common.spheres SSOT
+SPHERE_CHAPTER_MAP: Dict[str, Tuple[str, str]] = get_sphere_chapter_map()

@@ -22,7 +22,7 @@ description: >-
 - **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --upsert-batch` -> `--verify` -> `--render -o <sections_dir>/02_b_cast.md` (`!FORBID` hand-writing). Include ONLY Subject's circle (`subject`/`mutual`, plus key participants); exclude third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
 
 ### Chapter 3 (`03_<letter>_<name>.md`): Sfery Życia (Fakty i Zachowania)
-- Domains surfaced in logs (`03_a_social_matrix.md` .. `03_f_leisure_and_animals.md`); omit `no_data` spheres.
+- Domains surfaced in logs (`03_a_social_matrix.md` .. `03_g_health_and_somatics.md`); omit `no_data` spheres.
 - **3-part Polish analytical rhythm:** `#### 📌 Teza` -> `#### 🧠 Omówienie` -> `#### 🔍 Cytaty` (NO `Key Takeaway`, NO OCEAN).
 - **Custom Chapters (`03_custom_<slug>.md`):** AI-proposed special chapters for cross-cutting themes requiring dedicated focus (`## Rozdział Specjalny: <Tytuł>`).
 

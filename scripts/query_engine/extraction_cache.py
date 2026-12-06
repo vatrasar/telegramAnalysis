@@ -1,30 +1,11 @@
 """Multi-sphere prompt resolution, SQLite audit cache checks, and single-flight locks for `-ts`."""
 
-import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
+from common.spheres import VALID_SPHERES, parse_sphere_letters
 from .inspected_threads import get_thread_audit_and_facts
 from .thread_locks import try_acquire_lock, wait_for_thread_lock
-
-VALID_SPHERES = ("A", "B", "C", "D", "E", "F")
-
-
-def parse_sphere_letters(raw: Optional[str]) -> List[str]:
-    """Parse comma/space-separated sphere tokens into sorted unique valid letters A-F."""
-    if not raw:
-        return []
-    tokens = re.findall(r"\b([A-F])\b", str(raw).upper())
-    # Also support compact forms like "ADE" or "A,D,E"
-    if not tokens:
-        tokens = [ch for ch in str(raw).upper() if ch in VALID_SPHERES]
-    seen = set()
-    ordered = []
-    for letter in VALID_SPHERES:
-        if letter in tokens and letter not in seen:
-            seen.add(letter)
-            ordered.append(letter)
-    return ordered
 
 
 def get_thread_triage_spheres(
