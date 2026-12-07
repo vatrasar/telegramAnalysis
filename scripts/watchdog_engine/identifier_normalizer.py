@@ -9,6 +9,7 @@ from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
     load_json_list,
+    log_progress,
     merge_unique_str_list,
     normalize_label,
 )
@@ -188,6 +189,10 @@ def normalize_watchdog_outputs(
 
     conn.commit()
     conn.close()
+    log_progress(
+        f"[Watchdog Norm] Canonicalized {len(all_surface)} label(s) via {normalization_model}: "
+        f"identifiers {len(ident_rows)}->{len(merged_idents)}, people {len(people_rows)}->{len(merged_people)}"
+    )
     return {
         "identifiers_before": len(ident_rows),
         "identifiers_after": len(merged_idents),

@@ -93,16 +93,20 @@ def call_decisions_api(
 def extract_noul_prob(ans: Any) -> float:
     """Extract float probability from a Decisions API noul answer."""
     if isinstance(ans, dict):
-        if "probability" in ans:
-            return float(ans["probability"])
-        if "answer" in ans:
+        for key in ("noul", "probability", "score", "value"):
+            if key in ans and ans[key] is not None:
+                return float(ans[key])
+        if "answer" in ans and ans["answer"] is not None:
             val = ans["answer"]
             if isinstance(val, bool):
                 return 1.0 if val else 0.0
             try:
                 return float(val)
-            except (TypeError, ValueError):
-                return 0.0
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(f"Unexpected Decisions API noul answer value: {ans!r}") from exc
+        if ans:
+            raise RuntimeError(f"Unexpected Decisions API noul payload: {ans!r}")
+        return 0.0
     if isinstance(ans, bool):
         return 1.0 if ans else 0.0
     if isinstance(ans, (int, float)):
@@ -113,18 +117,20 @@ def extract_noul_prob(ans: Any) -> float:
 def extract_choice_with_prob(ans: Any) -> Tuple[str, float]:
     """Extract (chosen_key, confidence_probability) from a Decisions API choice answer."""
     if isinstance(ans, dict):
-        chosen = str(ans.get("answer") or ans.get("choice") or "").strip()
-        dist = ans.get("distribution")
-        if isinstance(dist, dict) and dist:
-            if chosen and chosen in dist:
-                return chosen, float(dist[chosen])
-            best_k = max(dist.keys(), key=lambda k: float(dist[k]))
-            return str(best_k), float(dist[best_k])
-        if "probability" in ans:
-            return chosen, float(ans["probability"])
-        return chosen, 1.0 if chosen else 0.0
+        chosen = str(ans.get("choice") or ans.get("answer") or ans.get("value") or "").strip()
+        probs = ans.get("probabilities") or ans.get("distribution")
+        if isinstance(probs, dict) and probs:
+            if chosen and chosen in probs:
+                return chosen, float(probs[chosen])
+            best_k = max(probs.keys(), key=lambda k: float(probs[k]))
+            return str(best_k), float(probs[best_k])
+        for key in ("probability", "confidence"):
+            if key in ans and ans[key] is not None:
+                return chosen, float(ans[key])
+        return chosen, 0.0
     if isinstance(ans, str):
-        return ans.strip(), 1.0 if ans.strip() else 0.0
+        val = ans.strip()
+        return val, 1.0 if val else 0.0
     return "", 0.0
 
 

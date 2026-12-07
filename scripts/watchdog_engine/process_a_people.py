@@ -14,6 +14,7 @@ from .schema import (
     ensure_watchdog_v2_tables,
     load_json_list,
     load_thread_with_chain_context,
+    log_progress,
     merge_unique_str_list,
     normalize_label,
 )
@@ -226,8 +227,10 @@ def run_process_a_chronological(
     extracted_calls = 0
     new_people_count = 0
     attr_updates_count = 0
+    total_todo = len(thread_contexts)
+    log_progress(f"[Watchdog A] Starting chronological scan: {total_todo} thread(s) to scan ({len(done_tids)} cached)...")
 
-    for item in thread_contexts:
+    for idx, item in enumerate(thread_contexts, 1):
         tid = item["thread_id"]
         known_block = _format_known_people_block(known)
         state = f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
@@ -304,7 +307,24 @@ def run_process_a_chronological(
             wconn.commit()
             wconn.close()
         scanned += 1
+        if parsed_new or parsed_upd:
+            names_prev = ", ".join(
+                [*(str(p.get("name") or "") for p in parsed_new), *(str(u.get("target_name") or "") for u in parsed_upd)]
+            )[:80]
+            log_progress(
+                f"[Watchdog A {idx}/{total_todo}] {tid} | p_new={p_new:.2f} p_attr={p_attr:.2f} "
+                f"-> +{len(parsed_new)} people, +{len(parsed_upd)} attrs ({names_prev}) | known={len(known)}"
+            )
+        elif idx % 25 == 0 or idx == total_todo:
+            log_progress(
+                f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
+                f"extract_calls={extracted_calls} | known={len(known)}"
+            )
 
+    log_progress(
+        f"[Watchdog A] Done: scanned={scanned}, extract_calls={extracted_calls}, "
+        f"new_people={new_people_count}, attr_updates={attr_updates_count}, known_total={len(known)}"
+    )
     return {
         "threads_scanned": scanned,
         "threads_skipped_cached": len(done_tids),

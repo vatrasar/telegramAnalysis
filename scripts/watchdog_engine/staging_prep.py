@@ -18,7 +18,7 @@ from .clients import (
 from .identifier_normalizer import normalize_watchdog_outputs
 from .process_a_people import run_process_a_chronological
 from .process_b_identifiers import run_process_b_identifiers
-from .schema import connect_wal, ensure_watchdog_v2_tables, load_json_list, normalize_label
+from .schema import connect_wal, ensure_watchdog_v2_tables, load_json_list, log_progress, normalize_label
 
 
 def _screen_candidate_system1(
@@ -167,6 +167,10 @@ def prepare_staging_from_watchdog(
         wc.close()
         staged_count += 1
 
+    log_progress(
+        f"[Watchdog Stage] Screened {len(to_screen)} candidate(s) (skipped {len(already_known_ids)} known): "
+        f"staged={staged_count}, filtered_noise={filtered_noise}"
+    )
     return {
         "raw_candidates": len(raw_rows),
         "already_known_skipped": len(already_known_ids),

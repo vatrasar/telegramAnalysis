@@ -14,6 +14,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -190,6 +191,38 @@ def run_cli(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
             f"STDOUT:\n{res.stdout[-1500:]}\nSTDERR:\n{res.stderr[-1500:]}"
         )
     return res
+
+
+def run_cli_streaming(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
+    """Run CLI forwarding stderr progress lines to workflow log() in real time while capturing stdout."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    stdout_chunks: List[str] = []
+    stderr_lines: List[str] = []
+
+    def _read_stdout() -> None:
+        assert proc.stdout is not None
+        stdout_chunks.append(proc.stdout.read())
+
+    t_out = threading.Thread(target=_read_stdout, daemon=True)
+    t_out.start()
+    _log = globals().get("log")
+    assert proc.stderr is not None
+    for raw_line in proc.stderr:
+        line = raw_line.rstrip("\r\n")
+        if line:
+            stderr_lines.append(line)
+            if callable(_log):
+                _log(f"   {line}")
+    proc.wait()
+    t_out.join(timeout=5.0)
+    stdout_str = "".join(stdout_chunks)
+    stderr_str = "\n".join(stderr_lines)
+    if check and proc.returncode != 0:
+        raise RuntimeError(
+            f"CLI failed (rc={proc.returncode}): {' '.join(cmd)}\n"
+            f"STDOUT:\n{stdout_str[-1500:]}\nSTDERR:\n{stderr_str[-1500:]}"
+        )
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout=stdout_str, stderr=stderr_str)
 
 
 def db_query(sql: str, params: Tuple[Any, ...] = ()) -> List[Tuple[Any, ...]]:
@@ -822,7 +855,7 @@ if MODE != "atena":
 
         if s2_plan["run_2a_watchdog"]:
             log("▸ Running Watchdog v2 (Process A chronological + Process B parallel + normalization + staging)...")
-            wd_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--run-entity-watchdog", "--json"])
+            wd_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--run-entity-watchdog", "--json"])
             try:
                 wd_obj = json.loads(wd_res.stdout[wd_res.stdout.index("{"):])
                 pa, pb, st = wd_obj["process_a"], wd_obj["process_b"], wd_obj["staging"]
@@ -856,7 +889,7 @@ if MODE != "atena":
 
         if s2_plan["run_2c_disambiguate"]:
             log("▸ Running System-1 identifier-to-entity mapping & per-thread disambiguation (`--disambiguate-identifiers`)...")
-            dis_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"])
+            dis_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"])
             try:
                 dis_obj = json.loads(dis_res.stdout[dis_res.stdout.index("{"):])
                 log(
@@ -1233,7 +1266,7 @@ if MODE != "atena":
         qualified_s5 = rec_s5.get("qualified_entities") or []
         if rec_s5.get("approved", 0) > 0:
             log(f"🔔 Late-Discovery approved +{rec_s5['approved']} entity/entities — running incremental identifier disambiguation...")
-            run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"], check=False)
+            run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"], check=False)
             await run_system2_disambiguation("stage5")
         save_checkpoint(CHAT_ID, SUBJECT_SLUG, "5a_late_reconcile", payload={"qualified_entities": qualified_s5})
         log(f"⚖️ Stage 5A: late +{rec_s5['approved']} approved · {len(qualified_s5)} qualified for Deep Profiling")

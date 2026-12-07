@@ -20,6 +20,7 @@ from .schema import (
     ensure_watchdog_v2_tables,
     load_json_list,
     load_thread_with_chain_context,
+    log_progress,
     merge_unique_str_list,
     normalize_label,
 )
@@ -298,6 +299,7 @@ def run_identifier_disambiguation(
         (chat_id,),
     )
     raw_idents = cur.fetchall()
+    log_progress(f"[Disambig] Mapping {len(raw_idents)} identifier(s) against {len(entities)} entities...")
 
     conflicts: List[Dict[str, Any]] = []
     for disp, _kind, tids_raw in raw_idents:
@@ -306,6 +308,8 @@ def run_identifier_disambiguation(
             continue
         matched_ids = map_identifier_to_entities_system1(disp, entities, api_key, triage_model, decisions_fn=decisions_fn)
         if len(matched_ids) >= 2:
+            cnames = ", ".join(ent_by_id[eid]["name"] for eid in matched_ids if eid in ent_by_id)
+            log_progress(f'[Disambig Map] "{disp}" -> {len(matched_ids)} candidates: [{cnames}] ({len(tids)} threads)')
             conflicts.append({"identifier": disp, "candidate_ids": matched_ids, "thread_ids": tids})
 
     seen_norms = {normalize_label(c["identifier"]) for c in conflicts}
@@ -350,10 +354,14 @@ def run_identifier_disambiguation(
     counts = {"resolved_system1": 0, "neither_npc": 0, "multiple": 0, "needs_system2": 0}
     results_to_save: List[Tuple[Dict[str, Any], List[str]]] = []
     if tasks:
+        log_progress(f"[Disambig] Evaluating {len(tasks)} thread-identifier pair(s) via System 1...")
         with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
             futs = [pool.submit(_worker, t) for t in tasks]
-            for fut in as_completed(futs):
-                results_to_save.append(fut.result())
+            for idx, fut in enumerate(as_completed(futs), 1):
+                res, cids = fut.result()
+                results_to_save.append((res, cids))
+                if res["status"] == "needs_system2" or idx % 15 == 0 or idx == len(tasks):
+                    log_progress(f'[Disambig {idx}/{len(tasks)}] {res["thread_id"]} "{res["identifier"]}" -> {res["status"]} (P={res["confidence"]:.2f})')
 
     wconn = connect_wal(db_path)
     save_iso = datetime.now(timezone.utc).isoformat()
