@@ -266,6 +266,7 @@ def run_process_a_chronological(
     new_people_count = 0
     attr_updates_count = 0
     retries_triggered = 0
+    auto_pruned_count = 0
     escalations_queued = 0
     paused_for_escalation = False
     total_todo = len(thread_contexts)
@@ -315,10 +316,16 @@ def run_process_a_chronological(
             v1 = verify_process_a_extraction(
                 state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
             )
-            if not v1["passed"]:
+            if v1["passed"]:
+                parsed_new = v1["kept_new"]
+                parsed_upd = v1["kept_upd"]
+                if v1["dropped"]:
+                    auto_pruned_count += len(v1["dropped"])
+                    log_progress(f"[Watchdog A {idx}/{total_todo}] {tid} auto-pruned: {', '.join(v1['dropped'][:6])}")
+            else:
                 retries_triggered += 1
                 extracted_calls += 1
-                retry_state = build_retry_state(state, res1, v1["failures"])
+                retry_state = build_retry_state(state, res1, [*v1["failures"], *v1["dropped"]])
                 res2 = extractor(
                     retry_state, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
                 )
@@ -327,9 +334,16 @@ def run_process_a_chronological(
                 v2 = verify_process_a_extraction(
                     state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
                 )
-                if not v2["passed"]:
+                if v2["passed"]:
+                    parsed_new = v2["kept_new"]
+                    parsed_upd = v2["kept_upd"]
+                    if v2["dropped"]:
+                        auto_pruned_count += len(v2["dropped"])
+                        log_progress(f"[Watchdog A {idx}/{total_todo}] {tid} auto-pruned (retry): {', '.join(v2['dropped'][:6])}")
+                else:
                     escalated_this_thread = True
                     escalations_queued += 1
+                    fail_notes = [*v2["failures"], *v2["dropped"]]
                     with lock:
                         wconn = connect_wal(db_path)
                         esc_id = queue_watchdog_escalation(
@@ -341,12 +355,12 @@ def run_process_a_chronological(
                             known_block,
                             res1,
                             res2,
-                            v2["failures"],
+                            fail_notes,
                         )
                         wconn.commit()
                         wconn.close()
                     log_progress(
-                        f"[Watchdog A {idx}/{total_todo}] ESCALATION #{esc_id} queued on {tid}: {v2['failures']}"
+                        f"[Watchdog A {idx}/{total_todo}] ESCALATION #{esc_id} queued on {tid}: {fail_notes}"
                     )
                     if pause_on_escalation:
                         paused_for_escalation = True
@@ -424,6 +438,7 @@ def run_process_a_chronological(
         "threads_skipped_cached": len(done_tids),
         "extraction_calls": extracted_calls,
         "retries_triggered": retries_triggered,
+        "auto_pruned": auto_pruned_count,
         "escalations_queued": escalations_queued,
         "paused_for_escalation": paused_for_escalation,
         "new_people_discovered": new_people_count,

@@ -9,6 +9,15 @@ from .schema import normalize_label
 
 _TOKEN_RE = re.compile(r"[0-9a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}")
 
+PERSON_ACCEPT = 0.50
+NEW_ATTR_ACCEPT = 0.50
+UPD_ATTR_ACCEPT = 0.55
+IDENT_ACCEPT = 0.45
+AUTO_DROP_THRESHOLD = 0.35
+MISSED_PERSON_THRESHOLD = 0.60
+MISSED_ATTR_THRESHOLD = 0.60
+MISSED_IDENT_THRESHOLD = 0.70
+
 
 def resolve_evidence_msg_id(
     thread_msgs: List[Dict[str, Any]],
@@ -58,10 +67,11 @@ def verify_process_a_extraction(
     triage_model: str,
     decider: Callable[..., Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Verify Process-A extraction output against dialogue via one batched System-1 call."""
-    failures: List[str] = []
+    """Verify Process-A extraction with 3-zone auto-prune (<0.35 drop, gray Retry #2, >=accept keep)."""
     questions: Dict[str, Dict[str, str]] = {}
-    q_meta: List[Dict[str, Any]] = []
+    dropped: List[str] = []
+    gray_failures: List[str] = []
+    hard_failures: List[str] = []
 
     new_keys = {normalize_label(str(p.get("name") or "")) for p in parsed_new}
     valid_targets = known_keys | new_keys
@@ -69,49 +79,44 @@ def verify_process_a_extraction(
     for idx, p in enumerate(parsed_new):
         pname = str(p.get("name") or "").strip()
         prole = str(p.get("role") or "").strip()
-        qkey = f"verify_person_{idx}"
-        questions[qkey] = {
+        questions[f"verify_person_{idx}"] = {
             "type": "noul",
             "instructions": (
                 f"Is '{pname}' (role: '{prole or 'unspecified'}') genuinely mentioned in the THREAD DIALOGUE "
                 "as a third-party human individual (NOT one of the two chat participants, a celebrity, or hallucinated)?"
             ),
         }
-        q_meta.append({"key": qkey, "threshold": 0.50, "fail_below": True, "label": f"new_person:{pname}"})
-
         for a_idx, attr in enumerate(p.get("attributes") or []):
             astr = str(attr or "").strip()
             if not astr:
                 continue
-            aqkey = f"verify_new_attr_{idx}_{a_idx}"
-            questions[aqkey] = {
+            questions[f"verify_new_attr_{idx}_{a_idx}"] = {
                 "type": "noul",
                 "instructions": (
                     f"In the THREAD DIALOGUE, is the attribute/descriptor '{astr}' genuinely and accurately "
                     f"assigned to '{pname}' (not hallucinated or belonging to someone else)?"
                 ),
             }
-            q_meta.append({"key": aqkey, "threshold": 0.50, "fail_below": True, "label": f"new_attr:{pname}={astr}"})
 
+    valid_upds: List[tuple] = []
     for u_idx, upd in enumerate(parsed_upd):
         tname = str(upd.get("target_name") or "").strip()
         t_nk = normalize_label(tname)
         if not t_nk or t_nk not in valid_targets:
-            failures.append(f"unmatched_target:{tname}")
+            dropped.append(f"unmatched_target:{tname}")
             continue
+        valid_upds.append((u_idx, upd))
         for a_idx, attr in enumerate(upd.get("new_attributes") or []):
             astr = str(attr or "").strip()
             if not astr:
                 continue
-            uqkey = f"verify_upd_attr_{u_idx}_{a_idx}"
-            questions[uqkey] = {
+            questions[f"verify_upd_attr_{u_idx}_{a_idx}"] = {
                 "type": "noul",
                 "instructions": (
                     f"In the THREAD DIALOGUE, is the new attribute/descriptor '{astr}' unambiguously assigned "
                     f"specifically to the known person '{tname}' (not hallucinated and not belonging to another person)?"
                 ),
             }
-            q_meta.append({"key": uqkey, "threshold": 0.55, "fail_below": True, "label": f"upd_attr:{tname}={astr}"})
 
     if not parsed_new and p_new >= 0.65:
         questions["missed_new_person"] = {
@@ -121,7 +126,6 @@ def verify_process_a_extraction(
                 "Does this dialogue definitely introduce a new third-party human missing from KNOWN PEOPLE SO FAR?"
             ),
         }
-        q_meta.append({"key": "missed_new_person", "threshold": 0.60, "fail_below": False, "label": "missed_new_person"})
 
     if not parsed_upd and p_attr >= 0.70:
         questions["missed_attr_update"] = {
@@ -131,21 +135,78 @@ def verify_process_a_extraction(
                 "Does this dialogue definitely assign a new descriptor/attribute to someone in KNOWN PEOPLE SO FAR?"
             ),
         }
-        q_meta.append({"key": "missed_attr_update", "threshold": 0.60, "fail_below": False, "label": "missed_attr_update"})
 
     scores: Dict[str, float] = {}
     if questions:
         answers = decider(state, questions, api_key, triage_model, title="Watchdog Process-A Verify")
-        for meta in q_meta:
-            qkey = meta["key"]
-            prob = round(extract_noul_prob(answers.get(qkey)), 4)
-            scores[qkey] = prob
-            if meta["fail_below"] and prob < meta["threshold"]:
-                failures.append(f"{meta['label']}(P={prob:.2f})")
-            elif not meta["fail_below"] and prob >= meta["threshold"]:
-                failures.append(f"{meta['label']}(P={prob:.2f})")
+        for qkey in questions:
+            scores[qkey] = round(extract_noul_prob(answers.get(qkey)), 4)
 
-    return {"passed": len(failures) == 0, "failures": failures, "scores": scores}
+    kept_new: List[Dict[str, Any]] = []
+    for idx, p in enumerate(parsed_new):
+        pname = str(p.get("name") or "").strip()
+        pprob = scores.get(f"verify_person_{idx}", 0.0)
+        if pprob < AUTO_DROP_THRESHOLD:
+            dropped.append(f"new_person:{pname}(P={pprob:.2f})")
+            continue
+        if pprob < PERSON_ACCEPT:
+            gray_failures.append(f"new_person:{pname}(P={pprob:.2f})")
+            continue
+        kept_attrs: List[str] = []
+        for a_idx, attr in enumerate(p.get("attributes") or []):
+            astr = str(attr or "").strip()
+            if not astr:
+                continue
+            aprob = scores.get(f"verify_new_attr_{idx}_{a_idx}", 0.0)
+            if aprob >= NEW_ATTR_ACCEPT:
+                kept_attrs.append(astr)
+            elif aprob < AUTO_DROP_THRESHOLD:
+                dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
+            else:
+                gray_failures.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
+        kept_new.append({**p, "attributes": kept_attrs})
+
+    kept_upd: List[Dict[str, Any]] = []
+    for u_idx, upd in valid_upds:
+        tname = str(upd.get("target_name") or "").strip()
+        kept_uattrs: List[str] = []
+        for a_idx, attr in enumerate(upd.get("new_attributes") or []):
+            astr = str(attr or "").strip()
+            if not astr:
+                continue
+            uprob = scores.get(f"verify_upd_attr_{u_idx}_{a_idx}", 0.0)
+            if uprob >= UPD_ATTR_ACCEPT:
+                kept_uattrs.append(astr)
+            elif uprob < AUTO_DROP_THRESHOLD:
+                dropped.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
+            else:
+                gray_failures.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
+        if kept_uattrs:
+            kept_upd.append({**upd, "new_attributes": kept_uattrs})
+
+    if not parsed_new and p_new >= 0.65:
+        mprob = scores.get("missed_new_person", 0.0)
+        if mprob >= MISSED_PERSON_THRESHOLD:
+            hard_failures.append(f"missed_new_person(P={mprob:.2f})")
+    if not parsed_upd and p_attr >= 0.70:
+        maprob = scores.get("missed_attr_update", 0.0)
+        if maprob >= MISSED_ATTR_THRESHOLD:
+            hard_failures.append(f"missed_attr_update(P={maprob:.2f})")
+
+    if parsed_new and not kept_new and not gray_failures and p_new >= 0.65:
+        hard_failures.append("all_new_people_dropped_high_trigger")
+    if parsed_upd and not kept_upd and not kept_new and not gray_failures and p_attr >= 0.70:
+        hard_failures.append("all_attr_updates_dropped_high_trigger")
+
+    failures = [*gray_failures, *hard_failures]
+    return {
+        "passed": len(failures) == 0,
+        "failures": failures,
+        "dropped": dropped,
+        "kept_new": kept_new,
+        "kept_upd": kept_upd,
+        "scores": scores,
+    }
 
 
 def verify_process_b_extraction(
@@ -156,26 +217,27 @@ def verify_process_b_extraction(
     triage_model: str,
     decider: Callable[..., Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Verify Process-B standalone identifiers against dialogue via one batched System-1 call."""
-    failures: List[str] = []
+    """Verify Process-B identifiers with 3-zone auto-prune (<0.35 drop, 0.35..0.45 gray, >=0.45 keep)."""
     questions: Dict[str, Dict[str, str]] = {}
-    q_meta: List[Dict[str, Any]] = []
+    dropped: List[str] = []
+    gray_failures: List[str] = []
+    hard_failures: List[str] = []
 
+    indexed_idents: List[tuple] = []
     for idx, ident in enumerate(identifiers):
         label = str(ident.get("label") or "").strip()
         if not label:
             continue
-        qkey = f"verify_ident_{idx}"
-        questions[qkey] = {
+        indexed_idents.append((idx, ident, label))
+        questions[f"verify_ident_{idx}"] = {
             "type": "noul",
             "instructions": (
                 f"In this THREAD DIALOGUE, is '{label}' actually used as a standalone identifier/title/shorthand "
                 "to refer to a third-party human (and NOT a hallucination, chat participant, or purely passive adjective)?"
             ),
         }
-        q_meta.append({"key": qkey, "threshold": 0.50, "fail_below": True, "label": f"identifier:{label}"})
 
-    if not identifiers and prob_trigger >= 0.65:
+    if not indexed_idents and prob_trigger >= 0.65:
         questions["missed_identifier"] = {
             "type": "noul",
             "instructions": (
@@ -183,21 +245,38 @@ def verify_process_b_extraction(
                 "Does this dialogue definitely contain a standalone label/title/shorthand identifying a third-party human?"
             ),
         }
-        q_meta.append({"key": "missed_identifier", "threshold": 0.60, "fail_below": False, "label": "missed_identifier"})
 
     scores: Dict[str, float] = {}
     if questions:
         answers = decider(context, questions, api_key, triage_model, title="Watchdog Process-B Verify")
-        for meta in q_meta:
-            qkey = meta["key"]
-            prob = round(extract_noul_prob(answers.get(qkey)), 4)
-            scores[qkey] = prob
-            if meta["fail_below"] and prob < meta["threshold"]:
-                failures.append(f"{meta['label']}(P={prob:.2f})")
-            elif not meta["fail_below"] and prob >= meta["threshold"]:
-                failures.append(f"{meta['label']}(P={prob:.2f})")
+        for qkey in questions:
+            scores[qkey] = round(extract_noul_prob(answers.get(qkey)), 4)
 
-    return {"passed": len(failures) == 0, "failures": failures, "scores": scores}
+    kept_identifiers: List[Dict[str, Any]] = []
+    for idx, ident, label in indexed_idents:
+        prob = scores.get(f"verify_ident_{idx}", 0.0)
+        if prob >= IDENT_ACCEPT:
+            kept_identifiers.append(ident)
+        elif prob < AUTO_DROP_THRESHOLD:
+            dropped.append(f"identifier:{label}(P={prob:.2f})")
+        else:
+            gray_failures.append(f"identifier:{label}(P={prob:.2f})")
+
+    if not indexed_idents and prob_trigger >= 0.65:
+        mprob = scores.get("missed_identifier", 0.0)
+        if mprob >= MISSED_IDENT_THRESHOLD:
+            hard_failures.append(f"missed_identifier(P={mprob:.2f})")
+    if indexed_idents and not kept_identifiers and not gray_failures and prob_trigger >= 0.70:
+        hard_failures.append("all_identifiers_dropped_high_trigger")
+
+    failures = [*gray_failures, *hard_failures]
+    return {
+        "passed": len(failures) == 0,
+        "failures": failures,
+        "dropped": dropped,
+        "kept_identifiers": kept_identifiers,
+        "scores": scores,
+    }
 
 
 def build_retry_state(
