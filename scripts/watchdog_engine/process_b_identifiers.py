@@ -4,7 +4,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
 from .escalations import queue_watchdog_escalation
@@ -19,7 +19,9 @@ from .schema import (
     normalize_label,
 )
 from .verification import (
+    BARE_PRONOUNS,
     build_retry_state,
+    extract_participant_norms,
     resolve_evidence_msg_id,
     verify_process_b_extraction,
 )
@@ -40,15 +42,17 @@ PROCESS_B_SCHEMA: Dict[str, Any] = {
     "properties": {
         "standalone_identifiers": {
             "type": "array",
+            "description": "Standalone labels, titles, professions, or demographic/relational shorthands used as identifiers for third-party humans (exclude chat participants and bare pronouns).",
             "items": {
                 "type": "object",
                 "properties": {
-                    "label": {"type": "string"},
+                    "label": {"type": "string", "description": "Exact identifier phrase used in dialogue (e.g. US guy, boss, szef, Indian guy, his mom)"},
                     "kind": {
                         "type": "string",
+                        "description": "Identifier category: descriptor, title, relational, or other",
                         "enum": ["descriptor", "title", "relational", "other"],
                     },
-                    "msg_id": {"type": "integer"},
+                    "msg_id": {"type": "integer", "description": "Integer message ID from [#ID] where the identifier is used (or 0 if unsure)"},
                 },
                 "required": ["label", "kind", "msg_id"],
                 "additionalProperties": False,
@@ -60,10 +64,15 @@ PROCESS_B_SCHEMA: Dict[str, Any] = {
 }
 
 
-def _parse_b_identifiers(res: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _parse_b_identifiers(res: Dict[str, Any], participant_norms: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
     extracted: List[Dict[str, Any]] = []
+    p_norms = participant_norms or set()
     for item in res.get("standalone_identifiers") or []:
         if isinstance(item, dict) and str(item.get("label") or "").strip():
+            label = str(item["label"]).strip()
+            lnorm = normalize_label(label)
+            if not lnorm or lnorm in BARE_PRONOUNS or lnorm in p_norms:
+                continue
             raw_kind = item.get("kind")
             kind_str = (
                 raw_kind.strip().lower()
@@ -71,7 +80,7 @@ def _parse_b_identifiers(res: Dict[str, Any]) -> List[Dict[str, Any]]:
                 else "descriptor"
             )
             extracted.append({
-                "label": str(item["label"]).strip(),
+                "label": label,
                 "kind": kind_str,
                 "msg_id": item.get("msg_id"),
             })
@@ -82,6 +91,7 @@ def _scan_single_thread_b(
     tid: str,
     context: str,
     thread_msgs: List[Dict[str, Any]],
+    participant_norms: Set[str],
     api_key: str,
     triage_model: str,
     extraction_model: str,
@@ -116,7 +126,7 @@ def _scan_single_thread_b(
         res1 = extractor(
             context, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
         )
-        extracted = _parse_b_identifiers(res1)
+        extracted = _parse_b_identifiers(res1, participant_norms)
         v1 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
         if v1["passed"]:
             extracted = v1["kept_identifiers"]
@@ -128,7 +138,7 @@ def _scan_single_thread_b(
             res2 = extractor(
                 retry_ctx, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
             )
-            extracted = _parse_b_identifiers(res2)
+            extracted = _parse_b_identifiers(res2, participant_norms)
             v2 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
             if v2["passed"]:
                 extracted = v2["kept_identifiers"]
@@ -185,11 +195,11 @@ def run_process_b_identifiers(
         ensure_watchdog_v2_tables(conn)
         cur = conn.cursor()
         cur.execute(
-            "SELECT thread_id FROM threads WHERE chat_id = ? "
+            "SELECT thread_id, participants FROM threads WHERE chat_id = ? "
             "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
             (chat_id,),
         )
-        all_tids = [r[0] for r in cur.fetchall()]
+        all_tids = cur.fetchall()
         done_tids = set()
         if not force:
             cur.execute(
@@ -198,8 +208,8 @@ def run_process_b_identifiers(
             )
             done_tids = {r[0] for r in cur.fetchall()}
         work_items = [
-            (tid, load_thread_with_chain_context(conn, tid), load_thread_messages(conn, chat_id, tid))
-            for tid in all_tids
+            (tid, load_thread_with_chain_context(conn, tid), load_thread_messages(conn, chat_id, tid), extract_participant_norms(str(parts or "")))
+            for tid, parts in all_tids
             if tid not in done_tids
         ]
         conn.close()
@@ -224,6 +234,7 @@ def run_process_b_identifiers(
                 tid,
                 ctx,
                 tmsgs,
+                p_norms,
                 api_key,
                 triage_model,
                 extraction_model,
@@ -232,7 +243,7 @@ def run_process_b_identifiers(
                 pause_on_escalation,
                 stop_event,
             ): tid
-            for tid, ctx, tmsgs in work_items
+            for tid, ctx, tmsgs, p_norms in work_items
         }
         for fut in as_completed(futs):
             out = fut.result()

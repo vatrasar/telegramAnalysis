@@ -4,7 +4,7 @@ import json
 import sqlite3
 import threading
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from query_engine.entities import ensure_entities_tables
 
@@ -22,57 +22,47 @@ from .schema import (
 )
 from .verification import (
     build_retry_state,
+    extract_participant_norms,
+    parse_process_a_extraction,
     resolve_evidence_msg_id,
     verify_process_a_extraction,
 )
 
 PROCESS_A_SYSTEM_PROMPT = (
-    "You are extracting third-party human individuals (NOT the two chat participants) from this thread.\n"
-    "Given the KNOWN PEOPLE SO FAR list and the [#msg_id] numbered thread dialogue:\n"
-    "1. In `new_people`: extract any genuinely NEW third-party human individuals NOT already in KNOWN PEOPLE SO FAR.\n"
-    "   - Provide their primary name or descriptive label (`name`), concise relational role (`role`), any "
-    "descriptive adjectives, titles, nationalities, locations, or professions explicitly used for them (`attributes`, e.g. ['US guy', 'from Oregon']), "
-    "and the exact integer message ID `msg_id` from `[#ID | ...]` where they are mentioned (or 0 if unsure).\n"
-    "   - STRICT EXCLUSIONS: Do NOT extract celebrities, politicians, fictional characters, medications, apps, companies, "
-    "or one-off anonymous transactional bystanders (waiter, courier, uber driver).\n"
-    "2. In `attribute_updates`: ONLY when an ALREADY-KNOWN person from KNOWN PEOPLE SO FAR is UNAMBIGUOUSLY "
-    "assigned a new adjective, title, nationality, profession, or location in this thread, list `target_name` (exact name from KNOWN PEOPLE SO FAR), "
-    "`new_attributes`, and the integer `msg_id` from `[#ID | ...]` (or 0 if unsure).\n"
+    "Extract every unique third-party human individual mentioned in THREAD DIALOGUE (NOT the two chat participants).\n"
+    "Return ONE consolidated entry per person in `mentioned_people` with:\n"
+    "- `name`: primary name or relational label (e.g. 'Szymon\\'s mom', 'Baran', 'third sister', 'US guy')\n"
+    "- `role`: concise relationship/role to the speakers\n"
+    "- `descriptors`: semicolon-separated adjectives, titles, nationality, profession, age, location, or traits explicitly stated about them (empty string '' if none)\n"
+    "- `msg_id`: integer message ID from `[#ID | ...]` where they or the trait are mentioned (or 0 if unsure)\n"
+    "STRICT EXCLUSIONS: Do NOT extract the two chat participants, bare pronouns (he/she/her), celebrities, politicians, fictional characters, "
+    "medications, apps, companies, or one-off anonymous transactional bystanders (waiter, courier, uber driver).\n"
     "Respond strictly matching the JSON schema."
 )
 
 PROCESS_A_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
-        "new_people": {
+        "mentioned_people": {
             "type": "array",
+            "description": "Unique third-party human individuals mentioned in THREAD DIALOGUE (one entry per distinct person; exclude the two chat participants).",
             "items": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string"},
-                    "role": {"type": "string"},
-                    "attributes": {"type": "array", "items": {"type": "string"}},
-                    "msg_id": {"type": "integer"},
+                    "name": {"type": "string", "description": "Person name or relational label (e.g. Szymon's mom, Baran, third sister, US guy)"},
+                    "role": {"type": "string", "description": "Concise relationship/role (e.g. Szymon's mother, friend, sibling)"},
+                    "descriptors": {
+                        "type": "string",
+                        "description": "Semicolon-separated adjectives, titles, nationality, profession, age, location, or traits explicitly stated about this person (or empty string if none)",
+                    },
+                    "msg_id": {"type": "integer", "description": "First integer message ID from [#ID] where this person or trait is mentioned (or 0 if unsure)"},
                 },
-                "required": ["name", "role", "attributes", "msg_id"],
-                "additionalProperties": False,
-            },
-        },
-        "attribute_updates": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "target_name": {"type": "string"},
-                    "new_attributes": {"type": "array", "items": {"type": "string"}},
-                    "msg_id": {"type": "integer"},
-                },
-                "required": ["target_name", "new_attributes", "msg_id"],
+                "required": ["name", "role", "descriptors", "msg_id"],
                 "additionalProperties": False,
             },
         },
     },
-    "required": ["new_people", "attribute_updates"],
+    "required": ["mentioned_people"],
     "additionalProperties": False,
 }
 
@@ -236,8 +226,19 @@ def run_process_a_chronological(
         ensure_watchdog_v2_tables(conn)
         known = _load_initial_known_people(conn, chat_id)
         cur = conn.cursor()
+        extra_part_norms: Set[str] = set()
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
+        if cur.fetchone()[0] > 0:
+            cur.execute("PRAGMA table_info(chat_entities);")
+            ce_cols = {c[1] for c in cur.fetchall()}
+            if "social_circle" in ce_cols:
+                for (pn,) in cur.execute(
+                    "SELECT name_or_alias FROM chat_entities WHERE chat_id = ? AND social_circle = 'participant';",
+                    (chat_id,),
+                ).fetchall():
+                    extra_part_norms |= extract_participant_norms(str(pn or ""))
         cur.execute(
-            "SELECT thread_id, anchor_message_id FROM threads WHERE chat_id = ? "
+            "SELECT thread_id, anchor_message_id, participants FROM threads WHERE chat_id = ? "
             "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
             (chat_id,),
         )
@@ -250,12 +251,13 @@ def run_process_a_chronological(
             )
             done_tids = {r[0] for r in cur.fetchall()}
         thread_contexts: List[Dict[str, Any]] = []
-        for tid, anchor_id in all_threads:
+        for tid, anchor_id, participants in all_threads:
             if tid in done_tids:
                 continue
             thread_contexts.append({
                 "thread_id": tid,
                 "anchor_id": anchor_id,
+                "participant_norms": extract_participant_norms(str(participants or "")) | extra_part_norms,
                 "context": load_thread_with_chain_context(conn, tid),
                 "messages": load_thread_messages(conn, chat_id, tid),
             })
@@ -309,10 +311,9 @@ def run_process_a_chronological(
         if p_new >= 0.50 or p_attr >= 0.65:
             extracted_calls += 1
             res1 = extractor(
-                state, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
+                item["context"], PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
             )
-            parsed_new = [p for p in (res1.get("new_people") or []) if isinstance(p, dict) and p.get("name")]
-            parsed_upd = [u for u in (res1.get("attribute_updates") or []) if isinstance(u, dict) and u.get("target_name")]
+            parsed_new, parsed_upd = parse_process_a_extraction(res1, known, item["participant_norms"])
             v1 = verify_process_a_extraction(
                 state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
             )
@@ -325,12 +326,11 @@ def run_process_a_chronological(
             else:
                 retries_triggered += 1
                 extracted_calls += 1
-                retry_state = build_retry_state(state, res1, [*v1["failures"], *v1["dropped"]])
+                retry_ctx = build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
                 res2 = extractor(
-                    retry_state, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
+                    retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
                 )
-                parsed_new = [p for p in (res2.get("new_people") or []) if isinstance(p, dict) and p.get("name")]
-                parsed_upd = [u for u in (res2.get("attribute_updates") or []) if isinstance(u, dict) and u.get("target_name")]
+                parsed_new, parsed_upd = parse_process_a_extraction(res2, known, item["participant_norms"])
                 v2 = verify_process_a_extraction(
                     state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
                 )
