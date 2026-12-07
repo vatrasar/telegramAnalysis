@@ -2,12 +2,19 @@
 
 import json
 import re
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .clients import extract_noul_prob
 from .schema import normalize_label
 
 _TOKEN_RE = re.compile(r"[0-9a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]{3,}")
+
+BARE_PRONOUNS: Set[str] = {
+    "he", "she", "him", "her", "his", "they", "them", "their", "it",
+    "i", "me", "my", "you", "your", "we", "us", "our",
+    "on", "ona", "ono", "oni", "one", "go", "jego", "jej", "ich", "ja", "ty", "wy",
+}
+_EMPTY_DESC_TOKENS: Set[str] = {"none", "n/a", "na", "null", "nil", "-", "unspecified", "unknown", ""}
 
 PERSON_ACCEPT = 0.50
 NEW_ATTR_ACCEPT = 0.50
@@ -17,6 +24,137 @@ AUTO_DROP_THRESHOLD = 0.35
 MISSED_PERSON_THRESHOLD = 0.60
 MISSED_ATTR_THRESHOLD = 0.60
 MISSED_IDENT_THRESHOLD = 0.70
+
+
+def split_flat_descriptors(raw: Any) -> List[str]:
+    """Split semicolon/newline-separated descriptors or flatten list items, dropping empty tokens."""
+    if raw is None:
+        return []
+    parts: List[str] = []
+    if isinstance(raw, list):
+        for item in raw:
+            parts.extend(re.split(r"[;\n]+", str(item or "")))
+    else:
+        parts.extend(re.split(r"[;\n]+", str(raw)))
+    out: List[str] = []
+    seen: Set[str] = set()
+    for p in parts:
+        cleaned = p.strip()
+        low = cleaned.lower()
+        if not cleaned or low in _EMPTY_DESC_TOKENS or low in seen:
+            continue
+        seen.add(low)
+        out.append(cleaned)
+    return out
+
+
+def extract_participant_norms(participants_csv: str) -> Set[str]:
+    """Return normalized full participant names and exact first-name tokens (len >= 3)."""
+    norms: Set[str] = set()
+    for raw in str(participants_csv or "").split(","):
+        nk = normalize_label(raw)
+        if not nk:
+            continue
+        norms.add(nk)
+        tokens = nk.split()
+        if len(tokens) > 1 and len(tokens[0]) >= 3:
+            norms.add(tokens[0])
+    return norms
+
+
+def is_chat_participant(name: str, role: str, participant_norms: Set[str]) -> bool:
+    """Return True if name/role refers to a primary chat participant or bare pronoun."""
+    nk = normalize_label(name)
+    if not nk or nk in participant_norms or nk in BARE_PRONOUNS:
+        return True
+    rlow = str(role or "").lower()
+    return any(tok in rlow for tok in ("chat participant", "primary interlocutor", "chat subject"))
+
+
+def parse_process_a_extraction(
+    res: Dict[str, Any],
+    known: Dict[str, Dict[str, Any]],
+    participant_norms: Set[str],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Parse pure-extraction `mentioned_people` (or legacy `new_people`/`attribute_updates`) and diff vs known."""
+    if isinstance(res.get("mentioned_people"), list):
+        consolidated: Dict[str, Dict[str, Any]] = {}
+        order: List[str] = []
+        for item in res["mentioned_people"]:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            role = str(item.get("role") or "").strip()
+            if not name or is_chat_participant(name, role, participant_norms):
+                continue
+            nk = normalize_label(name)
+            if not nk:
+                continue
+            raw_desc = item.get("descriptors") if "descriptors" in item else item.get("attributes")
+            descs = split_flat_descriptors(raw_desc)
+            try:
+                mid = int(item.get("msg_id") or 0)
+            except (TypeError, ValueError):
+                mid = 0
+            if nk not in consolidated:
+                consolidated[nk] = {"name": name, "role": role, "attributes": descs, "msg_id": mid}
+                order.append(nk)
+            else:
+                ent = consolidated[nk]
+                if len(role) > len(ent["role"]):
+                    ent["role"] = role
+                if ent["msg_id"] <= 0 and mid > 0:
+                    ent["msg_id"] = mid
+                existing_low = {a.lower() for a in ent["attributes"]}
+                for d in descs:
+                    if d.lower() not in existing_low:
+                        existing_low.add(d.lower())
+                        ent["attributes"].append(d)
+
+        parsed_new: List[Dict[str, Any]] = []
+        parsed_upd: List[Dict[str, Any]] = []
+        for nk in order:
+            ent = consolidated[nk]
+            if nk in known:
+                known_attrs = {normalize_label(a) for a in (known[nk].get("attributes") or [])}
+                new_descs = [d for d in ent["attributes"] if normalize_label(d) not in known_attrs]
+                if new_descs:
+                    parsed_upd.append({
+                        "target_name": known[nk]["name"],
+                        "new_attributes": new_descs,
+                        "msg_id": ent["msg_id"],
+                    })
+            else:
+                parsed_new.append(ent)
+        return parsed_new, parsed_upd
+
+    # Backward-compatible fallback for legacy `new_people` / `attribute_updates`
+    parsed_new = []
+    for p in res.get("new_people") or []:
+        if not isinstance(p, dict) or not p.get("name"):
+            continue
+        pname = str(p["name"]).strip()
+        prole = str(p.get("role") or "").strip()
+        if is_chat_participant(pname, prole, participant_norms):
+            continue
+        raw_desc = p.get("attributes") if "attributes" in p else p.get("descriptors")
+        parsed_new.append({
+            "name": pname,
+            "role": prole,
+            "attributes": split_flat_descriptors(raw_desc),
+            "msg_id": p.get("msg_id") or 0,
+        })
+    parsed_upd = []
+    for u in res.get("attribute_updates") or []:
+        if not isinstance(u, dict) or not u.get("target_name"):
+            continue
+        raw_desc = u.get("new_attributes") if "new_attributes" in u else u.get("descriptors")
+        parsed_upd.append({
+            "target_name": str(u["target_name"]).strip(),
+            "new_attributes": split_flat_descriptors(raw_desc),
+            "msg_id": u.get("msg_id") or 0,
+        })
+    return parsed_new, parsed_upd
 
 
 def resolve_evidence_msg_id(
@@ -290,9 +428,8 @@ def build_retry_state(
         f"System-1 verification rejected Attempt 1 for: {', '.join(failure_reasons)}.\n"
         f"Attempt 1 JSON was: {json.dumps(attempt1_output, ensure_ascii=False)[:1200]}\n"
         "Strict rules for Attempt 2:\n"
-        "- Extract ONLY items explicitly grounded in the [#msg_id] lines of THREAD DIALOGUE.\n"
-        "- Drop any hallucinated person, attribute, or passive adjective.\n"
-        "- For attribute_updates, `target_name` MUST match an exact name in KNOWN PEOPLE SO FAR.\n"
-        "- Provide exact integer `msg_id` from `[#ID | ...]` (or 0 if uncertain)."
+        "- Extract ONLY third-party human individuals explicitly grounded in [#msg_id] lines of THREAD DIALOGUE.\n"
+        "- Exclude chat participants, bare pronouns (he/she/her), celebrities, or hallucinated traits.\n"
+        "- Provide semicolon-separated `descriptors` (empty string if none) and exact integer `msg_id` (or 0 if uncertain)."
     )
     return f"{base_state}\n\n{feedback}"
