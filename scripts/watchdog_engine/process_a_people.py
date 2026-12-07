@@ -9,26 +9,35 @@ from typing import Any, Callable, Dict, List, Optional
 from query_engine.entities import ensure_entities_tables
 
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
+from .escalations import queue_watchdog_escalation
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
     load_json_list,
+    load_thread_messages,
     load_thread_with_chain_context,
     log_progress,
     merge_unique_str_list,
     normalize_label,
 )
+from .verification import (
+    build_retry_state,
+    resolve_evidence_msg_id,
+    verify_process_a_extraction,
+)
 
 PROCESS_A_SYSTEM_PROMPT = (
     "You are extracting third-party human individuals (NOT the two chat participants) from this thread.\n"
-    "Given the KNOWN PEOPLE SO FAR list and the thread dialogue:\n"
+    "Given the KNOWN PEOPLE SO FAR list and the [#msg_id] numbered thread dialogue:\n"
     "1. In `new_people`: extract any genuinely NEW third-party human individuals NOT already in KNOWN PEOPLE SO FAR.\n"
-    "   - Provide their primary name or descriptive label (`name`), concise relational role (`role`), and any "
-    "descriptive adjectives, titles, nationalities, locations, or professions explicitly used for them (`attributes`, e.g. ['US guy', 'from Oregon']).\n"
+    "   - Provide their primary name or descriptive label (`name`), concise relational role (`role`), any "
+    "descriptive adjectives, titles, nationalities, locations, or professions explicitly used for them (`attributes`, e.g. ['US guy', 'from Oregon']), "
+    "and the exact integer message ID `msg_id` from `[#ID | ...]` where they are mentioned (or 0 if unsure).\n"
     "   - STRICT EXCLUSIONS: Do NOT extract celebrities, politicians, fictional characters, medications, apps, companies, "
     "or one-off anonymous transactional bystanders (waiter, courier, uber driver).\n"
     "2. In `attribute_updates`: ONLY when an ALREADY-KNOWN person from KNOWN PEOPLE SO FAR is UNAMBIGUOUSLY "
-    "assigned a new adjective, title, nationality, profession, or location in this thread, list `target_name` (exact name from KNOWN PEOPLE SO FAR) and `new_attributes`.\n"
+    "assigned a new adjective, title, nationality, profession, or location in this thread, list `target_name` (exact name from KNOWN PEOPLE SO FAR), "
+    "`new_attributes`, and the integer `msg_id` from `[#ID | ...]` (or 0 if unsure).\n"
     "Respond strictly matching the JSON schema."
 )
 
@@ -43,8 +52,9 @@ PROCESS_A_SCHEMA: Dict[str, Any] = {
                     "name": {"type": "string"},
                     "role": {"type": "string"},
                     "attributes": {"type": "array", "items": {"type": "string"}},
+                    "msg_id": {"type": "integer"},
                 },
-                "required": ["name", "role", "attributes"],
+                "required": ["name", "role", "attributes", "msg_id"],
                 "additionalProperties": False,
             },
         },
@@ -55,8 +65,9 @@ PROCESS_A_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "target_name": {"type": "string"},
                     "new_attributes": {"type": "array", "items": {"type": "string"}},
+                    "msg_id": {"type": "integer"},
                 },
-                "required": ["target_name", "new_attributes"],
+                "required": ["target_name", "new_attributes", "msg_id"],
                 "additionalProperties": False,
             },
         },
@@ -178,6 +189,30 @@ def _upsert_person(
         )
 
 
+def _record_attr_evidence(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    person_nk: str,
+    attr: str,
+    thread_id: str,
+    msg_id: Optional[int],
+    now_iso: str,
+) -> None:
+    anorm = normalize_label(attr)
+    if not person_nk or not anorm:
+        return
+    conn.execute(
+        "INSERT INTO watchdog_attribute_evidence "
+        "(chat_id, person_norm_key, attribute_text, attribute_norm, thread_id, msg_id, "
+        "source_stage, audit_status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'process_a', 'pending', ?, ?) "
+        "ON CONFLICT(chat_id, person_norm_key, attribute_norm, thread_id) DO UPDATE SET "
+        "msg_id = COALESCE(excluded.msg_id, watchdog_attribute_evidence.msg_id), "
+        "updated_at = excluded.updated_at;",
+        (chat_id, person_nk, attr.strip(), anorm, thread_id, msg_id, now_iso, now_iso),
+    )
+
+
 def run_process_a_chronological(
     db_path: str,
     chat_id: str,
@@ -185,11 +220,13 @@ def run_process_a_chronological(
     triage_model: str,
     extraction_model: str,
     force: bool = False,
+    pause_on_escalation: bool = False,
+    stop_event: Optional[threading.Event] = None,
     db_lock: Optional[threading.Lock] = None,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Run chronological Process A across 100% of threads, building extracted people & attributes."""
+    """Run chronological Process A across 100% of threads with System-1 verification & escalation."""
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     lock = db_lock or threading.Lock()
@@ -220,6 +257,7 @@ def run_process_a_chronological(
                 "thread_id": tid,
                 "anchor_id": anchor_id,
                 "context": load_thread_with_chain_context(conn, tid),
+                "messages": load_thread_messages(conn, chat_id, tid),
             })
         conn.close()
 
@@ -227,11 +265,18 @@ def run_process_a_chronological(
     extracted_calls = 0
     new_people_count = 0
     attr_updates_count = 0
+    retries_triggered = 0
+    escalations_queued = 0
+    paused_for_escalation = False
     total_todo = len(thread_contexts)
     log_progress(f"[Watchdog A] Starting chronological scan: {total_todo} thread(s) to scan ({len(done_tids)} cached)...")
 
     for idx, item in enumerate(thread_contexts, 1):
+        if stop_event is not None and stop_event.is_set():
+            paused_for_escalation = True
+            break
         tid = item["thread_id"]
+        tmsgs = item["messages"]
         known_block = _format_known_people_block(known)
         state = f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
         questions = {
@@ -258,18 +303,60 @@ def run_process_a_chronological(
         now_iso = datetime.now(timezone.utc).isoformat()
         parsed_new: List[Dict[str, Any]] = []
         parsed_upd: List[Dict[str, Any]] = []
+        escalated_this_thread = False
+
         if p_new >= 0.50 or p_attr >= 0.65:
             extracted_calls += 1
-            res = extractor(
-                state,
-                PROCESS_A_SYSTEM_PROMPT,
-                PROCESS_A_SCHEMA,
-                "watchdog_process_a_people",
-                api_key,
-                extraction_model,
+            res1 = extractor(
+                state, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
             )
-            parsed_new = [p for p in (res.get("new_people") or []) if isinstance(p, dict) and p.get("name")]
-            parsed_upd = [u for u in (res.get("attribute_updates") or []) if isinstance(u, dict) and u.get("target_name")]
+            parsed_new = [p for p in (res1.get("new_people") or []) if isinstance(p, dict) and p.get("name")]
+            parsed_upd = [u for u in (res1.get("attribute_updates") or []) if isinstance(u, dict) and u.get("target_name")]
+            v1 = verify_process_a_extraction(
+                state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+            )
+            if not v1["passed"]:
+                retries_triggered += 1
+                extracted_calls += 1
+                retry_state = build_retry_state(state, res1, v1["failures"])
+                res2 = extractor(
+                    retry_state, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
+                )
+                parsed_new = [p for p in (res2.get("new_people") or []) if isinstance(p, dict) and p.get("name")]
+                parsed_upd = [u for u in (res2.get("attribute_updates") or []) if isinstance(u, dict) and u.get("target_name")]
+                v2 = verify_process_a_extraction(
+                    state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+                )
+                if not v2["passed"]:
+                    escalated_this_thread = True
+                    escalations_queued += 1
+                    with lock:
+                        wconn = connect_wal(db_path)
+                        esc_id = queue_watchdog_escalation(
+                            wconn,
+                            chat_id,
+                            "A",
+                            tid,
+                            {"has_new_person": round(p_new, 4), "has_new_attribute_for_known": round(p_attr, 4)},
+                            known_block,
+                            res1,
+                            res2,
+                            v2["failures"],
+                        )
+                        wconn.commit()
+                        wconn.close()
+                    log_progress(
+                        f"[Watchdog A {idx}/{total_todo}] ESCALATION #{esc_id} queued on {tid}: {v2['failures']}"
+                    )
+                    if pause_on_escalation:
+                        paused_for_escalation = True
+                        if stop_event is not None:
+                            stop_event.set()
+                        break
+
+        if escalated_this_thread:
+            scanned += 1
+            continue
 
         with lock:
             wconn = connect_wal(db_path)
@@ -280,7 +367,11 @@ def run_process_a_chronological(
                 nk = normalize_label(pname)
                 if not nk:
                     continue
-                _upsert_person(wconn, chat_id, pname, prole, pattrs, tid, item["anchor_id"], now_iso)
+                pmid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=item["anchor_id"])
+                _upsert_person(wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso)
+                for attr in pattrs:
+                    amid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [attr, pname], fallback_msg_id=pmid)
+                    _record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso)
                 if nk not in known:
                     known[nk] = {"name": pname, "role": prole, "attributes": pattrs, "desc": ""}
                     new_people_count += 1
@@ -291,12 +382,14 @@ def run_process_a_chronological(
                 tname = str(u.get("target_name") or "").strip()
                 nattrs = [str(a).strip() for a in (u.get("new_attributes") or []) if str(a).strip()]
                 nk = normalize_label(tname)
-                if not nk or not nattrs:
+                if not nk or not nattrs or nk not in known:
                     continue
-                if nk in known:
-                    known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
-                    attr_updates_count += 1
-                _upsert_person(wconn, chat_id, tname, "", nattrs, tid, item["anchor_id"], now_iso)
+                known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
+                attr_updates_count += 1
+                _upsert_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, item["anchor_id"], now_iso)
+                for attr in nattrs:
+                    amid = resolve_evidence_msg_id(tmsgs, u.get("msg_id"), [attr, tname], fallback_msg_id=item["anchor_id"])
+                    _record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso)
 
             wconn.execute(
                 "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
@@ -322,13 +415,17 @@ def run_process_a_chronological(
             )
 
     log_progress(
-        f"[Watchdog A] Done: scanned={scanned}, extract_calls={extracted_calls}, "
-        f"new_people={new_people_count}, attr_updates={attr_updates_count}, known_total={len(known)}"
+        f"[Watchdog A] {'Paused for escalation' if paused_for_escalation else 'Done'}: "
+        f"scanned={scanned}, extract_calls={extracted_calls}, retries={retries_triggered}, "
+        f"escalations={escalations_queued}, new_people={new_people_count}, attr_updates={attr_updates_count}, known_total={len(known)}"
     )
     return {
         "threads_scanned": scanned,
         "threads_skipped_cached": len(done_tids),
         "extraction_calls": extracted_calls,
+        "retries_triggered": retries_triggered,
+        "escalations_queued": escalations_queued,
+        "paused_for_escalation": paused_for_escalation,
         "new_people_discovered": new_people_count,
         "attribute_updates": attr_updates_count,
         "known_people_total": len(known),

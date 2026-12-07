@@ -55,6 +55,10 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         updated_at TEXT NOT NULL
     );
     """)
+    cur.execute("PRAGMA table_info(watchdog_extracted_people);")
+    wp_cols = {col[1] for col in cur.fetchall()}
+    if "audit_status" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN audit_status TEXT NOT NULL DEFAULT 'pending';")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_watchdog_people_chat_norm "
         "ON watchdog_extracted_people(chat_id, norm_key);"
@@ -68,6 +72,7 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         thread_ids_json TEXT DEFAULT '[]',
         raw_variants_json TEXT DEFAULT '[]',
         mention_count INTEGER NOT NULL DEFAULT 0,
+        audit_status TEXT NOT NULL DEFAULT 'pending',
         updated_at TEXT NOT NULL,
         PRIMARY KEY (chat_id, identifier_norm)
     );
@@ -76,6 +81,69 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
     wi_cols = {col[1] for col in cur.fetchall()}
     if "raw_variants_json" not in wi_cols:
         cur.execute("ALTER TABLE watchdog_identifiers ADD COLUMN raw_variants_json TEXT DEFAULT '[]';")
+    if "audit_status" not in wi_cols:
+        cur.execute("ALTER TABLE watchdog_identifiers ADD COLUMN audit_status TEXT NOT NULL DEFAULT 'pending';")
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_attribute_evidence (
+        evidence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        person_norm_key TEXT NOT NULL,
+        attribute_text TEXT NOT NULL,
+        attribute_norm TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        msg_id INTEGER,
+        source_stage TEXT NOT NULL DEFAULT 'process_a',
+        audit_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(chat_id, person_norm_key, attribute_norm, thread_id)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_watchdog_attr_ev_chat_status "
+        "ON watchdog_attribute_evidence(chat_id, audit_status);"
+    )
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_identifier_evidence (
+        evidence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        identifier_norm TEXT NOT NULL,
+        display_label TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        msg_id INTEGER,
+        source_stage TEXT NOT NULL DEFAULT 'process_b',
+        audit_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(chat_id, identifier_norm, thread_id)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_watchdog_ident_ev_chat_status "
+        "ON watchdog_identifier_evidence(chat_id, audit_status);"
+    )
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_escalations (
+        escalation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        process_type TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        trigger_scores_json TEXT DEFAULT '{}',
+        known_people_snapshot TEXT DEFAULT '',
+        attempt1_json TEXT DEFAULT '{}',
+        attempt2_json DEFAULT '{}',
+        failure_reasons_json TEXT DEFAULT '[]',
+        resolution_notes TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        UNIQUE(chat_id, process_type, thread_id)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_watchdog_escalations_chat_status "
+        "ON watchdog_escalations(chat_id, status);"
+    )
     cur.execute("""
     CREATE TABLE IF NOT EXISTS thread_identifier_resolutions (
         resolution_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,21 +225,49 @@ def merge_unique_str_list(existing: List[str], additions: List[str]) -> List[str
     return out
 
 
+def load_thread_messages(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    thread_id: str,
+) -> List[Dict[str, Any]]:
+    """Load ordered messages (id, date, sender, text) for a thread."""
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='messages';")
+    if cur.fetchone()[0] == 0:
+        return []
+    cur.execute(
+        "SELECT id, date, sender, text FROM messages "
+        "WHERE chat_id = ? AND thread_id = ? "
+        "ORDER BY timestamp ASC, id ASC;",
+        (chat_id, thread_id),
+    )
+    return [
+        {
+            "id": int(mid),
+            "date": str(dt or ""),
+            "sender": str(snd or ""),
+            "text": str(txt or ""),
+        }
+        for mid, dt, snd, txt in cur.fetchall()
+    ]
+
+
 def load_thread_with_chain_context(
     conn: sqlite3.Connection,
     thread_id: str,
     max_dialogue_chars: int = 16000,
 ) -> str:
-    """Load dialogue_text plus multi-part chain summary context when thread is partitioned."""
+    """Load [#msg_id] numbered dialogue_text plus multi-part chain summary context."""
     cur = conn.cursor()
     cur.execute(
-        "SELECT start_date, participants, dialogue_text FROM threads WHERE thread_id = ? LIMIT 1;",
+        "SELECT chat_id, anchor_message_id, start_date, participants, dialogue_text "
+        "FROM threads WHERE thread_id = ? LIMIT 1;",
         (thread_id,),
     )
     row = cur.fetchone()
     if not row:
         return ""
-    start_date, participants, dialogue_text = row
+    chat_id, anchor_id, start_date, participants, dialogue_text = row
     chain_ctx = get_chain_context(conn, thread_id)
     parts: List[str] = [
         f"THREAD_ID: {thread_id}",
@@ -191,5 +287,23 @@ def load_thread_with_chain_context(
                 f"MULTI-PART CHAIN CONTEXT (Part {part_idx}/{part_count} — background only, NOT verbatim evidence):\n"
                 f"{str(summary).strip()[:3000]}"
             )
-    parts.append(f"THREAD DIALOGUE:\n{str(dialogue_text or '')[:max_dialogue_chars]}")
+    msgs = load_thread_messages(conn, str(chat_id or ""), thread_id)
+    if msgs:
+        lines: List[str] = []
+        msg_ids = {m["id"] for m in msgs}
+        if anchor_id and int(anchor_id) not in msg_ids:
+            cur.execute(
+                "SELECT id, date, sender, text FROM messages WHERE chat_id = ? AND id = ? LIMIT 1;",
+                (chat_id, int(anchor_id)),
+            )
+            arow = cur.fetchone()
+            if arow:
+                lines.append(f"[Anchor #{arow[0]} | {str(arow[1] or '')[:16]}] {arow[2]}: {arow[3]}")
+                lines.append("----------------------------------------")
+        for m in msgs:
+            lines.append(f"[#{m['id']} | {m['date'][:16]}] {m['sender']}: {m['text']}")
+        rendered_dialogue = "\n".join(lines)
+    else:
+        rendered_dialogue = str(dialogue_text or "")
+    parts.append(f"THREAD DIALOGUE:\n{rendered_dialogue[:max_dialogue_chars]}")
     return "\n\n".join(parts)

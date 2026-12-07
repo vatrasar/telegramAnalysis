@@ -423,7 +423,17 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                 )
                 overall_failed = True
 
-        # 1c. Check pending duplicate entity flags (Stages 2C / 3A / 4 / 5)
+        # 1c. Check pending Watchdog v2 System-2 escalations
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='watchdog_escalations';")
+        if cur.fetchone()[0] > 0:
+            cur.execute("SELECT COUNT(*) FROM watchdog_escalations WHERE chat_id = ? AND status = 'pending';", (cid,))
+            pending_esc_cnt = cur.fetchone()[0]
+            if pending_esc_cnt > 0:
+                print(f"[!] GATE BLOCKED: {pending_esc_cnt} Watchdog v2 escalation(s) await System-2 resolution!")
+                print("    ACTION: Inspect '--pending-watchdog-escalations' and resolve via '--resolve-watchdog-escalation <ID>'.")
+                overall_failed = True
+
+        # 1d. Check pending duplicate entity flags (Stages 2C / 3A / 4 / 5)
         cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='entity_duplicate_flags';")
         if cur.fetchone()[0] > 0:
             cur.execute("SELECT COUNT(*) FROM entity_duplicate_flags WHERE chat_id = ? AND status = 'pending';", (cid,))

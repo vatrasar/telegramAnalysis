@@ -70,6 +70,7 @@ if not 0 <= START_STAGE <= 6:
     raise ValueError(f"Invalid start_stage '{START_STAGE}'. Expected 0..6.")
 STAGE2_SUBSTAGES = (
     "2a_watchdog",
+    "2a_audit",
     "2a_reconcile",
     "2b_dyad",
     "2c_disambiguate",
@@ -161,6 +162,27 @@ STAGE2_RECONCILER_SCHEMA = {
         "notes": STR,
     },
     "required": ["approved", "merged", "rejected"],
+}
+
+WATCHDOG_SUPERVISOR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": STR,
+        "escalations_resolved": INT,
+        "notes": STR,
+    },
+    "required": ["status", "escalations_resolved"],
+}
+
+WATCHDOG_AUDITOR_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "audited_batches": INT,
+        "dropped_total": INT,
+        "reassigned_total": INT,
+        "notes": STR,
+    },
+    "required": ["audited_batches", "dropped_total", "reassigned_total"],
 }
 
 STAGE5_RECONCILER_SCHEMA = {
@@ -502,6 +524,7 @@ def plan_stage2_resume(
         *,
         skip_stage2: bool = False,
         run_2a_watchdog: bool = False,
+        run_2a_audit: bool = False,
         run_2a_reconcile: bool = False,
         run_2b_dyad: bool = False,
         run_2c_disambiguate: bool = False,
@@ -511,6 +534,7 @@ def plan_stage2_resume(
         return {
             "skip_stage2": skip_stage2,
             "run_2a_watchdog": run_2a_watchdog,
+            "run_2a_audit": run_2a_audit,
             "run_2a_reconcile": run_2a_reconcile,
             "run_2b_dyad": run_2b_dyad,
             "run_2c_disambiguate": run_2c_disambiguate,
@@ -524,6 +548,7 @@ def plan_stage2_resume(
     if not resume:
         return _res(
             run_2a_watchdog=True,
+            run_2a_audit=True,
             run_2a_reconcile=True,
             run_2b_dyad=True,
             run_2c_disambiguate=True,
@@ -549,6 +574,14 @@ def plan_stage2_resume(
         and (explicit == "2a_watchdog" or not wd_done)
     )
 
+    audit_done = (checkpoints.get("2a_audit") == "done") or (
+        checkpoints.get("2a_audit", "") == "" and (staging_total > 0 or entities_cnt > 0)
+    )
+    run_2a_audit = (
+        substage_at_or_after(explicit, "2a_audit", STAGE2_SUBSTAGES)
+        and (explicit == "2a_audit" or not audit_done)
+    )
+
     rec_done = (checkpoints.get("2a_reconcile") == "done" and staging_pending == 0) or (
         checkpoints.get("2a_reconcile", "") == "" and entities_cnt > 0 and staging_pending == 0
     )
@@ -572,6 +605,7 @@ def plan_stage2_resume(
         name
         for name, flag in (
             ("2a_watchdog", run_2a_watchdog),
+            ("2a_audit", run_2a_audit),
             ("2a_reconcile", run_2a_reconcile),
             ("2b_dyad", run_2b_dyad),
             ("2c_disambiguate", run_2c_disambiguate),
@@ -582,6 +616,7 @@ def plan_stage2_resume(
     return _res(
         skip_stage2=False,
         run_2a_watchdog=run_2a_watchdog,
+        run_2a_audit=run_2a_audit,
         run_2a_reconcile=run_2a_reconcile,
         run_2b_dyad=run_2b_dyad,
         run_2c_disambiguate=run_2c_disambiguate,
@@ -869,18 +904,57 @@ if MODE != "atena":
             log(f"▸ Stage 2 resume plan: {s2_plan['reason']}")
 
         if s2_plan["run_2a_watchdog"]:
-            log("▸ Running Watchdog v2 (Process A chronological + Process B parallel + normalization + staging)...")
-            wd_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--run-entity-watchdog", "--json"])
-            try:
-                wd_obj = json.loads(wd_res.stdout[wd_res.stdout.index("{"):])
-                pa, pb, st = wd_obj["process_a"], wd_obj["process_b"], wd_obj["staging"]
+            log("▸ Launching `watchdog-supervisor` (Process A+B + System-1 verify/retry + pause-on-escalation)...")
+            sup_res = await tracked_agent(
+                "stage2",
+                f"Supervise Watchdog v2 for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+                f"1. Run `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
+                "2. Whenever it outputs `STATUS: ESCALATION_REQUIRED`, inspect ONLY the isolated thread dialogue + multi-part chain summary printed, "
+                "commit your decision directly to SQLite via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` (or `--no-findings`), "
+                "and immediately resume `--run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
+                "3. Never search other threads and never return extracted items in your final JSON receipt. Return receipt once READY_FOR_AUDIT.",
+                WATCHDOG_SUPERVISOR_SCHEMA,
+                role=f"Watchdog Supervisor ({CHAT_ID})",
+                type_name="watchdog-supervisor",
+            )
+            rem_esc = db_count("watchdog_escalations", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
+            if rem_esc > 0:
+                raise RuntimeError(f"Watchdog Supervisor exited with {rem_esc} unresolved escalation(s) in watchdog_escalations.")
+            log(f"▸ Watchdog v2 scan complete (escalations resolved: {sup_res.get('escalations_resolved', 0)})")
+            save_checkpoint(CHAT_ID, "", "2a_watchdog")
+
+        if s2_plan["run_2a_audit"]:
+            pend_audit = (
+                db_count("watchdog_extracted_people", "chat_id = ? AND status = 'raw' AND COALESCE(audit_status, 'pending') = 'pending'", (CHAT_ID,))
+                + db_count("watchdog_attribute_evidence", "chat_id = ? AND audit_status = 'pending'", (CHAT_ID,))
+                + db_count("watchdog_identifiers", "chat_id = ? AND COALESCE(audit_status, 'pending') = 'pending'", (CHAT_ID,))
+            )
+            if pend_audit > 0:
+                log(f"▸ Running single `watchdog-auditor` over paginated snippets ({pend_audit} pending item(s))...")
+                aud_res = await tracked_agent(
+                    "stage2",
+                    f"Audit Watchdog v2 extractions for hallucinations in chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+                    f"1. Loop `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --watchdog-audit-batch` -> inspect snippets & summaries "
+                    "(escalating to `-t <thread_id>` ONLY when ambiguous) -> commit via `--apply-watchdog-audit '<JSON>'` until `remaining_pending_groups == 0`.\n"
+                    "2. Stay concise; return compact JSON receipt (`audited_batches`, `dropped_total`, `reassigned_total`, `notes`).",
+                    WATCHDOG_AUDITOR_SCHEMA,
+                    role=f"Watchdog Auditor ({CHAT_ID})",
+                    type_name="watchdog-auditor",
+                )
                 log(
-                    f"▸ Watchdog v2 done: Process A +{pa['new_people_discovered']} people / +{pa['attribute_updates']} attrs · "
-                    f"Process B {pb['identifiers_touched']} identifier(s) · staged {st['staged_for_reconciler']} (filtered {st['filtered_noise']} noise)"
+                    f"🧹 Watchdog Auditor: {aud_res.get('audited_batches', 0)} batch(es) · "
+                    f"dropped={aud_res.get('dropped_total', 0)} · reassigned={aud_res.get('reassigned_total', 0)}"
+                )
+            st_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--finalize-watchdog-staging", "--json"])
+            try:
+                st_obj = json.loads(st_res.stdout[st_res.stdout.index("{"):]).get("staging", {})
+                log(
+                    f"▸ Watchdog staging finalized: staged={st_obj.get('staged_for_reconciler', 0)} "
+                    f"(filtered {st_obj.get('filtered_noise', 0)} noise)"
                 )
             except (ValueError, KeyError):
                 pass
-            save_checkpoint(CHAT_ID, "", "2a_watchdog")
+            save_checkpoint(CHAT_ID, "", "2a_audit")
 
         if s2_plan["run_2a_reconcile"]:
             rec_stage2 = await run_stage2_canonicalization("stage2")

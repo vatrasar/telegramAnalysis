@@ -295,7 +295,8 @@ def run_identifier_disambiguation(
 
     cur = conn.cursor()
     cur.execute(
-        "SELECT display_label, kind, thread_ids_json FROM watchdog_identifiers WHERE chat_id = ?;",
+        "SELECT display_label, kind, thread_ids_json FROM watchdog_identifiers "
+        "WHERE chat_id = ? AND COALESCE(audit_status, 'pending') != 'rejected';",
         (chat_id,),
     )
     raw_idents = cur.fetchall()
