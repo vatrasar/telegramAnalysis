@@ -12,6 +12,7 @@ from .schema import (
     ensure_watchdog_v2_tables,
     load_json_list,
     load_thread_with_chain_context,
+    log_progress,
     merge_unique_str_list,
     normalize_label,
 )
@@ -86,9 +87,15 @@ def _scan_single_thread_b(
         )
         for item in res.get("standalone_identifiers") or []:
             if isinstance(item, dict) and str(item.get("label") or "").strip():
+                raw_kind = item.get("kind")
+                kind_str = (
+                    raw_kind.strip().lower()
+                    if isinstance(raw_kind, str) and raw_kind.strip().lower() in ("descriptor", "title", "relational", "other")
+                    else "descriptor"
+                )
                 extracted.append({
                     "label": str(item["label"]).strip(),
-                    "kind": str(item.get("kind") or "descriptor").strip(),
+                    "kind": kind_str,
                 })
     return {"thread_id": tid, "called_extract": called_extract, "identifiers": extracted}
 
@@ -137,6 +144,11 @@ def run_process_b_identifiers(
     scanned = 0
     extraction_calls = 0
     unique_norms_seen = set()
+    total_todo = len(work_items)
+    log_progress(
+        f"[Watchdog B] Starting parallel identifier scan: {total_todo} thread(s) "
+        f"({len(done_tids)} cached, concurrency={max(1, int(concurrency))})..."
+    )
 
     with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
         futs = {
@@ -203,7 +215,19 @@ def run_process_b_identifiers(
                 wconn.commit()
                 wconn.close()
             scanned += 1
+            if out["identifiers"]:
+                labels_prev = ", ".join(i["label"] for i in out["identifiers"])[:80]
+                log_progress(f"[Watchdog B {scanned}/{total_todo}] {tid} -> identifiers=[{labels_prev}]")
+            elif scanned % 25 == 0 or scanned == total_todo:
+                log_progress(
+                    f"[Watchdog B {scanned}/{total_todo}] scanned={scanned}/{total_todo} | "
+                    f"extract_calls={extraction_calls} | unique_identifiers={len(unique_norms_seen)}"
+                )
 
+    log_progress(
+        f"[Watchdog B] Done: scanned={scanned}, extract_calls={extraction_calls}, "
+        f"unique_identifiers={len(unique_norms_seen)}"
+    )
     return {
         "threads_scanned": scanned,
         "threads_skipped_cached": len(done_tids),

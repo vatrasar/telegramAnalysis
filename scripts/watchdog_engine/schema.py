@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import sys
 from typing import Any, Dict, List, Optional
 
 from query_engine.chain_context import get_chain_context
@@ -17,6 +18,12 @@ def connect_wal(db_path: str, timeout: float = 30.0) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)};")
     return conn
+
+
+def log_progress(msg: str) -> None:
+    """Emit real-time progress line to stderr without polluting --json stdout."""
+    sys.stderr.write(f"{msg}\n")
+    sys.stderr.flush()
 
 
 def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
