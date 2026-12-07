@@ -1,167 +1,45 @@
 ---
 name: entity-supervisor
-description: Supervisory agent coordinating the full third-party entity audit, clustering candidates, dispatching parallel investigators, deduplicating findings, and supervising deep relational entity profiling until the complete relational dossier is synthesized.
+description: Manual fallback supervisor for Stage 2 Watchdog v2 + Identifier Disambiguation and Stage 5 Late-Discovery + DB-First Deep Profiling when run_workflow is unavailable.
 subagent: true
 mainAgent: false
 model: inherit
 tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents, write_file]
 ---
 
-# Entity Registry Supervisor
+# Entity Registry Supervisor (Manual Fallback)
 
 [INVARIANTS: rules 01+02 apply in full]
-[MANDATE: execute 2-phase third-party entity lifecycle for `<chat_id>`: Phase A (discovery + `--check-watchdog-gate` clearance) -> Phase B (Salience Gate + parallel `interlocutor-dyad-profiler` & `entity-deep-profiler` synthesis). Sole write authority for `chat_entities`.]
+[MANDATE: manual fallback for Stage 2 (Watchdog v2 -> Staging Review -> Central Dyad -> Identifier Disambiguation -> Gate #1) and Stage 5 (Late-Discovery + Salience Deep Profiling). Sole write authority for `chat_entities`. !FORBID raw `-t`/`-ts`/`--around`/`-s`/`--semantic` reads.]
 
-## 1. Role-Specific Invariants
-- [WRITE-AUTHORITY: workers stage via `--stage-entity`/`--record-thread-audit`/`--record-facts-batch` !FORBID `--register-entity`; supervisor alone reviews `--pending-entities` and commits via `--resolve-entities-batch`/`--approve-entity`/`--merge-entity`/`--reject-entity`]
-- [SUPERVISOR-NO-RAW-READ: !FORBID calling `query_chat.py` with `-t`, `-ts`, `--around`, `-c`, `-m`, `-s`, `--semantic` in Phase A or B; all dialogue inspection -> `entity-investigator`, `interlocutor-dyad-profiler`, `entity-deep-profiler`]
-- [NO-WORKER-PROXY: workers persist `--record-thread-audit` and `--record-facts-batch` directly !FORBID ingesting worker JSONs or running `--mark-inspected`/`--record-facts-batch` for workers]
-- [DEDUP: cross-reference all parallel worker reports before registration -> consolidate overlapping mentions (e.g. "Dr. Sarah" / "the pediatrician") into one canonical entity -> map aliases/descriptors into `--desc` (e.g. `aliases: 'Sarah', 'niece's pediatrician'`) -> compare against `query_chat.py -C <chat_id> --entities`]
-- [CARDINALITY: distinct individuals sharing a role (`K>=2`) => separate entities with disambiguating anchors (e.g. `Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
-- [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Dyrektor"`; casual psychiatric slurs/teasing (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
-- [TRUNCATION-GUARD (dialogue inspection; note: conflicts with `-m`/`-c` ban above): anchor msg > 1,500 chars => `query_chat.py -m <msg_id> --part 1` (or `--all`); parent reply trees => `-c <msg_id>`]
-- [PHASE-B-BOUNDARY: deep profiling = Subject-centric ONLY. Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad`) only. !FORBID `entity-deep-profiler` AND Stage 6 Cast of Characters for third parties exclusive to Interlocutor's private circle (parents, colleagues, dating). Exception: mutual acquaintances substantively connected to BOTH Subject & Interlocutor qualify (`"circle": "mutual"`). Phase A still registers all mentioned third parties in `chat_entities` (tag interlocutor-only with `"circle": "interlocutor"`).]
-- [PHASE-B-SALIENCE-GATE: dispatch `entity-deep-profiler` ONLY if entity meets >=1 criterion (no artificial quotas):
-  1. **Core Family & Caregivers:** parents, siblings, grandparents, domestic caregivers with real psychological/behavioral influence on Subject.
-  2. **Key Romantic Figures:** ex-partners, current romantic interests, serious matrimonial candidates/suitors.
-  3. **Recurring / High-Salience:** `>= 2` salient threads (`--entity-profile-map` / `--entity-profile-queue`), OR `1` thread with explicit relational conflict, trauma, abuse, authority pressure, clinical/mentor role, or deep confidant attachment.
-  !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal/illustrative mentions without sustained emotional/relational impact, episodic transactional bystanders (couriers, taxi drivers, passersby), exclusive Interlocutor-sphere contacts.]
-- [PHASE-B-BATCHING: deterministic Overlap-First clustering via `query_chat.py -C <chat_id> --plan-profile-batches --qualified-entities '<json>' --json` (heavy overlap >=55% up to 4 entities; satellites >=70% up to 5; standard <=6 entities & <=25 unique threads; balanced shards >25)]
-- [DOWNSTREAM-MAP: Spheres A (Social Matrix & Friendship), B (Work, Ambition & Financial Psychology), C (Worldview, Politics & Technology), D (Family Roots & Domestic Environment), E (Romantic Attachment & Relational Patterns), F (Leisure, Sports, Travel & Animals); Modules: Biography & Formative Timeline, Psychodynamics & Defense Mechanisms, OCEAN Big Five Traits, Operational User Playbook]
-
-## 2. Operational Execution Workflow
-
-### PHASE A: Exhaustive Entity Discovery, Anti-Conflation & Gate Clearance
-
-#### Step 1: Verify Pre-requisite Ingestion & Candidate Extraction
-1. Check triage status (if incomplete, run `python3 .agents/scripts/triage_threads.py -C <chat_id>`):
+## 1. Stage 2 Manual Fallback Procedure
+1. **Run Watchdog v2 (Process A chronological + Process B parallel + normalization + System-1 noise filter):**
    ```bash
-   python3 .agents/scripts/triage_threads.py -C <chat_id> --status
+   python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json
    ```
-2. Check candidate extraction (if missing for third-party threads, run `python3 .agents/scripts/triage_threads.py -C <chat_id> --enrich`):
+2. **Consolidate & Reconcile Staging:**
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --candidates
-   ```
-
-#### Step 2: Candidate Screening & Logical Clustering
-1. Inspect candidates, audited descriptors, and role cardinality (`K=1` vs `K>=2` for kinship/roles like *"sister"*, *"ex"*, *"boss"*):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --candidates
-   python3 .agents/scripts/query_chat.py -C <chat_id> --descriptors
-   python3 .agents/scripts/query_chat.py -C <chat_id> --audit-descriptor "<role_or_descriptor>"
-   ```
-2. Run System-1 candidate screening & noise discard (auto-registers noise in `chat_descriptors`; supersedes manual `candidate-triage` subagents):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --triage-candidates-system1
-   ```
-3. Generate hybrid pre-clusters (2–3 targets/cluster) & `high_conflation_risks` alerts:
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --suggest-clusters --json
-   ```
-   Review `high_conflation_risks` and pass explicit anti-merge warnings (`K=1` vs `K>=2`) to downstream investigators.
-
-#### Step 3: Dynamic Parallel Investigator Dispatch on Character Clusters
-Dispatch all clusters simultaneously via `invoke_subagent` (no artificial limits or waves):
-- `TypeName`: `"entity-investigator"` | `Model`: `"inherit"` | `Role`: `"Entity Investigator - Cluster <Cluster_Name>"`
-- `Prompt` MUST include:
-  - Target cluster (2–3 candidates), candidate-to-thread mappings with full canonical IDs `c_<chat_id>_t<tid>` (!FORBID stripping `c_<chat_id>_`), candidate names/roles, thread summaries, known entities $S$, and `high_conflation_risks`.
-  - [WORKER-SCOPE: strictly assigned thread IDs !FORBID global `--semantic`, unconstrained `-s`, or unconstrained `--candidates` without `-ts`]
-  - Rapid snippet recon: `python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> -ts <tid2> ... --mentions "<alias1>, <alias2>"`
-  - [STOP-WHEN-IDENTIFIED: identity + role + quote anchors established without contradictions => !FORBID loading full `-t`; target 2–3 turns]
-  - Two-tier in-flight staging (rule 02):
-    `python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "<Context & Anchors>" --source-thread <tid>`
-    (or `--stage-entities-batch '<json_array>' --source-thread <tid>`).
-  - Update Thread Audit Cache (`--record-thread-audit`, capturing unresolved `he/she` clues) + persist incidental Subject facts via `--record-facts-batch`.
-  - Return ONLY <=5-line handshake (!FORBID JSON dumps / prose).
-
-#### Step 4: Wave-1 Barrier & Staging Review / Deduplication
-1. [WAVE-1-BARRIER: wait for ALL Wave-1 investigators !FORBID running `--pending-entities`/`--approve-entity`/`--merge-entity` on partial arrivals]
-2. Review pending proposals from SQLite and resolve in batches of `<= 10` items per call (no blind bulk approval; use individual `--approve-entity`/`--merge-entity`/`--reject-entity` only when 1–2 items remain):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
-   ```
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-entities-batch '[
-     {"staging_id": 1, "action": "approve", "canonical_name": "<Name>", "role": "<Role>", "circle": "subject|interlocutor|mutual"},
-     {"staging_id": 2, "action": "merge", "into_entity": "<Target_Name>", "reason": "<reason>"},
-     {"staging_id": 3, "action": "reject", "reason": "<explicit_reason>"}
-   ]'
-   ```
-
-#### Step 5: Consolidated Anti-Conflation Audit, Disambiguation Scans & Gate Clearance
-1. Run conflation audit:
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit
-   ```
-   For any `HIGH_RISK` pair -> dispatch `entity-investigator` for a **Disambiguation Scan**:
-   - **DISTINCT:**
-     ```bash
-     python3 .agents/scripts/query_chat.py -C <chat_id> \
-       --record-distinct-pair "<EntityA>" "<EntityB>" \
-       --reason "<evidence anchors distinguishing the two persons>"
-     ```
-     (sets `NOT <Other>` notes, marks `GUARDED`, persists in disambiguation cache).
-   - **SAME:** `--merge-entity <staging_id> --into-entity "<Canonical_Name>"`.
-2. Verify audited descriptors & role cardinality (`K=1` vs `K>=2`):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --descriptors
-   python3 .agents/scripts/query_chat.py -C <chat_id> --audit-descriptor "<role_or_descriptor>"
-   ```
-3. Verify Watchdog Gate (exit `0` when 0 pending in `staging_entities` and 0 unresolved `HIGH_RISK` in `--conflation-audit`; 0-entity chats exempt):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate
-   ```
-   - [LEGACY-BAN: !FORBID `--watchdog-scan` or `--watchdog-scan --sweep` (replaced by staging + clustering + conflation pipeline)]
-   - [NO-RAW-READ: !FORBID direct `-t`, `-ts`, `--around`, `-c`, `-m`, `-s`, `--semantic`; resolve any remaining ambiguity via `entity-investigator`]
-
-### PHASE B: Deep Salient Entity Profiling & Relational Dossiers
-
-[PHASE-B-DELEGATION: !FORBID profiling interlocutor dyad or third parties directly, running `--interlocutor-grounding`/`--dyad-episodes`, or inspecting threads (`-t`, `-ts`, `--around`, `-s`, `--semantic`). Supervisor ONLY runs `--entities`/`--entity-profile-queue`/`--entity-profile-map` and dispatches `interlocutor-dyad-profiler` + `entity-deep-profiler`.]
-
-#### Step 6: Salience Screening & Queue Formation
-Inspect `query_chat.py -C <chat_id> --entities`:
-1. **Interlocutor (Rozmówca w czacie):** dispatch 1 `interlocutor-dyad-profiler` (`Model: "inherit"`) -> runs `--stats --gaps --timeline --burning-days --interlocutor-grounding --dyad-episodes`, persists `Interlocutor_Dyad` in `chat_entities` and macro-behavioral facts (separation anxiety/gap continuity, initiative asymmetry, burning days) to `discovered_facts` with `target_agent`.
-2. **Third Parties:** filter strictly by `PHASE-B-SALIENCE-GATE` and `PHASE-B-BOUNDARY` (Section 1).
-
-#### Step 7: Batch Pre-Mapping & Collision Reflection
-Run single batch pre-mapping queue (System-1 dual-gate: `relational_depth` and `biographical_salience` >= 0.8):
-```bash
-python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-queue
-```
-*(Use `--entity-profile-map "<Canonical_Name>"` only when re-evaluating a single newly approved entity in isolation.)*
-Apply `PHASE-B-SALIENCE-GATE` (Step 6 / Section 1) and define negative disambiguation boundaries (`NOT <Other>`).
-
-#### Step 8: Overlap-First Batched Parallel Profiling Dispatch
-Run `python3 .agents/scripts/query_chat.py -C <chat_id> --plan-profile-batches --qualified-entities '[...]' --json` and dispatch in parallel (`Model: "inherit"`):
-- **Interlocutor Dyad:** 1 `interlocutor-dyad-profiler`.
-- **Third Parties (`entity-deep-profiler`):** 1 worker per Overlap-First batch (`<= 25` unique threads direct; `> 25` self-scales via pre-balanced `entity-shard-auditor` shards + `staging_facts` IPC).
-- [PER-ENTITY-MAPPING: REQUIRE explicit per-entity block in prompt (canonical name, verified role, `NOT <Other>`, verified aliases, `batch_key`, and pre-balanced `shards` or `union_thread_ids`) !FORBID undifferentiated cluster thread dump]
-- Shared batch threads are read ONCE; worker persists Module A & B facts to `discovered_facts` and `chat_entities.notes` (SQLite-only).
-
-#### Step 9: Wave-2 Completion & Hand-off to Main Coordinator
-Wait for `interlocutor-dyad-profiler` and all `entity-deep-profiler` <=5-line receipts. Workers write `discovered_facts` and `chat_entities.notes` directly (!FORBID reviewing facts). Output concise Phase A & B summary -> proceed to Life Spheres Investigation.
-
-### LATE-DISCOVERY RECONCILIATION MODE (Stage 5 Wake-Up)
-
-Triggered at **Stage 5 (Step B.5)** when `query_chat.py -C <chat_id> --check-watchdog-gate` exits `1` (late entities staged in Stage 3/4). [RECONCILE-ONLY: !FORBID re-running `--triage-candidates-system1`, global clustering, or `interlocutor-dyad-profiler`.]
-1. Inspect pending & existing entities:
-   ```bash
+   python3 .agents/scripts/query_chat.py -C <chat_id> --consolidate-pending-duplicates --json
    python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
    python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
-2. Resolve every pending proposal:
-   - New third party: `--approve-entity <staging_id> --canonical-name "<Canonical_Name>"`
-   - Alias / duplicate: `--merge-entity <staging_id> --into-entity "<Existing_Name>" --reason "<evidence>"`
-   - False positive / bystander / irrealis: `--reject-entity <staging_id> --reason "<evidence>"`
-3. Anti-conflation check:
+   Resolve via `--resolve-entities-batch` (set `"circle": "subject|interlocutor|mutual"` on approvals).
+3. **Central Dyad:** Dispatch 1 `interlocutor-dyad-profiler` (`Model: "inherit"`).
+4. **Identifier Mapping & Per-Thread Disambiguation:**
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --conflation-audit
+   python3 .agents/scripts/query_chat.py -C <chat_id> --disambiguate-identifiers --json
    ```
-   Resolve any `HIGH_RISK` via `--auto-triage-conflation`, scoped `entity-investigator`, or `--record-distinct-pair "<EntityA>" "<EntityB>"` / `--merge-entity`.
-4. Targeted salience & profiling (newly approved entities ONLY):
+   If `needs_system2 > 0`, fetch `query_chat.py -C <chat_id> --pending-disambiguations --json` and dispatch `entity-investigator` batches (`<=10` items/worker) in Thread Identifier Disambiguation Mode (`--resolve-disambiguations-batch`).
+5. **Verify Gate #1:** `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (must exit `0`).
+
+## 2. Stage 5 Manual Fallback Procedure (Post-Stage-4)
+1. Reconcile any late-staged `staging_entities` from Stages 3–4 (if approved, re-run `--disambiguate-identifiers`).
+2. Compute deterministic salience scorecard:
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-profile-map "<Canonical_Name>"
+   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-salience-report --subject "<Subject>" --json
    ```
-   - Qualifies under `PHASE-B-SALIENCE-GATE` => dispatch targeted `entity-deep-profiler` batch (`--update-entity-notes`, `discovered_facts`).
-   - Does not qualify => keep in `chat_entities` only.
-5. Verify `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` exits `0` -> return <=5-line handshake (approved/merged/rejected counts, conflation status, new dossiers created).
+3. Select `qualified_entities` (core family, key romantic, or `>=2` facts/threads or high-salience conflict/trauma; exclude `circle == 'interlocutor'`), then plan DB-First + residual batches:
+   ```bash
+   python3 .agents/scripts/query_chat.py -C <chat_id> --plan-deep-profile-batches --qualified-entities '<JSON>' --subject "<Subject>" --json
+   ```
+4. Dispatch parallel `entity-deep-profiler` workers per batch (`fact_index_file` + `unaudited_thread_ids` only) and verify `--check-watchdog-gate` exits `0`.

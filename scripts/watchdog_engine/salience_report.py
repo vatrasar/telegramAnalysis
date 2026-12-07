@@ -1,0 +1,350 @@
+"""Stage 5 Post-Stage-4 deterministic salience scorecard and DB-First + residual deep profile planner."""
+
+import json
+import os
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+from fact_reduce import pre_reduce_facts
+from query_engine.entities import ensure_entities_tables
+from query_engine.profiler_batching import build_balanced_shards
+
+from .schema import connect_wal, ensure_watchdog_v2_tables
+from .thread_annotations import get_entity_confusable_labels
+
+_PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
+
+
+def _fetch_entity_facts(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    subject: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
+    if cur.fetchone()[0] == 0:
+        return []
+    cur.execute("PRAGMA table_info(discovered_facts);")
+    fcols = {c[1] for c in cur.fetchall()}
+    has_subj = "subject" in fcols
+
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='fact_embeddings';")
+    has_emb = cur.fetchone()[0] > 0
+
+    subj_clause = ""
+    params: List[Any] = [chat_id]
+    if subject and has_subj:
+        subj_clause = " AND (df.subject IS NULL OR df.subject = '' OR LOWER(df.subject) = LOWER(?))"
+        params.append(subject.strip())
+
+    if has_emb:
+        sql = (
+            "SELECT df.fact_id, df.thread_id, df.category, df.fact_summary, df.verbatim_quote, "
+            "df.anchor_msg_id, df.sphere_id, df.target_agent, df.created_at, fe.embedding "
+            "FROM discovered_facts df "
+            "LEFT JOIN fact_embeddings fe ON df.fact_id = fe.fact_id "
+            f"WHERE df.chat_id = ?{subj_clause} ORDER BY df.fact_id ASC;"
+        )
+    else:
+        sql = (
+            "SELECT df.fact_id, df.thread_id, df.category, df.fact_summary, df.verbatim_quote, "
+            "df.anchor_msg_id, df.sphere_id, df.target_agent, df.created_at, NULL "
+            "FROM discovered_facts df "
+            f"WHERE df.chat_id = ?{subj_clause} ORDER BY df.fact_id ASC;"
+        )
+    cur.execute(sql, params)
+    facts: List[Dict[str, Any]] = []
+    for r in cur.fetchall():
+        facts.append({
+            "fact_id": r[0],
+            "thread_id": r[1] or "",
+            "category": r[2] or "",
+            "fact_summary": r[3] or "",
+            "verbatim_quote": r[4] or "",
+            "anchor_msg_id": r[5],
+            "sphere_id": r[6] or "",
+            "target_agent": r[7] or "",
+            "created_at": r[8] or "",
+            "embedding": r[9],
+        })
+    return facts
+
+
+def build_entity_salience_report(
+    db_path: str,
+    chat_id: str,
+    subject: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build deterministic SQLite salience scorecard for all third-party entities after Stage 4."""
+    conn = connect_wal(db_path)
+    ensure_entities_tables(conn)
+    ensure_watchdog_v2_tables(conn)
+    cur = conn.cursor()
+
+    cur.execute("PRAGMA table_info(chat_entities);")
+    ce_cols = {c[1] for c in cur.fetchall()}
+    circle_sel = "COALESCE(social_circle, 'unknown')" if "social_circle" in ce_cols else "'unknown'"
+    cur.execute(
+        f"SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, {circle_sel}, notes "
+        "FROM chat_entities WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected' "
+        "ORDER BY name_or_alias COLLATE NOCASE ASC;",
+        (chat_id,),
+    )
+    ent_rows = cur.fetchall()
+
+    cur.execute("SELECT thread_id, dialogue_text FROM threads WHERE chat_id = ?;", (chat_id,))
+    thread_texts = cur.fetchall()
+
+    hot_tids: Set[str] = set()
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_triage';")
+    if cur.fetchone()[0] > 0:
+        cur.execute(
+            "SELECT thread_id FROM thread_triage WHERE chat_id = ? AND ("
+            "COALESCE(salience_score, 0) >= 3.0 OR COALESCE(is_relational_conflict, 0) = 1 "
+            "OR COALESCE(is_atypical, 0) = 1 OR COALESCE(is_medical_or_grief_crisis, 0) = 1 "
+            "OR (emotional_peak IS NOT NULL AND emotional_peak != 'none'));",
+            (chat_id,),
+        )
+        hot_tids = {r[0] for r in cur.fetchall()}
+
+    full_audited_tids: Set[str] = set()
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='inspected_threads';")
+    if cur.fetchone()[0] > 0:
+        cur.execute(
+            "SELECT thread_id FROM inspected_threads WHERE chat_id = ? AND LOWER(COALESCE(coverage, 'full')) = 'full';",
+            (chat_id,),
+        )
+        full_audited_tids = {r[0] for r in cur.fetchall()}
+
+    resolved_tids_by_eid: Dict[str, Set[str]] = {}
+    resolved_idents_by_tid_eid: Dict[str, List[str]] = {}
+    cur.execute(
+        "SELECT thread_id, identifier, resolved_entity_id FROM thread_identifier_resolutions "
+        "WHERE chat_id = ? AND status = 'resolved' AND resolved_entity_id IS NOT NULL;",
+        (chat_id,),
+    )
+    for tid, ident, eid in cur.fetchall():
+        resolved_tids_by_eid.setdefault(eid, set()).add(tid)
+        resolved_idents_by_tid_eid.setdefault(f"{tid}::{eid}", []).append(ident)
+
+    all_facts = _fetch_entity_facts(conn, chat_id, subject=subject)
+    confusable_map = get_entity_confusable_labels(conn, chat_id)
+    conn.close()
+
+    eligible: List[Dict[str, Any]] = []
+    excluded: List[Dict[str, Any]] = []
+
+    for eid, name, role, is_rom, is_ex, circle, notes in ent_rows:
+        rlow = (role or "").strip().lower()
+        clow = (circle or "unknown").strip().lower()
+        if rlow in _PARTICIPANT_ROLES or clow == "participant":
+            continue
+        if clow == "interlocutor":
+            excluded.append({"entity_id": eid, "name": name, "role": role or "", "circle": clow})
+            continue
+
+        name_pat = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE) if len(name.strip()) >= 2 else None
+        eid_low = eid.lower()
+
+        matched_fact_ids: List[int] = []
+        fact_tids: Set[str] = set()
+        for f in all_facts:
+            blob = f"{f['category']} {f['fact_summary']} {f['verbatim_quote']}".lower()
+            hit = (eid_low in blob) or bool(name_pat and name_pat.search(blob))
+            if not hit and f["thread_id"]:
+                for ident in resolved_idents_by_tid_eid.get(f"{f['thread_id']}::{eid}", []):
+                    if ident.lower() in blob:
+                        hit = True
+                        break
+            if hit:
+                matched_fact_ids.append(int(f["fact_id"]))
+                if f["thread_id"]:
+                    fact_tids.add(f["thread_id"])
+
+        mention_tids: Set[str] = set()
+        if name_pat:
+            for tid, dtext in thread_texts:
+                if dtext and name_pat.search(dtext):
+                    mention_tids.add(tid)
+
+        total_tids = sorted(mention_tids | resolved_tids_by_eid.get(eid, set()) | fact_tids)
+        audited = [t for t in total_tids if t in full_audited_tids]
+        unaudited = [t for t in total_tids if t not in full_audited_tids]
+        hot = [t for t in total_tids if t in hot_tids]
+
+        eligible.append({
+            "entity_id": eid,
+            "name": name,
+            "role": role or "unspecified",
+            "circle": clow,
+            "is_romantic": bool(is_rom),
+            "is_ex_partner": bool(is_ex),
+            "facts_count": len(matched_fact_ids),
+            "fact_ids": matched_fact_ids,
+            "total_threads": len(total_tids),
+            "hot_threads": len(hot),
+            "audited_threads": len(audited),
+            "unaudited_threads": unaudited,
+            "unaudited_count": len(unaudited),
+            "confusable_labels": confusable_map.get(eid, []),
+            "already_has_notes": bool(notes and len(notes.strip()) > 40),
+        })
+
+    eligible.sort(key=lambda x: (-x["hot_threads"], -x["facts_count"], -x["total_threads"], x["name"].lower()))
+    return {
+        "chat_id": chat_id,
+        "subject": subject or "",
+        "eligible_count": len(eligible),
+        "eligible_entities": eligible,
+        "excluded_interlocutor_count": len(excluded),
+        "excluded_interlocutor_entities": excluded,
+    }
+
+
+def _write_entity_fact_index(
+    out_dir: Path,
+    entity: Dict[str, Any],
+    facts: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Run fact_reduce.pre_reduce_facts on an entity's facts and write compact 1-line index (+ TOC if >150)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    eid = entity["entity_id"]
+    idx_path = out_dir / f"{eid}_index.txt"
+    if not facts:
+        idx_path.write_text(f"# {entity['name']} ({eid}) — 0 recorded facts in SQLite\n", encoding="utf-8")
+        return {"fact_index_file": str(idx_path), "fact_toc_file": "", "group_count": 0}
+
+    groups, notice = pre_reduce_facts(facts)
+    fact_by_id = {int(f["fact_id"]): f for f in facts}
+    lines: List[str] = [f"# {entity['name']} ({eid}) — {len(facts)} facts -> {len(groups)} reduced group(s)"]
+    if notice:
+        lines.append(f"# {notice}")
+
+    toc_lines: List[str] = []
+    limit = 150 if len(groups) > 150 else len(groups)
+    for idx, g in enumerate(groups):
+        med = fact_by_id.get(g["medoid_fact_id"], {})
+        summary = " ".join(str(med.get("fact_summary") or "").split())[:160]
+        sph = ",".join(g.get("spheres") or []) or "-"
+        dspan = g.get("date_span") or "-"
+        fids_str = ",".join(str(x) for x in g["all_fact_ids"][:10])
+        if len(g["all_fact_ids"]) > 10:
+            fids_str += f",+{len(g['all_fact_ids']) - 10}"
+        line = f"{g['group_id']} (w={g['evidence_weight']}, {dspan}, [{sph}]) {summary} [ids: {fids_str}]"
+        if idx < limit:
+            lines.append(line)
+        else:
+            toc_lines.append(line)
+
+    idx_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    toc_path_str = ""
+    if toc_lines:
+        toc_path = out_dir / f"{eid}_toc.txt"
+        toc_path.write_text("\n".join(toc_lines) + "\n", encoding="utf-8")
+        toc_path_str = str(toc_path)
+    return {"fact_index_file": str(idx_path), "fact_toc_file": toc_path_str, "group_count": len(groups)}
+
+
+def plan_deep_profile_batches_v2(
+    db_path: str,
+    chat_id: str,
+    qualified_entities: List[str],
+    subject: Optional[str] = None,
+    output_dir: Optional[str] = None,
+    max_shard_size: int = 25,
+) -> Dict[str, Any]:
+    """Build Stage 5 DB-First fact indices + Overlap-First batches over ONLY unaudited threads."""
+    report = build_entity_salience_report(db_path, chat_id, subject=subject)
+    wanted_low = {str(x).strip().lower() for x in qualified_entities if str(x).strip()}
+    selected = [
+        e for e in report["eligible_entities"]
+        if e["name"].lower() in wanted_low or e["entity_id"].lower() in wanted_low
+    ]
+
+    conn = connect_wal(db_path)
+    all_facts = _fetch_entity_facts(conn, chat_id, subject=subject)
+    conn.close()
+    fact_by_id = {int(f["fact_id"]): f for f in all_facts}
+
+    idx_dir = Path(output_dir) if output_dir else Path(f"reports/{chat_id}_entity_facts")
+    enriched: List[Dict[str, Any]] = []
+    for ent in selected:
+        ent_facts = [fact_by_id[fid] for fid in ent["fact_ids"] if fid in fact_by_id]
+        idx_meta = _write_entity_fact_index(idx_dir, ent, ent_facts)
+        enriched.append({
+            "entity_id": ent["entity_id"],
+            "name": ent["name"],
+            "role": ent["role"],
+            "circle": ent["circle"],
+            "facts_count": ent["facts_count"],
+            "fact_index_file": idx_meta["fact_index_file"],
+            "fact_toc_file": idx_meta["fact_toc_file"],
+            "audited_thread_count": ent["audited_threads"],
+            "unaudited_thread_ids": ent["unaudited_threads"],
+            "confusable_labels": ent["confusable_labels"],
+        })
+
+    # Group DB-first-only entities together (up to 6 per batch), and overlap-group entities with unaudited threads
+    db_only = [e for e in enriched if not e["unaudited_thread_ids"]]
+    with_residual = [e for e in enriched if e["unaudited_thread_ids"]]
+
+    batches: List[Dict[str, Any]] = []
+    for chunk_idx in range(0, len(db_only), 6):
+        chunk = db_only[chunk_idx : chunk_idx + 6]
+        bname = chunk[0]["name"] if len(chunk) == 1 else f"db_only_{chunk_idx // 6 + 1}"
+        batches.append({
+            "batch_name": bname,
+            "batch_key": f"s5_{re.sub(r'[^a-z0-9]+', '_', bname.lower()).strip('_')}",
+            "mode": "db_first_only",
+            "entities": chunk,
+            "union_unaudited_thread_ids": [],
+            "shards": [],
+        })
+
+    # Greedy overlap clustering over unaudited_thread_ids
+    remaining = list(with_residual)
+    res_idx = 0
+    while remaining:
+        res_idx += 1
+        seed = remaining.pop(0)
+        group = [seed]
+        union_tids: List[str] = list(seed["unaudited_thread_ids"])
+        union_set = set(union_tids)
+        while len(group) < 6 and remaining:
+            best_i = -1
+            best_ov = 0
+            for i, cand in enumerate(remaining):
+                ov = len(union_set & set(cand["unaudited_thread_ids"]))
+                if ov > best_ov and len(union_set | set(cand["unaudited_thread_ids"])) <= max_shard_size:
+                    best_ov = ov
+                    best_i = i
+            if best_i >= 0 and best_ov > 0:
+                nxt = remaining.pop(best_i)
+                group.append(nxt)
+                for tid in nxt["unaudited_thread_ids"]:
+                    if tid not in union_set:
+                        union_set.add(tid)
+                        union_tids.append(tid)
+            else:
+                break
+
+        raw_shards = build_balanced_shards(union_tids, max_shard_size=max_shard_size) if len(union_tids) > max_shard_size else []
+        shards = [{"shard_id": i + 1, "thread_ids": sh} for i, sh in enumerate(raw_shards)]
+        bname = group[0]["name"] if len(group) == 1 else f"residual_{res_idx}"
+        batches.append({
+            "batch_name": bname,
+            "batch_key": f"s5_{re.sub(r'[^a-z0-9]+', '_', bname.lower()).strip('_')}",
+            "mode": "db_first_plus_residual",
+            "entities": group,
+            "union_unaudited_thread_ids": union_tids,
+            "shards": shards,
+        })
+
+    return {
+        "chat_id": chat_id,
+        "qualified_count": len(enriched),
+        "total_batches": len(batches),
+        "batches": batches,
+    }

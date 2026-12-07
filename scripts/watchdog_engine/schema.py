@@ -1,0 +1,169 @@
+"""SQLite schema, normalization helpers, and chain-context loaders for Watchdog v2."""
+
+import json
+import re
+import sqlite3
+from typing import Any, Dict, List, Optional
+
+from query_engine.chain_context import get_chain_context
+
+_PUNCT_EDGE_RE = re.compile(r'^[\s"\'`.,;:!?()\[\]{}<>]+|[\s"\'`.,;:!?()\[\]{}<>]+$')
+_WS_RE = re.compile(r"\s+")
+
+
+def connect_wal(db_path: str, timeout: float = 30.0) -> sqlite3.Connection:
+    """Open SQLite connection with WAL mode and generous busy timeout."""
+    conn = sqlite3.connect(db_path, timeout=timeout)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)};")
+    return conn
+
+
+def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
+    """Create Watchdog v2 and thread-level disambiguation tables if missing."""
+    cur = conn.cursor()
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_scan_progress (
+        chat_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        process_a_done INTEGER NOT NULL DEFAULT 0,
+        process_b_done INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (chat_id, thread_id)
+    );
+    """)
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_extracted_people (
+        person_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        name_or_alias TEXT NOT NULL,
+        norm_key TEXT NOT NULL,
+        role TEXT DEFAULT '',
+        attributes_json TEXT DEFAULT '[]',
+        first_thread_id TEXT DEFAULT '',
+        seen_threads_json TEXT DEFAULT '[]',
+        first_msg_id INTEGER,
+        status TEXT NOT NULL DEFAULT 'raw',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_watchdog_people_chat_norm "
+        "ON watchdog_extracted_people(chat_id, norm_key);"
+    )
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_identifiers (
+        chat_id TEXT NOT NULL,
+        identifier_norm TEXT NOT NULL,
+        display_label TEXT NOT NULL,
+        kind TEXT DEFAULT 'descriptor',
+        thread_ids_json TEXT DEFAULT '[]',
+        raw_variants_json TEXT DEFAULT '[]',
+        mention_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (chat_id, identifier_norm)
+    );
+    """)
+    cur.execute("PRAGMA table_info(watchdog_identifiers);")
+    wi_cols = {col[1] for col in cur.fetchall()}
+    if "raw_variants_json" not in wi_cols:
+        cur.execute("ALTER TABLE watchdog_identifiers ADD COLUMN raw_variants_json TEXT DEFAULT '[]';")
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS thread_identifier_resolutions (
+        resolution_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        identifier TEXT NOT NULL,
+        candidate_entity_ids_json TEXT DEFAULT '[]',
+        status TEXT NOT NULL,
+        resolved_entity_id TEXT,
+        confidence REAL DEFAULT 0.0,
+        resolved_by TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        updated_at TEXT NOT NULL,
+        UNIQUE(chat_id, thread_id, identifier)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_thread_id_res_chat_thread "
+        "ON thread_identifier_resolutions(chat_id, thread_id);"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_thread_id_res_chat_status "
+        "ON thread_identifier_resolutions(chat_id, status);"
+    )
+    conn.commit()
+
+
+def normalize_label(text: str) -> str:
+    """Normalize a person name or identifier label while preserving Unicode letters."""
+    cleaned = _PUNCT_EDGE_RE.sub("", str(text or "").strip())
+    cleaned = _WS_RE.sub(" ", cleaned).strip().lower()
+    return cleaned
+
+
+def load_json_list(raw: Optional[str]) -> List[str]:
+    """Safely parse a JSON string array into a list of non-empty strings."""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [str(x).strip() for x in data if str(x).strip()]
+    except Exception:
+        pass
+    return []
+
+
+def merge_unique_str_list(existing: List[str], additions: List[str]) -> List[str]:
+    """Merge string lists preserving order and case-insensitive uniqueness."""
+    out: List[str] = []
+    seen = set()
+    for item in [*existing, *additions]:
+        val = str(item or "").strip()
+        if not val:
+            continue
+        key = val.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(val)
+    return out
+
+
+def load_thread_with_chain_context(
+    conn: sqlite3.Connection,
+    thread_id: str,
+    max_dialogue_chars: int = 16000,
+) -> str:
+    """Load dialogue_text plus multi-part chain summary context when thread is partitioned."""
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT start_date, participants, dialogue_text FROM threads WHERE thread_id = ? LIMIT 1;",
+        (thread_id,),
+    )
+    row = cur.fetchone()
+    if not row:
+        return ""
+    start_date, participants, dialogue_text = row
+    chain_ctx = get_chain_context(conn, thread_id)
+    parts: List[str] = [
+        f"THREAD_ID: {thread_id}",
+        f"START_DATE: {start_date or ''}",
+        f"CHAT_PARTICIPANTS: {participants or ''}",
+    ]
+    if chain_ctx.get("is_multi_part"):
+        part_count = int(chain_ctx.get("part_count", 1))
+        part_idx = int(chain_ctx.get("part_index", 1))
+        summary = (
+            chain_ctx.get("summary_map")
+            if part_count >= 4 and chain_ctx.get("summary_map")
+            else chain_ctx.get("summary_short")
+        )
+        if summary:
+            parts.append(
+                f"MULTI-PART CHAIN CONTEXT (Part {part_idx}/{part_count} — background only, NOT verbatim evidence):\n"
+                f"{str(summary).strip()[:3000]}"
+            )
+    parts.append(f"THREAD DIALOGUE:\n{str(dialogue_text or '')[:max_dialogue_chars]}")
+    return "\n\n".join(parts)

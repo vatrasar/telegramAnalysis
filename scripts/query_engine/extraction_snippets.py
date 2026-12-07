@@ -19,6 +19,7 @@ from .thread_resolver import resolve_canonical_thread_id
 from .reply_context import fetch_missing_reply_parents, resolve_in_memory_reply_parents, format_missing_reply_parents_block
 from .extraction_cache import resolve_sphere_targets_and_prompt, check_snippet_cache_or_acquire_lock
 from .chain_context import BATCH_SLM_NOTICE, attach_thread_context_fields, format_part_badge, format_snippet_context_footer, has_batch_slm_context
+from watchdog_engine.thread_annotations import get_thread_resolutions, format_thread_entity_header
 
 SHORT_THREAD_THRESHOLD: int = 15
 DEFAULT_WINDOW_RADIUS: int = 4
@@ -392,6 +393,7 @@ def run_extraction_thread_snippets(
         )
         if target_spheres:
             snip_info["target_spheres"] = target_spheres
+        snip_info["thread_resolutions"] = get_thread_resolutions(conn, chat_id, c_tid)
         results[c_tid] = snip_info
 
     conn.close()
@@ -452,6 +454,9 @@ def print_extraction_thread_snippets(data: Dict[str, Any]) -> None:
         part_tag = f" | {badge}" if badge else ""
 
         print(f"\n--- [THREAD: {tid}]{spheres_tag} ({t_sel}/{t_tot} msgs | {mode_str}{part_tag}) ---")
+        ent_hdr = format_thread_entity_header(info.get("thread_resolutions"), indent="  ")
+        if ent_hdr:
+            print(ent_hdr)
         quotes = info.get("verified_quotes", [])
         if quotes:
             print("  📌 Key Extracted Quotes:")

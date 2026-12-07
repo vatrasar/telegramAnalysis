@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from .entities import ensure_entities_tables, normalize_social_circle
 from .quote_grounding import normalize_anchor_dates
+from watchdog_engine.thread_annotations import get_entity_confusable_labels
 
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
@@ -44,6 +45,7 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
         (chat_id,),
     )
     rows = cur.fetchall()
+    confusable_map = get_entity_confusable_labels(conn, chat_id)
     conn.close()
 
     index: List[Dict[str, Any]] = []
@@ -61,6 +63,7 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
             "is_romantic": bool(r["is_romantic"]),
             "is_ex_partner": bool(r["is_ex_partner"]),
             "social_circle": r["social_circle"] or "unknown",
+            "confusable_labels": confusable_map.get(r["entity_id"], []),
         })
     return index
 
@@ -248,6 +251,9 @@ def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None
             tags.append("romantic")
         if item["is_ex_partner"]:
             tags.append("ex")
+        conf = item.get("confusable_labels") or []
+        if conf:
+            tags.append(f"confusable:{'/'.join(conf[:3])}")
         tag_str = f" [{','.join(tags)}]" if tags else ""
         chats_list = item.get("source_chats")
         chat_tag = f" [chats: {','.join(chats_list)}]" if chats_list and len(chats_list) > 1 else (

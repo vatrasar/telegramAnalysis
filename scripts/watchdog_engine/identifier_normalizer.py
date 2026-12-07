@@ -1,0 +1,196 @@
+"""Lightweight LLM lemmatization/canonicalization for Watchdog identifiers and attributes."""
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from .clients import call_normalization_llm
+from .schema import (
+    connect_wal,
+    ensure_watchdog_v2_tables,
+    load_json_list,
+    merge_unique_str_list,
+    normalize_label,
+)
+
+NORMALIZATION_SYSTEM_PROMPT = (
+    "You normalize extracted person names, titles, and descriptive identifiers to their singular, "
+    "nominative, dictionary base form in the ORIGINAL language.\n"
+    "Rules:\n"
+    "1. Fold grammatical declensions/inflections and plurals to singular nominative base form "
+    "(e.g., Polish 'Szymona' / 'Szymonów' -> 'Szymon', 'szefa' / 'szefem' -> 'szef', 'lekarzowi' -> 'lekarz'; "
+    "English 'US guys' -> 'US guy', 'bosses' -> 'boss').\n"
+    "2. Strip redundant leading articles/demonstratives ('the US guy' -> 'US guy', 'ten szef' -> 'szef'), "
+    "UNLESS a possessive is essential to a relational identifier ('Hilal's mom' stays 'Hilal's mom').\n"
+    "3. Keep the original language (do NOT translate Polish to English or vice versa).\n"
+    "4. Respond strictly as JSON: {\"canonical_map\": {\"<input_label>\": \"<base_form>\", ...}}."
+)
+
+
+def canonicalize_labels_batch(
+    labels: List[str],
+    api_key: str,
+    model: str,
+    batch_size: int = 80,
+    normalize_fn: Optional[Callable[[List[str], str, str, str], Dict[str, str]]] = None,
+) -> Dict[str, str]:
+    """Map raw surface labels to canonical base forms in minimal batched LLM calls."""
+    unique_labels = merge_unique_str_list([], labels)
+    if not unique_labels:
+        return {}
+
+    caller = normalize_fn or call_normalization_llm
+    out: Dict[str, str] = {}
+    for idx in range(0, len(unique_labels), max(1, int(batch_size))):
+        chunk = unique_labels[idx : idx + max(1, int(batch_size))]
+        res = caller(chunk, NORMALIZATION_SYSTEM_PROMPT, api_key, model)
+        for raw in chunk:
+            canon = str(res.get(raw) or "").strip()
+            if not canon:
+                # Try case-insensitive lookup if model altered casing slightly
+                raw_low = raw.lower()
+                for k, v in res.items():
+                    if str(k).strip().lower() == raw_low and str(v).strip():
+                        canon = str(v).strip()
+                        break
+            out[raw] = canon or raw
+    return out
+
+
+def normalize_watchdog_outputs(
+    db_path: str,
+    chat_id: str,
+    api_key: str,
+    normalization_model: str,
+    normalize_fn: Optional[Callable[[List[str], str, str, str], Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """Canonicalize and fold inflected identifiers and people attributes in SQLite."""
+    conn = connect_wal(db_path)
+    ensure_watchdog_v2_tables(conn)
+    cur = conn.cursor()
+
+    cur.execute(
+        "SELECT identifier_norm, display_label, kind, thread_ids_json, raw_variants_json, mention_count "
+        "FROM watchdog_identifiers WHERE chat_id = ?;",
+        (chat_id,),
+    )
+    ident_rows = cur.fetchall()
+
+    cur.execute(
+        "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, "
+        "seen_threads_json, first_msg_id, created_at "
+        "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw';",
+        (chat_id,),
+    )
+    people_rows = cur.fetchall()
+
+    all_surface: List[str] = []
+    for _, disp, _, _, _, _ in ident_rows:
+        all_surface.append(disp)
+    for _, name, _, _, attrs_raw, _, _, _, _ in people_rows:
+        all_surface.append(name)
+        all_surface.extend(load_json_list(attrs_raw))
+
+    if not all_surface:
+        conn.close()
+        return {"identifiers_before": 0, "identifiers_after": 0, "people_before": 0, "people_after": 0}
+
+    cmap = canonicalize_labels_batch(all_surface, api_key, normalization_model, normalize_fn=normalize_fn)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # 1. Fold watchdog_identifiers
+    merged_idents: Dict[str, Dict[str, Any]] = {}
+    for _, disp, kind, tids_raw, variants_raw, mcnt in ident_rows:
+        canon_disp = cmap.get(disp, disp).strip() or disp
+        cnorm = normalize_label(canon_disp)
+        if not cnorm:
+            continue
+        tids = load_json_list(tids_raw)
+        variants = merge_unique_str_list(load_json_list(variants_raw), [disp])
+        if cnorm in merged_idents:
+            ent = merged_idents[cnorm]
+            ent["thread_ids"] = merge_unique_str_list(ent["thread_ids"], tids)
+            ent["variants"] = merge_unique_str_list(ent["variants"], variants)
+            ent["mention_count"] += int(mcnt or 0)
+        else:
+            merged_idents[cnorm] = {
+                "display_label": canon_disp,
+                "kind": kind or "descriptor",
+                "thread_ids": tids,
+                "variants": variants,
+                "mention_count": int(mcnt or 0),
+            }
+
+    cur.execute("DELETE FROM watchdog_identifiers WHERE chat_id = ?;", (chat_id,))
+    for cnorm, ent in merged_idents.items():
+        cur.execute(
+            "INSERT INTO watchdog_identifiers "
+            "(chat_id, identifier_norm, display_label, kind, thread_ids_json, raw_variants_json, mention_count, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+            (
+                chat_id,
+                cnorm,
+                ent["display_label"],
+                ent["kind"],
+                json.dumps(ent["thread_ids"], ensure_ascii=False),
+                json.dumps(ent["variants"], ensure_ascii=False),
+                ent["mention_count"],
+                now_iso,
+            ),
+        )
+
+    # 2. Fold watchdog_extracted_people (status = 'raw')
+    merged_people: Dict[str, Dict[str, Any]] = {}
+    for pid, name, _, role, attrs_raw, first_tid, seen_raw, first_mid, created_at in people_rows:
+        canon_name = cmap.get(name, name).strip() or name
+        cnorm = normalize_label(canon_name)
+        if not cnorm:
+            continue
+        canon_attrs = merge_unique_str_list([], [cmap.get(a, a) for a in load_json_list(attrs_raw)])
+        seen_tids = load_json_list(seen_raw)
+        if cnorm in merged_people:
+            ent = merged_people[cnorm]
+            ent["attributes"] = merge_unique_str_list(ent["attributes"], canon_attrs)
+            ent["seen_threads"] = merge_unique_str_list(ent["seen_threads"], seen_tids)
+            if not ent["role"] and role:
+                ent["role"] = role
+        else:
+            merged_people[cnorm] = {
+                "name": canon_name,
+                "role": role or "",
+                "attributes": canon_attrs,
+                "first_thread_id": first_tid or "",
+                "seen_threads": seen_tids,
+                "first_msg_id": first_mid,
+                "created_at": created_at or now_iso,
+            }
+
+    cur.execute("DELETE FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw';", (chat_id,))
+    for cnorm, ent in merged_people.items():
+        cur.execute(
+            "INSERT INTO watchdog_extracted_people "
+            "(chat_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, "
+            "first_msg_id, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', ?, ?);",
+            (
+                chat_id,
+                ent["name"],
+                cnorm,
+                ent["role"],
+                json.dumps(ent["attributes"], ensure_ascii=False),
+                ent["first_thread_id"],
+                json.dumps(ent["seen_threads"], ensure_ascii=False),
+                ent["first_msg_id"],
+                ent["created_at"],
+                now_iso,
+            ),
+        )
+
+    conn.commit()
+    conn.close()
+    return {
+        "identifiers_before": len(ident_rows),
+        "identifiers_after": len(merged_idents),
+        "people_before": len(people_rows),
+        "people_after": len(merged_people),
+    }

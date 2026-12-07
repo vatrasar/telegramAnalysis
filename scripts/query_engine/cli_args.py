@@ -214,4 +214,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resolve-staged-facts-batch", type=str, metavar="JSON", help="Promote, merge, or reject staged facts into discovered_facts (JSON array or file path)")
     parser.add_argument("--no-vector-dedup", action="store_true", help="Disable vector similarity in --pending-staged-facts (uses lexical fallback with disclosure)")
 
+    # Watchdog v2, Thread-Level Disambiguation & Stage 5 Deep Profiling flags
+    parser.add_argument("--run-entity-watchdog", action="store_true", help="Run Watchdog v2 (Process A chronological + Process B parallel + normalization + staging)")
+    parser.add_argument("--disambiguate-identifiers", action="store_true", help="Map Process B identifiers & homonyms to chat_entities and disambiguate threads via System 1")
+    parser.add_argument("--pending-disambiguations", action="store_true", help="List thread-identifier pairs awaiting System-2 disambiguation (status=needs_system2)")
+    parser.add_argument("--resolve-disambiguations-batch", type=str, metavar="FILE_OR_JSON", help="Persist System-2 disambiguation verdicts (resolved|neither_npc|multiple|unresolved_ambiguous)")
+    parser.add_argument("--entity-salience-report", action="store_true", help="Compute deterministic Stage-5 salience scorecard from discovered_facts and thread metrics")
+    parser.add_argument("--plan-deep-profile-batches", action="store_true", help="Build Stage-5 DB-first fact indices and Overlap-First batches over unaudited threads only")
+    parser.add_argument("--concurrency", type=int, default=4, help="Worker concurrency for Watchdog v2 / disambiguation (default: 4)")
+    parser.add_argument("--max-shard-size", type=int, default=25, help="Max unaudited threads per shard for --plan-deep-profile-batches (default: 25)")
+    parser.add_argument("--output-dir", type=str, help="Output directory for --plan-deep-profile-batches entity fact indices")
+
     return parser
