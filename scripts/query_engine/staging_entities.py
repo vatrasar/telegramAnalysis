@@ -451,6 +451,9 @@ def record_distinct_pair(
         status = 'verified_distinct', audited_at = ?, reason = ?;
     """, (chat_id, pair_a, pair_b, now_iso, reason_clean, now_iso, reason_clean))
 
+    from watchdog_engine.duplicate_flags import mark_duplicate_flag_resolved
+    mark_duplicate_flag_resolved(conn, chat_id, name1, name2, "distinct", now_iso)
+
     conn.commit()
     conn.close()
 

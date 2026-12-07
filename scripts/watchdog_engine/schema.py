@@ -100,6 +100,25 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_thread_id_res_chat_status "
         "ON thread_identifier_resolutions(chat_id, status);"
     )
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS entity_duplicate_flags (
+        flag_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        entity_a TEXT NOT NULL,
+        entity_b TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        thread_id TEXT DEFAULT '',
+        flagged_by TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        resolved_at TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(chat_id, entity_a, entity_b)
+    );
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_entity_dup_flags_chat_status "
+        "ON entity_duplicate_flags(chat_id, status);"
+    )
     conn.commit()
 
 

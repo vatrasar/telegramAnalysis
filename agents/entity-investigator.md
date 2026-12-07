@@ -91,7 +91,8 @@ Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id
 ### Step 5: Thread Identifier Disambiguation Mode
 When invoked to resolve `needs_system2` `(thread_id, identifier)` pairs from `--pending-disambiguations`:
 1. Inspect the flagged thread via `query_chat.py -C <chat_id> -t <thread_id>` and, if context cuts off or antecedents are earlier, escalate to `--backward` / adjacent threads or `--around <msg_id> -n 8`.
-2. Commit verdicts via:
+2. If thread proof shows two registered candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag via `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<A>" "<B>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
+3. Commit verdicts via:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-disambiguations-batch '[
      {"thread_id": "<tid>", "identifier": "<label>", "status": "resolved|neither_npc|multiple|unresolved_ambiguous", "resolved_entity": "<optional_name_or_id>", "notes": "<brief proof [#ID]>"}

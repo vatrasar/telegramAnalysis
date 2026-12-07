@@ -11,8 +11,10 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
     run_disambig = getattr(args, "disambiguate_identifiers", False)
     show_pending_disambig = getattr(args, "pending_disambiguations", False)
     resolve_disambig_raw = getattr(args, "resolve_disambiguations_batch", None)
+    flag_dup_pair = getattr(args, "flag_duplicate_entity", None)
+    show_dup_flags = getattr(args, "pending_duplicate_flags", False)
 
-    if not any([run_wd, run_disambig, show_pending_disambig, resolve_disambig_raw]):
+    if not any([run_wd, run_disambig, show_pending_disambig, resolve_disambig_raw, flag_dup_pair, show_dup_flags]):
         return False
 
     if not resolved_chat_id:
@@ -20,11 +22,39 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
         sys.exit(1)
 
     from watchdog_engine import (
+        flag_duplicate_entity,
         get_pending_disambiguations,
+        get_pending_duplicate_flags,
         resolve_disambiguations_batch,
         run_identifier_disambiguation,
         run_watchdog_scan_v2,
     )
+
+    if flag_dup_pair:
+        ent_a, ent_b = flag_dup_pair[0], flag_dup_pair[1]
+        tid = getattr(args, "fact_thread", None) or getattr(args, "staging_thread", None) or ""
+        reason = getattr(args, "reason", None) or "Suspected duplicate discovered during thread inspection"
+        fby = getattr(args, "discovered_by", None) or getattr(args, "inspected_by", None) or ""
+        res = flag_duplicate_entity(args.db, resolved_chat_id, ent_a, ent_b, reason=reason, thread_id=tid, flagged_by=fby)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif "error" in res:
+            print(f"[!] Error: {res['error']}")
+            sys.exit(1)
+        else:
+            print(f"[✓] Flagged suspected duplicate pair: '{res['entity_a']}' <-> '{res['entity_b']}' ({res['reason']}).")
+        return True
+
+    if show_dup_flags:
+        flags = get_pending_duplicate_flags(args.db, resolved_chat_id)
+        if getattr(args, "json", False):
+            print(json.dumps({"chat_id": resolved_chat_id, "pending_count": len(flags), "pending_flags": flags}, indent=2, ensure_ascii=False))
+        else:
+            print(f"=== PENDING DUPLICATE ENTITY FLAGS ({len(flags)}) [{resolved_chat_id}] ===")
+            for fl in flags:
+                t_info = f" (thread={fl['thread_id']})" if fl["thread_id"] else ""
+                print(f"  - [#{fl['flag_id']}] '{fl['entity_a']}' <-> '{fl['entity_b']}'{t_info}: {fl['reason']}")
+        return True
 
     if run_wd:
         res = run_watchdog_scan_v2(

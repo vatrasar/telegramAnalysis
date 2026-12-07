@@ -63,6 +63,7 @@ tools: [read_file, run_command]
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --record-facts-batch '[{"fact_summary":"<Precise factual statement>","category":"<finances|decisions|housing|career|health|relationships|biography>","quote":"[#<msg_id> | YYYY-MM-DD] \"<verbatim quote>\""}]' --fact-thread <thread_id> --discovered-by "search-investigator"
    ```
+2. If thread proof shows two ALREADY-REGISTERED entities in `--entity-briefs` (e.g. `Caleb` and `CJ`) are the SAME person, flag them for merge: `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<EntityA>" "<EntityB>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
 2. If an unmapped relationally salient third party appears in the shard, stage immediately:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --stage-entity "<Name>" --role "<Role>" --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>" --source-thread <thread_id>

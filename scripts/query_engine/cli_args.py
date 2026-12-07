@@ -206,5 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pending-disambiguations", action="store_true", help="List thread-identifier pairs awaiting System-2 disambiguation (status=needs_system2)")
     parser.add_argument("--resolve-disambiguations-batch", type=str, metavar="FILE_OR_JSON", help="Persist System-2 disambiguation verdicts (resolved|neither_npc|multiple|unresolved_ambiguous)")
     parser.add_argument("--concurrency", type=int, default=4, help="Worker concurrency for Watchdog v2 / disambiguation (default: 4)")
+    parser.add_argument("--flag-duplicate-entity", nargs=2, metavar=("ENTITY_A", "ENTITY_B"), help="Flag two registered entities in chat_entities as suspected duplicates for reconciler merge")
+    parser.add_argument("--pending-duplicate-flags", action="store_true", help="Display pending suspected duplicate entity pairs awaiting reconciler resolution")
 
     return parser
