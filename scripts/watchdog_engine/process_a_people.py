@@ -6,6 +6,8 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from query_engine.entities import ensure_entities_tables
+
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
 from .schema import (
     connect_wal,
@@ -69,9 +71,15 @@ def _load_initial_known_people(conn: sqlite3.Connection, chat_id: str) -> Dict[s
     cur = conn.cursor()
     cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
     if cur.fetchone()[0] > 0:
+        ensure_entities_tables(conn)
+        cur.execute("PRAGMA table_info(chat_entities);")
+        cols = {c[1] for c in cur.fetchall()}
+        labels_sel = "COALESCE(source_labels, '')" if "source_labels" in cols else "''"
+        desc_sel = "COALESCE(associated_descriptors, '')" if "associated_descriptors" in cols else "''"
+        conf_clause = " AND LOWER(COALESCE(confidence, '')) != 'rejected'" if "confidence" in cols else ""
         cur.execute(
-            "SELECT name_or_alias, verified_role, associated_descriptors, source_labels "
-            "FROM chat_entities WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected';",
+            f"SELECT name_or_alias, verified_role, {desc_sel}, {labels_sel} "
+            f"FROM chat_entities WHERE chat_id = ?{conf_clause};",
             (chat_id,),
         )
         for name, role, desc, labels in cur.fetchall():
