@@ -5,6 +5,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from watchdog_engine.thread_annotations import get_entity_confusable_labels
 
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
@@ -76,6 +77,7 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
         (chat_id,),
     )
     rows = cur.fetchall()
+    confusable_map = get_entity_confusable_labels(conn, chat_id)
     conn.close()
 
     index: List[Dict[str, Any]] = []
@@ -92,6 +94,7 @@ def get_entity_briefs_index(db_path: str, chat_id: str) -> List[Dict[str, Any]]:
             "one_liner": one_liner,
             "is_romantic": bool(r["is_romantic"]),
             "is_ex_partner": bool(r["is_ex_partner"]),
+            "confusable_labels": confusable_map.get(r["entity_id"], []),
         })
     return index
 
@@ -268,6 +271,9 @@ def print_entity_briefs_index(index: List[Dict[str, Any]], chat_id: str) -> None
             tags.append("romantic")
         if item["is_ex_partner"]:
             tags.append("ex")
+        conf = item.get("confusable_labels") or []
+        if conf:
+            tags.append(f"confusable:{'/'.join(conf[:3])}")
         tag_str = f" [{','.join(tags)}]" if tags else ""
         print(f"  • {item['entity_id']:<28} | {item['name_or_alias']}{tag_str} — {item['one_liner']}")
     print("-" * 80)

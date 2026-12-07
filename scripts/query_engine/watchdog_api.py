@@ -394,17 +394,53 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                 )
                 overall_failed = True
 
-        # 2. Check conflation audit
+        # 1b. Check pending System-2 thread identifier disambiguations
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_identifier_resolutions';")
+        has_tir_table = cur.fetchone()[0] > 0
+        pending_sys2_disambig = 0
+        has_tir_rows = False
+        if has_tir_table:
+            cur.execute("SELECT COUNT(*) FROM thread_identifier_resolutions WHERE chat_id = ?;", (cid,))
+            has_tir_rows = cur.fetchone()[0] > 0
+            cur.execute(
+                "SELECT thread_id, identifier, notes FROM thread_identifier_resolutions "
+                "WHERE chat_id = ? AND status = 'needs_system2' LIMIT 10;",
+                (cid,),
+            )
+            pending_dis = cur.fetchall()
+            cur.execute(
+                "SELECT COUNT(*) FROM thread_identifier_resolutions WHERE chat_id = ? AND status = 'needs_system2';",
+                (cid,),
+            )
+            pending_sys2_disambig = cur.fetchone()[0]
+            if pending_sys2_disambig > 0:
+                print(f"[!] GATE BLOCKED: {pending_sys2_disambig} thread-level identifier disambiguation(s) require System-2 resolution!")
+                for ptid, pident, pnotes in pending_dis:
+                    print(f"    - Thread {ptid} | \"{pident}\" ({pnotes})")
+                print(
+                    f"    ACTION: Inspect via '--pending-disambiguations' and resolve via "
+                    f"'--resolve-disambiguations-batch' (resolved|neither_npc|multiple|unresolved_ambiguous)."
+                )
+                overall_failed = True
+
+        # 2. Check conflation audit (skipped for non-HARD_ANCHOR collisions when Watchdog v2 thread disambiguation cleared)
         caudit = run_conflation_audit(db_path, cid)
-        high_risk_count = caudit.get("high_risk_unresolved", 0)
-        if high_risk_count > 0:
-            print(f"[!] GATE BLOCKED: Conflation audit detected {high_risk_count} unresolved HIGH_RISK collisions!")
-            for cp in caudit.get("collision_pairs", []):
-                if cp.get("risk_level") == "HIGH_RISK":
-                    e1_name = cp["entity_1"]["name"]
-                    e2_name = cp["entity_2"]["name"]
-                    reasons = "; ".join(cp.get("reasons", []))
-                    print(f"    - Collision: '{e1_name}' vs '{e2_name}' ({reasons})")
+        unresolved_hr = [
+            cp for cp in caudit.get("collision_pairs", [])
+            if cp.get("risk_level") == "HIGH_RISK"
+            and not (
+                has_tir_rows
+                and pending_sys2_disambig == 0
+                and not any("HARD_ANCHOR_OVERLAP" in str(r) for r in (cp.get("reasons") or []))
+            )
+        ]
+        if unresolved_hr:
+            print(f"[!] GATE BLOCKED: Conflation audit detected {len(unresolved_hr)} unresolved HIGH_RISK collisions!")
+            for cp in unresolved_hr:
+                e1_name = cp["entity_1"]["name"]
+                e2_name = cp["entity_2"]["name"]
+                reasons = "; ".join(cp.get("reasons", []))
+                print(f"    - Collision: '{e1_name}' vs '{e2_name}' ({reasons})")
             print(f"    ACTION: Dispatch an entity-investigator for disambiguation scan and record distinct pairs via '--record-distinct-pair' or merge via '--merge-entity'.")
             overall_failed = True
 

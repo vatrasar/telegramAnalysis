@@ -39,6 +39,8 @@ def init_and_load_config() -> Dict[str, Any]:
                 "triage_model": "~perplexity/pplx-decider-latest",
                 "summary_model": "scaledown/summarize",
                 "extraction_model": "scaledown/extract",
+                "normalization_model": "YOUR_LIGHTWEIGHT_NORMALIZATION_MODEL_HERE",
+                "normalization_reasoning": False,
                 "dev_feedback": False
             }
             with open(CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -261,6 +263,7 @@ def main() -> int:
     parser.add_argument("--triage", action="store_true", help="Validate only System-1 triage model connectivity")
     parser.add_argument("--summary", action="store_true", help="Validate only Summary model connectivity")
     parser.add_argument("--extraction", action="store_true", help="Validate only Extraction model connectivity")
+    parser.add_argument("--normalization", action="store_true", help="Validate only Normalization model connectivity")
     args = parser.parse_args()
 
     config = init_and_load_config()
@@ -270,6 +273,7 @@ def main() -> int:
     triage_model = str(config.get("triage_model", "~perplexity/pplx-decider-latest")).strip()
     summary_model = str(config.get("summary_model", "scaledown/summarize")).strip()
     extraction_model = str(config.get("extraction_model", "scaledown/extract")).strip()
+    normalization_model = str(config.get("normalization_model", "")).strip()
 
     if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key or api_key.startswith("YOUR_"):
         print("[ACTION_REQUIRED] OpenRouter API key has not been set yet!")
@@ -277,11 +281,12 @@ def main() -> int:
         print("  -> Please replace placeholder with your real OpenRouter API key.")
         return 2
 
-    any_specific = args.embeddings or args.triage or args.summary or args.extraction
+    any_specific = args.embeddings or args.triage or args.summary or args.extraction or args.normalization
     check_embeddings = args.embeddings or not any_specific
     check_triage = args.triage or not any_specific
     check_summary = args.summary or not any_specific
     check_extraction = args.extraction or not any_specific
+    check_normalization = args.normalization or not any_specific
 
     codes = []
     print("=" * 70)
@@ -309,6 +314,15 @@ def main() -> int:
 
     if check_extraction and extraction_model:
         codes.append(test_model_connectivity(api_key, extraction_model, "Extraction"))
+
+    if check_normalization:
+        if normalization_model and not normalization_model.startswith("YOUR_"):
+            codes.append(test_model_connectivity(api_key, normalization_model, "Normalization"))
+        elif args.normalization:
+            print("[ACTION_REQUIRED] normalization_model is not configured in config/embeddings_config.json!")
+            return 2
+        else:
+            print("[INFO] Optional 'normalization_model' not set in config/embeddings_config.json (needed for Watchdog v2 identifier lemmatization).")
 
     return max(codes) if codes else 0
 

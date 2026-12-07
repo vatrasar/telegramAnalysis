@@ -200,4 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--entity-profile-map", type=str, metavar="NAME", help="Pre-map threads and extract Module A (Bio) & Module B (Relational) facts for target entity via System-1")
     parser.add_argument("--entity-profile-queue", action="store_true", help="Batch pre-map all registered entities via System-1 dual-gate into a compact Phase B dispatch queue")
 
+    # Watchdog v2 & Thread-Level Disambiguation flags
+    parser.add_argument("--run-entity-watchdog", action="store_true", help="Run Watchdog v2 (Process A chronological + Process B parallel + normalization + staging)")
+    parser.add_argument("--disambiguate-identifiers", action="store_true", help="Map Process B identifiers & homonyms to chat_entities and disambiguate threads via System 1")
+    parser.add_argument("--pending-disambiguations", action="store_true", help="List thread-identifier pairs awaiting System-2 disambiguation (status=needs_system2)")
+    parser.add_argument("--resolve-disambiguations-batch", type=str, metavar="FILE_OR_JSON", help="Persist System-2 disambiguation verdicts (resolved|neither_npc|multiple|unresolved_ambiguous)")
+    parser.add_argument("--concurrency", type=int, default=4, help="Worker concurrency for Watchdog v2 / disambiguation (default: 4)")
+
     return parser

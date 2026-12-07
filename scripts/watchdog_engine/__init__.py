@@ -1,0 +1,59 @@
+"""Watchdog v2: Script-driven Entity Extraction, Identifier Normalization & Per-Thread Disambiguation."""
+
+from .clients import (
+    call_decisions_api,
+    call_extraction_schema,
+    call_normalization_llm,
+    get_normalization_reasoning,
+    load_normalization_model,
+    load_watchdog_models,
+)
+from .identifier_disambiguator import (
+    DISAMBIGUATION_CONFIDENCE_THRESHOLD,
+    IDENTIFIER_MATCH_THRESHOLD,
+    detect_homonymous_name_identifiers,
+    disambiguate_thread_identifier_system1,
+    get_pending_disambiguations,
+    map_identifier_to_entities_system1,
+    resolve_disambiguations_batch,
+    run_identifier_disambiguation,
+)
+from .identifier_normalizer import canonicalize_labels_batch, normalize_watchdog_outputs
+from .process_a_people import run_process_a_chronological
+from .process_b_identifiers import run_process_b_identifiers
+from .schema import connect_wal, ensure_watchdog_v2_tables, normalize_label
+from .staging_prep import prepare_staging_from_watchdog, run_watchdog_scan_v2
+from .thread_annotations import (
+    format_thread_entity_header,
+    get_entity_confusable_labels,
+    get_thread_resolutions,
+)
+
+__all__ = [
+    "DISAMBIGUATION_CONFIDENCE_THRESHOLD",
+    "IDENTIFIER_MATCH_THRESHOLD",
+    "call_decisions_api",
+    "call_extraction_schema",
+    "call_normalization_llm",
+    "canonicalize_labels_batch",
+    "connect_wal",
+    "detect_homonymous_name_identifiers",
+    "disambiguate_thread_identifier_system1",
+    "ensure_watchdog_v2_tables",
+    "format_thread_entity_header",
+    "get_entity_confusable_labels",
+    "get_normalization_reasoning",
+    "get_pending_disambiguations",
+    "get_thread_resolutions",
+    "load_normalization_model",
+    "load_watchdog_models",
+    "map_identifier_to_entities_system1",
+    "normalize_label",
+    "normalize_watchdog_outputs",
+    "prepare_staging_from_watchdog",
+    "resolve_disambiguations_batch",
+    "run_identifier_disambiguation",
+    "run_process_a_chronological",
+    "run_process_b_identifiers",
+    "run_watchdog_scan_v2",
+]

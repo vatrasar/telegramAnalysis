@@ -9,6 +9,7 @@ from .formatters import format_message_text
 from .thread_resolver import resolve_canonical_thread_id
 from .reply_context import fetch_missing_reply_parents, format_missing_reply_parents_block
 from .chain_context import get_chain_context, format_part_badge, format_snippet_context_footer
+from watchdog_engine.thread_annotations import get_thread_resolutions, format_thread_entity_header
 
 
 def get_thread_snippets(
@@ -217,6 +218,7 @@ def get_thread_snippets(
                 "initiator": initiator,
                 "summary_short": summary_short,
                 "chain_context": chain_ctx,
+                "thread_resolutions": get_thread_resolutions(conn, c_id, thread_id),
                 "candidates": candidates,
                 "audit": audit_data,
                 "auto_escalated": True,
@@ -296,6 +298,7 @@ def get_thread_snippets(
             "initiator": initiator,
             "summary_short": summary_short,
             "chain_context": chain_ctx,
+            "thread_resolutions": get_thread_resolutions(conn, c_id, thread_id),
             "candidates": candidates,
             "audit": audit_data,
             "auto_escalated": False,
@@ -335,6 +338,9 @@ def print_thread_snippets(data: Dict[str, Any], seen_chains: Optional[Dict[str, 
         print(f"   ⚡ SAFEGUARD AUTO-ESCALATION: {reason_desc}")
         print(f"   🔒 NOTICE TO AGENT: Full continuous thread dialogue is displayed below.")
         print(f"      DO NOT re-query this thread with '-t' / '--force' (Context is 100% complete).")
+        ent_hdr = format_thread_entity_header(data.get("thread_resolutions"), indent="   ")
+        if ent_hdr:
+            print(ent_hdr)
         print("=" * 80)
         if data.get("referenced_parents"):
             print(format_missing_reply_parents_block(data["referenced_parents"]))
@@ -382,6 +388,9 @@ def print_thread_snippets(data: Dict[str, Any], seen_chains: Optional[Dict[str, 
             print(f"      ❓ Unresolved / 'he/she' Clues: {aud['unresolved_pronouns']}")
         if aud.get("findings_summary"):
             print(f"      📋 Findings: {aud['findings_summary']}")
+    ent_hdr = format_thread_entity_header(data.get("thread_resolutions"), indent="   ")
+    if ent_hdr:
+        print(ent_hdr)
     print("=" * 80)
 
     snippets = data.get("snippets", [])

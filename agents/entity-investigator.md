@@ -88,14 +88,15 @@ python3 .agents/scripts/query_chat.py -C <chat_id> \
 ```
 Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>`.
 
-### Step 5: Disambiguation Scan Mode (Pair Comparison)
-When invoked for suspected conflation/collision (Entity A vs Entity B):
-```bash
-python3 .agents/scripts/query_chat.py -C <chat_id> -ts <tid1> <tid2> --mentions "<NameA>" --mentions "<NameB>"
-```
-Determine conclusively and report verdict to Supervisor:
-- `SAME INDIVIDUAL (Merge)`: same biography, overlapping timeline, or identical personal relationship + anchor quotes.
-- `TWO DISTINCT INDIVIDUALS`: divergent traits/locations/professions or explicit subject distinction + anchor quotes.
+### Step 5: Thread Identifier Disambiguation Mode
+When invoked to resolve `needs_system2` `(thread_id, identifier)` pairs from `--pending-disambiguations`:
+1. Inspect the flagged thread via `query_chat.py -C <chat_id> -t <thread_id>` and, if context cuts off or antecedents are earlier, escalate to `--backward` / adjacent threads or `--around <msg_id> -n 8`.
+2. Commit verdicts via:
+   ```bash
+   python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-disambiguations-batch '[
+     {"thread_id": "<tid>", "identifier": "<label>", "status": "resolved|neither_npc|multiple|unresolved_ambiguous", "resolved_entity": "<optional_name_or_id>", "notes": "<brief proof [#ID]>"}
+   ]'
+   ```
 
 ### Step 6: Ultra-Compact Handshake to Supervisor (Database-First IPC)
 [IPC-HANDSHAKE: all findings MUST already be in SQLite (`staging_entities`, `inspected_threads`, `discovered_facts`) !FORBID JSON payloads, entity lists, verbatim quote dumps, narrative explanations]
