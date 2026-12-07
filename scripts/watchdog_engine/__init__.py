@@ -1,5 +1,6 @@
 """Watchdog v2: Script-driven Entity Extraction, Identifier Normalization & Per-Thread Disambiguation."""
 
+from .audit_packets import apply_watchdog_audit_decision, get_next_watchdog_audit_batch
 from .clients import (
     call_decisions_api,
     call_extraction_schema,
@@ -13,6 +14,12 @@ from .duplicate_flags import (
     get_pending_duplicate_flags,
     mark_duplicate_flag_resolved,
     repoint_on_registered_merge,
+)
+from .escalations import (
+    format_escalations_for_supervisor,
+    get_pending_escalations,
+    queue_watchdog_escalation,
+    resolve_watchdog_escalation,
 )
 from .identifier_disambiguator import (
     DISAMBIGUATION_CONFIDENCE_THRESHOLD,
@@ -34,10 +41,18 @@ from .thread_annotations import (
     get_entity_confusable_labels,
     get_thread_resolutions,
 )
+from .verification import (
+    build_retry_state,
+    resolve_evidence_msg_id,
+    verify_process_a_extraction,
+    verify_process_b_extraction,
+)
 
 __all__ = [
     "DISAMBIGUATION_CONFIDENCE_THRESHOLD",
     "IDENTIFIER_MATCH_THRESHOLD",
+    "apply_watchdog_audit_decision",
+    "build_retry_state",
     "call_decisions_api",
     "call_extraction_schema",
     "call_normalization_llm",
@@ -47,11 +62,14 @@ __all__ = [
     "disambiguate_thread_identifier_system1",
     "ensure_watchdog_v2_tables",
     "flag_duplicate_entity",
+    "format_escalations_for_supervisor",
     "format_thread_entity_header",
     "get_entity_confusable_labels",
+    "get_next_watchdog_audit_batch",
     "get_normalization_reasoning",
     "get_pending_disambiguations",
     "get_pending_duplicate_flags",
+    "get_pending_escalations",
     "get_thread_resolutions",
     "load_normalization_model",
     "load_watchdog_models",
@@ -60,10 +78,15 @@ __all__ = [
     "normalize_label",
     "normalize_watchdog_outputs",
     "prepare_staging_from_watchdog",
+    "queue_watchdog_escalation",
     "repoint_on_registered_merge",
     "resolve_disambiguations_batch",
+    "resolve_evidence_msg_id",
+    "resolve_watchdog_escalation",
     "run_identifier_disambiguation",
     "run_process_a_chronological",
     "run_process_b_identifiers",
     "run_watchdog_scan_v2",
+    "verify_process_a_extraction",
+    "verify_process_b_extraction",
 ]

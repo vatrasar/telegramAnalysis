@@ -85,12 +85,30 @@ def normalize_watchdog_outputs(
     )
     people_rows = cur.fetchall()
 
+    cur.execute(
+        "SELECT evidence_id, person_norm_key, attribute_text, attribute_norm, thread_id, msg_id, source_stage, audit_status, created_at "
+        "FROM watchdog_attribute_evidence WHERE chat_id = ?;",
+        (chat_id,),
+    )
+    attr_ev_rows = cur.fetchall()
+
+    cur.execute(
+        "SELECT evidence_id, identifier_norm, display_label, thread_id, msg_id, source_stage, audit_status, created_at "
+        "FROM watchdog_identifier_evidence WHERE chat_id = ?;",
+        (chat_id,),
+    )
+    ident_ev_rows = cur.fetchall()
+
     all_surface: List[str] = []
     for _, disp, _, _, _, _ in ident_rows:
         all_surface.append(disp)
     for _, name, _, _, attrs_raw, _, _, _, _ in people_rows:
         all_surface.append(name)
         all_surface.extend(load_json_list(attrs_raw))
+    for _, _, atext, _, _, _, _, _, _ in attr_ev_rows:
+        all_surface.append(atext)
+    for _, _, dlabel, _, _, _, _, _ in ident_ev_rows:
+        all_surface.append(dlabel)
 
     if not all_surface:
         conn.close()
@@ -98,6 +116,7 @@ def normalize_watchdog_outputs(
 
     cmap = canonicalize_labels_batch(all_surface, api_key, normalization_model, normalize_fn=normalize_fn)
     now_iso = datetime.now(timezone.utc).isoformat()
+    person_key_remap: Dict[str, str] = {}
 
     # 1. Fold watchdog_identifiers
     merged_idents: Dict[str, Dict[str, Any]] = {}
@@ -142,11 +161,14 @@ def normalize_watchdog_outputs(
 
     # 2. Fold watchdog_extracted_people (status = 'raw')
     merged_people: Dict[str, Dict[str, Any]] = {}
-    for pid, name, _, role, attrs_raw, first_tid, seen_raw, first_mid, created_at in people_rows:
+    for pid, name, old_nk, role, attrs_raw, first_tid, seen_raw, first_mid, created_at in people_rows:
         canon_name = cmap.get(name, name).strip() or name
         cnorm = normalize_label(canon_name)
         if not cnorm:
             continue
+        if old_nk:
+            person_key_remap[str(old_nk)] = cnorm
+        person_key_remap[normalize_label(name)] = cnorm
         canon_attrs = merge_unique_str_list([], [cmap.get(a, a) for a in load_json_list(attrs_raw)])
         seen_tids = load_json_list(seen_raw)
         if cnorm in merged_people:
@@ -171,8 +193,8 @@ def normalize_watchdog_outputs(
         cur.execute(
             "INSERT INTO watchdog_extracted_people "
             "(chat_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, "
-            "first_msg_id, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', ?, ?);",
+            "first_msg_id, status, audit_status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', 'pending', ?, ?);",
             (
                 chat_id,
                 ent["name"],
@@ -186,6 +208,71 @@ def normalize_watchdog_outputs(
                 now_iso,
             ),
         )
+
+    # 3. Fold watchdog_attribute_evidence preserving msg_id, thread_id, and audit_status
+    if attr_ev_rows:
+        merged_attr_ev: Dict[tuple, Dict[str, Any]] = {}
+        for _, pnk, atext, _, tid, mid, src_stage, astatus, created_at in attr_ev_rows:
+            new_pnk = person_key_remap.get(str(pnk), str(pnk))
+            canon_attr = cmap.get(atext, atext).strip() or atext
+            anorm = normalize_label(canon_attr)
+            if not new_pnk or not anorm:
+                continue
+            key = (new_pnk, anorm, str(tid))
+            if key not in merged_attr_ev:
+                merged_attr_ev[key] = {
+                    "attr_text": canon_attr,
+                    "msg_id": mid,
+                    "source_stage": src_stage or "process_a",
+                    "audit_status": astatus or "pending",
+                    "created_at": created_at or now_iso,
+                }
+            elif merged_attr_ev[key]["msg_id"] is None and mid is not None:
+                merged_attr_ev[key]["msg_id"] = mid
+        cur.execute("DELETE FROM watchdog_attribute_evidence WHERE chat_id = ?;", (chat_id,))
+        for (new_pnk, anorm, tid), ev in merged_attr_ev.items():
+            cur.execute(
+                "INSERT INTO watchdog_attribute_evidence "
+                "(chat_id, person_norm_key, attribute_text, attribute_norm, thread_id, msg_id, "
+                "source_stage, audit_status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                (
+                    chat_id, new_pnk, ev["attr_text"], anorm, tid, ev["msg_id"],
+                    ev["source_stage"], ev["audit_status"], ev["created_at"], now_iso,
+                ),
+            )
+
+    # 4. Fold watchdog_identifier_evidence preserving msg_id, thread_id, and audit_status
+    if ident_ev_rows:
+        merged_ident_ev: Dict[tuple, Dict[str, Any]] = {}
+        for _, _, dlabel, tid, mid, src_stage, astatus, created_at in ident_ev_rows:
+            canon_disp = cmap.get(dlabel, dlabel).strip() or dlabel
+            inorm = normalize_label(canon_disp)
+            if not inorm:
+                continue
+            key = (inorm, str(tid))
+            if key not in merged_ident_ev:
+                merged_ident_ev[key] = {
+                    "display_label": canon_disp,
+                    "msg_id": mid,
+                    "source_stage": src_stage or "process_b",
+                    "audit_status": astatus or "pending",
+                    "created_at": created_at or now_iso,
+                }
+            elif merged_ident_ev[key]["msg_id"] is None and mid is not None:
+                merged_ident_ev[key]["msg_id"] = mid
+        cur.execute("DELETE FROM watchdog_identifier_evidence WHERE chat_id = ?;", (chat_id,))
+        for (inorm, tid), ev in merged_ident_ev.items():
+            cur.execute(
+                "INSERT INTO watchdog_identifier_evidence "
+                "(chat_id, identifier_norm, display_label, thread_id, msg_id, "
+                "source_stage, audit_status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                (
+                    chat_id, inorm, ev["display_label"], tid, ev["msg_id"],
+                    ev["source_stage"], ev["audit_status"], ev["created_at"], now_iso,
+                ),
+            )
 
     conn.commit()
     conn.close()

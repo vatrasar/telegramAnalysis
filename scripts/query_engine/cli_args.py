@@ -202,6 +202,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Watchdog v2 & Thread-Level Disambiguation flags
     parser.add_argument("--run-entity-watchdog", action="store_true", help="Run Watchdog v2 (Process A chronological + Process B parallel + normalization + staging)")
+    parser.add_argument("--pause-on-escalation", action="store_true", help="Pause --run-entity-watchdog immediately when a thread fails System-1 verification twice")
+    parser.add_argument("--defer-staging", action="store_true", help="Defer staging_entities prep until post-Watchdog System-2 audit completes")
+    parser.add_argument("--pending-watchdog-escalations", action="store_true", help="Display pending Watchdog v2 System-2 escalations")
+    parser.add_argument("--resolve-watchdog-escalation", type=int, metavar="ESCALATION_ID", help="Commit System-2 supervisor decision for an escalated thread")
+    parser.add_argument("--resolution", type=str, help="JSON string or file path for --resolve-watchdog-escalation")
+    parser.add_argument("--no-findings", action="store_true", help="Resolve --resolve-watchdog-escalation with no people/attributes/identifiers added")
+    parser.add_argument("--watchdog-audit-batch", action="store_true", help="Fetch next context-budgeted snippet batch for post-Watchdog hallucination audit")
+    parser.add_argument("--max-items", type=int, default=8, help="Max groups per --watchdog-audit-batch (default: 8)")
+    parser.add_argument("--max-chars", type=int, default=12000, help="Max rendered character budget per --watchdog-audit-batch (default: 12000)")
+    parser.add_argument("--apply-watchdog-audit", type=str, metavar="FILE_OR_JSON", help="Persist post-Watchdog hallucination audit decisions (verify/drop/reassign)")
+    parser.add_argument("--finalize-watchdog-staging", action="store_true", help="Run System-1 noise filter and stage verified Watchdog v2 people into staging_entities")
     parser.add_argument("--disambiguate-identifiers", action="store_true", help="Map Process B identifiers & homonyms to chat_entities and disambiguate threads via System 1")
     parser.add_argument("--pending-disambiguations", action="store_true", help="List thread-identifier pairs awaiting System-2 disambiguation (status=needs_system2)")
     parser.add_argument("--resolve-disambiguations-batch", type=str, metavar="FILE_OR_JSON", help="Persist System-2 disambiguation verdicts (resolved|neither_npc|multiple|unresolved_ambiguous)")

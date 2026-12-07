@@ -15,6 +15,7 @@ from .clients import (
     load_normalization_model,
     load_watchdog_models,
 )
+from .escalations import get_pending_escalations
 from .identifier_normalizer import normalize_watchdog_outputs
 from .process_a_people import run_process_a_chronological
 from .process_b_identifiers import run_process_b_identifiers
@@ -82,7 +83,8 @@ def prepare_staging_from_watchdog(
 
     cur.execute(
         "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json "
-        "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw';",
+        "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw' "
+        "AND COALESCE(audit_status, 'pending') != 'rejected';",
         (chat_id,),
     )
     raw_rows = cur.fetchall()
@@ -183,6 +185,8 @@ def run_watchdog_scan_v2(
     chat_id: str,
     force: bool = False,
     concurrency: int = 4,
+    pause_on_escalation: bool = False,
+    defer_staging: bool = False,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     normalize_fn: Optional[Callable[[List[str], str, str, str], Dict[str, str]]] = None,
@@ -194,7 +198,19 @@ def run_watchdog_scan_v2(
     else:
         norm_model = "injected-normalizer"
 
+    if pause_on_escalation:
+        existing_esc = get_pending_escalations(db_path, chat_id)
+        if existing_esc:
+            return {
+                "status": "ESCALATION_REQUIRED",
+                "chat_id": chat_id,
+                "pending_escalations": existing_esc,
+                "process_a": {"threads_scanned": 0, "paused_for_escalation": True},
+                "process_b": {"threads_scanned": 0, "paused_for_escalation": True},
+            }
+
     db_lock = threading.Lock()
+    stop_event = threading.Event() if pause_on_escalation else None
     with ThreadPoolExecutor(max_workers=2) as pair_pool:
         fut_a = pair_pool.submit(
             run_process_a_chronological,
@@ -204,6 +220,8 @@ def run_watchdog_scan_v2(
             triage_model,
             extraction_model,
             force=force,
+            pause_on_escalation=pause_on_escalation,
+            stop_event=stop_event,
             db_lock=db_lock,
             decisions_fn=decisions_fn,
             extract_fn=extract_fn,
@@ -217,12 +235,24 @@ def run_watchdog_scan_v2(
             extraction_model,
             force=force,
             concurrency=concurrency,
+            pause_on_escalation=pause_on_escalation,
+            stop_event=stop_event,
             db_lock=db_lock,
             decisions_fn=decisions_fn,
             extract_fn=extract_fn,
         )
         res_a = fut_a.result()
         res_b = fut_b.result()
+
+    pending_esc = get_pending_escalations(db_path, chat_id)
+    if pending_esc and pause_on_escalation:
+        return {
+            "status": "ESCALATION_REQUIRED",
+            "chat_id": chat_id,
+            "pending_escalations": pending_esc,
+            "process_a": res_a,
+            "process_b": res_b,
+        }
 
     norm_res = normalize_watchdog_outputs(
         db_path=db_path,
@@ -231,6 +261,16 @@ def run_watchdog_scan_v2(
         normalization_model=norm_model,
         normalize_fn=normalize_fn,
     )
+    if defer_staging:
+        return {
+            "status": "READY_FOR_AUDIT",
+            "chat_id": chat_id,
+            "pending_escalations": pending_esc,
+            "process_a": res_a,
+            "process_b": res_b,
+            "normalization": norm_res,
+        }
+
     stage_res = prepare_staging_from_watchdog(
         db_path=db_path,
         chat_id=chat_id,
@@ -240,7 +280,9 @@ def run_watchdog_scan_v2(
         decisions_fn=decisions_fn,
     )
     return {
+        "status": "COMPLETED",
         "chat_id": chat_id,
+        "pending_escalations": pending_esc,
         "process_a": res_a,
         "process_b": res_b,
         "normalization": norm_res,

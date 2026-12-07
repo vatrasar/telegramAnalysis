@@ -8,13 +8,21 @@ from typing import Any, Optional
 def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bool:
     """Handle Watchdog v2 and thread-level identifier disambiguation CLI flags."""
     run_wd = getattr(args, "run_entity_watchdog", False)
+    show_wd_esc = getattr(args, "pending_watchdog_escalations", False)
+    resolve_wd_esc = getattr(args, "resolve_watchdog_escalation", None)
+    run_wd_audit = getattr(args, "watchdog_audit_batch", False)
+    apply_wd_audit = getattr(args, "apply_watchdog_audit", None)
+    finalize_wd_stage = getattr(args, "finalize_watchdog_staging", False)
     run_disambig = getattr(args, "disambiguate_identifiers", False)
     show_pending_disambig = getattr(args, "pending_disambiguations", False)
     resolve_disambig_raw = getattr(args, "resolve_disambiguations_batch", None)
     flag_dup_pair = getattr(args, "flag_duplicate_entity", None)
     show_dup_flags = getattr(args, "pending_duplicate_flags", False)
 
-    if not any([run_wd, run_disambig, show_pending_disambig, resolve_disambig_raw, flag_dup_pair, show_dup_flags]):
+    if not any([
+        run_wd, show_wd_esc, resolve_wd_esc is not None, run_wd_audit, apply_wd_audit, finalize_wd_stage,
+        run_disambig, show_pending_disambig, resolve_disambig_raw, flag_dup_pair, show_dup_flags,
+    ]):
         return False
 
     if not resolved_chat_id:
@@ -22,10 +30,17 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
         sys.exit(1)
 
     from watchdog_engine import (
+        apply_watchdog_audit_decision,
         flag_duplicate_entity,
+        format_escalations_for_supervisor,
+        get_next_watchdog_audit_batch,
         get_pending_disambiguations,
         get_pending_duplicate_flags,
+        get_pending_escalations,
+        load_watchdog_models,
+        prepare_staging_from_watchdog,
         resolve_disambiguations_batch,
+        resolve_watchdog_escalation,
         run_identifier_disambiguation,
         run_watchdog_scan_v2,
     )
@@ -56,15 +71,100 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
                 print(f"  - [#{fl['flag_id']}] '{fl['entity_a']}' <-> '{fl['entity_b']}'{t_info}: {fl['reason']}")
         return True
 
+    if show_wd_esc:
+        escs = get_pending_escalations(args.db, resolved_chat_id)
+        if getattr(args, "json", False):
+            print(json.dumps({"chat_id": resolved_chat_id, "pending_count": len(escs), "escalations": escs}, indent=2, ensure_ascii=False))
+        elif escs:
+            print(format_escalations_for_supervisor(resolved_chat_id, escs))
+        else:
+            print(f"[✓] No pending Watchdog v2 escalations for {resolved_chat_id}.")
+        return True
+
+    if resolve_wd_esc is not None:
+        res = resolve_watchdog_escalation(
+            args.db,
+            resolved_chat_id,
+            int(resolve_wd_esc),
+            resolution_raw=getattr(args, "resolution", None),
+            no_findings=bool(getattr(args, "no_findings", False)),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"[✓] Resolved Escalation #{res['escalation_id']} (Process {res['process_type']}, {res['thread_id']}): "
+                f"+{res['people_added']} people, +{res['attr_updates']} attr updates, +{res['identifiers_added']} identifiers."
+            )
+        return True
+
+    if run_wd_audit:
+        batch = get_next_watchdog_audit_batch(
+            args.db,
+            resolved_chat_id,
+            max_items=int(getattr(args, "max_items", 8) or 8),
+            max_chars=int(getattr(args, "max_chars", 12000) or 12000),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(batch, indent=2, ensure_ascii=False))
+        else:
+            print(batch["rendered_text"])
+        return True
+
+    if apply_wd_audit:
+        res = apply_watchdog_audit_decision(args.db, resolved_chat_id, apply_wd_audit)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"[✓] Applied Watchdog audit ({resolved_chat_id}): verified=({res['verified_people']}p/{res['verified_attrs']}a/{res['verified_idents']}i), "
+                f"dropped=({res['dropped_people']}p/{res['dropped_attrs']}a/{res['dropped_idents']}i), "
+                f"reassigned={res['reassigned_attrs']} | remaining_groups={res['remaining_pending_groups']}."
+            )
+        return True
+
+    if finalize_wd_stage:
+        api_key, triage_model, _ = load_watchdog_models()
+        st = prepare_staging_from_watchdog(
+            db_path=args.db,
+            chat_id=resolved_chat_id,
+            api_key=api_key,
+            triage_model=triage_model,
+            concurrency=int(getattr(args, "concurrency", 4) or 4),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps({"chat_id": resolved_chat_id, "staging": st}, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"[✓] Finalized Watchdog v2 staging ({resolved_chat_id}): "
+                f"staged={st['staged_for_reconciler']}, filtered_noise={st['filtered_noise']}, skipped_known={st['already_known_skipped']}."
+            )
+        return True
+
     if run_wd:
         res = run_watchdog_scan_v2(
             db_path=args.db,
             chat_id=resolved_chat_id,
             force=bool(getattr(args, "force_full", False)),
             concurrency=int(getattr(args, "concurrency", 4) or 4),
+            pause_on_escalation=bool(getattr(args, "pause_on_escalation", False)),
+            defer_staging=bool(getattr(args, "defer_staging", False)),
         )
         if getattr(args, "json", False):
             print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif res.get("status") == "ESCALATION_REQUIRED":
+            print(format_escalations_for_supervisor(
+                resolved_chat_id,
+                res.get("pending_escalations") or [],
+                progress_summary={"process_a": res.get("process_a"), "process_b": res.get("process_b")},
+            ))
+        elif res.get("status") == "READY_FOR_AUDIT":
+            pa, pb = res["process_a"], res["process_b"]
+            print(
+                f"[✓] Watchdog v2 READY_FOR_AUDIT ({resolved_chat_id}): "
+                f"Process A scanned {pa['threads_scanned']} threads (+{pa['new_people_discovered']} people, +{pa['attribute_updates']} attrs) | "
+                f"Process B scanned {pb['threads_scanned']} threads ({pb['identifiers_touched']} identifiers)."
+            )
         else:
             pa, pb, st = res["process_a"], res["process_b"], res["staging"]
             print(

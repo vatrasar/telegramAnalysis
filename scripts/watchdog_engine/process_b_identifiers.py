@@ -7,20 +7,28 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
+from .escalations import queue_watchdog_escalation
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
     load_json_list,
+    load_thread_messages,
     load_thread_with_chain_context,
     log_progress,
     merge_unique_str_list,
     normalize_label,
+)
+from .verification import (
+    build_retry_state,
+    resolve_evidence_msg_id,
+    verify_process_b_extraction,
 )
 
 PROCESS_B_SYSTEM_PROMPT = (
     "Extract ONLY standalone labels, titles, professions, relational nicknames, or demographic/geographic shorthands "
     "that speakers actually USE IN THIS THREAD AS AN IDENTIFIER to refer to a third-party human instead of (or as) their name "
     "(e.g. 'US guy', 'Indian guy', 'szef', 'boss', 'lekarz', 'doctor', 'ex', 'his mom').\n"
+    "Include the exact integer `msg_id` from `[#ID | ...]` where it is used (or 0 if unsure).\n"
     "CRITICAL EXCLUSION: Do NOT extract passive adjectives that merely describe someone who is already identified "
     "by a different label in the thread (e.g. if a thread says 'Hilal's mom, she is Indian', extract 'Hilal's mom' if used as identifier, NOT 'Indian').\n"
     "Also do NOT extract proper given names unless paired with a title/descriptor, and do NOT extract the two chat participants.\n"
@@ -40,8 +48,9 @@ PROCESS_B_SCHEMA: Dict[str, Any] = {
                         "type": "string",
                         "enum": ["descriptor", "title", "relational", "other"],
                     },
+                    "msg_id": {"type": "integer"},
                 },
-                "required": ["label", "kind"],
+                "required": ["label", "kind", "msg_id"],
                 "additionalProperties": False,
             },
         },
@@ -51,15 +60,39 @@ PROCESS_B_SCHEMA: Dict[str, Any] = {
 }
 
 
+def _parse_b_identifiers(res: Dict[str, Any]) -> List[Dict[str, Any]]:
+    extracted: List[Dict[str, Any]] = []
+    for item in res.get("standalone_identifiers") or []:
+        if isinstance(item, dict) and str(item.get("label") or "").strip():
+            raw_kind = item.get("kind")
+            kind_str = (
+                raw_kind.strip().lower()
+                if isinstance(raw_kind, str) and raw_kind.strip().lower() in ("descriptor", "title", "relational", "other")
+                else "descriptor"
+            )
+            extracted.append({
+                "label": str(item["label"]).strip(),
+                "kind": kind_str,
+                "msg_id": item.get("msg_id"),
+            })
+    return extracted
+
+
 def _scan_single_thread_b(
     tid: str,
     context: str,
+    thread_msgs: List[Dict[str, Any]],
     api_key: str,
     triage_model: str,
     extraction_model: str,
     decider: Callable[..., Dict[str, Any]],
     extractor: Callable[..., Dict[str, Any]],
+    pause_on_escalation: bool = False,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
+    if stop_event is not None and stop_event.is_set():
+        return {"thread_id": tid, "skipped_due_to_stop": True, "called_extract": 0, "identifiers": []}
+
     questions = {
         "has_standalone_identifier": {
             "type": "noul",
@@ -73,31 +106,51 @@ def _scan_single_thread_b(
     }
     answers = decider(context, questions, api_key, triage_model, title="Watchdog Process-B")
     prob = extract_noul_prob(answers.get("has_standalone_identifier"))
-    extracted: List[Dict[str, str]] = []
-    called_extract = False
+    extracted: List[Dict[str, Any]] = []
+    extract_calls = 0
+    retries = 0
+
     if prob >= 0.50:
-        called_extract = True
-        res = extractor(
-            context,
-            PROCESS_B_SYSTEM_PROMPT,
-            PROCESS_B_SCHEMA,
-            "watchdog_process_b_identifiers",
-            api_key,
-            extraction_model,
+        extract_calls += 1
+        res1 = extractor(
+            context, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
         )
-        for item in res.get("standalone_identifiers") or []:
-            if isinstance(item, dict) and str(item.get("label") or "").strip():
-                raw_kind = item.get("kind")
-                kind_str = (
-                    raw_kind.strip().lower()
-                    if isinstance(raw_kind, str) and raw_kind.strip().lower() in ("descriptor", "title", "relational", "other")
-                    else "descriptor"
-                )
-                extracted.append({
-                    "label": str(item["label"]).strip(),
-                    "kind": kind_str,
-                })
-    return {"thread_id": tid, "called_extract": called_extract, "identifiers": extracted}
+        extracted = _parse_b_identifiers(res1)
+        v1 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
+        if not v1["passed"]:
+            retries += 1
+            extract_calls += 1
+            retry_ctx = build_retry_state(context, res1, v1["failures"])
+            res2 = extractor(
+                retry_ctx, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
+            )
+            extracted = _parse_b_identifiers(res2)
+            v2 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
+            if not v2["passed"]:
+                if pause_on_escalation and stop_event is not None:
+                    stop_event.set()
+                return {
+                    "thread_id": tid,
+                    "called_extract": extract_calls,
+                    "retries": retries,
+                    "escalated": True,
+                    "trigger_prob": round(prob, 4),
+                    "attempt1": res1,
+                    "attempt2": res2,
+                    "failures": v2["failures"],
+                    "identifiers": [],
+                }
+
+    for ident in extracted:
+        ident["msg_id"] = resolve_evidence_msg_id(thread_msgs, ident.get("msg_id"), [ident["label"]])
+
+    return {
+        "thread_id": tid,
+        "called_extract": extract_calls,
+        "retries": retries,
+        "escalated": False,
+        "identifiers": extracted,
+    }
 
 
 def run_process_b_identifiers(
@@ -108,11 +161,13 @@ def run_process_b_identifiers(
     extraction_model: str,
     force: bool = False,
     concurrency: int = 4,
+    pause_on_escalation: bool = False,
+    stop_event: Optional[threading.Event] = None,
     db_lock: Optional[threading.Lock] = None,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Run parallel Process B across 100% of threads to catalog standalone identifiers."""
+    """Run parallel Process B across 100% of threads with System-1 verification & escalation."""
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     lock = db_lock or threading.Lock()
@@ -135,7 +190,7 @@ def run_process_b_identifiers(
             )
             done_tids = {r[0] for r in cur.fetchall()}
         work_items = [
-            (tid, load_thread_with_chain_context(conn, tid))
+            (tid, load_thread_with_chain_context(conn, tid), load_thread_messages(conn, chat_id, tid))
             for tid in all_tids
             if tid not in done_tids
         ]
@@ -143,6 +198,9 @@ def run_process_b_identifiers(
 
     scanned = 0
     extraction_calls = 0
+    retries_triggered = 0
+    escalations_queued = 0
+    paused_for_escalation = False
     unique_norms_seen = set()
     total_todo = len(work_items)
     log_progress(
@@ -156,20 +214,50 @@ def run_process_b_identifiers(
                 _scan_single_thread_b,
                 tid,
                 ctx,
+                tmsgs,
                 api_key,
                 triage_model,
                 extraction_model,
                 decider,
                 extractor,
+                pause_on_escalation,
+                stop_event,
             ): tid
-            for tid, ctx in work_items
+            for tid, ctx, tmsgs in work_items
         }
         for fut in as_completed(futs):
             out = fut.result()
+            if out.get("skipped_due_to_stop"):
+                paused_for_escalation = True
+                continue
             tid = out["thread_id"]
-            if out["called_extract"]:
-                extraction_calls += 1
+            extraction_calls += int(out.get("called_extract") or 0)
+            retries_triggered += int(out.get("retries") or 0)
             now_iso = datetime.now(timezone.utc).isoformat()
+
+            if out.get("escalated"):
+                escalations_queued += 1
+                with lock:
+                    wconn = connect_wal(db_path)
+                    esc_id = queue_watchdog_escalation(
+                        wconn,
+                        chat_id,
+                        "B",
+                        tid,
+                        {"has_standalone_identifier": out.get("trigger_prob", 0.0)},
+                        "",
+                        out.get("attempt1") or {},
+                        out.get("attempt2") or {},
+                        out.get("failures") or [],
+                    )
+                    wconn.commit()
+                    wconn.close()
+                log_progress(f"[Watchdog B] ESCALATION #{esc_id} queued on {tid}: {out.get('failures')}")
+                if pause_on_escalation:
+                    paused_for_escalation = True
+                scanned += 1
+                continue
+
             with lock:
                 wconn = connect_wal(db_path)
                 wcur = wconn.cursor()
@@ -195,8 +283,8 @@ def run_process_b_identifiers(
                     else:
                         wcur.execute(
                             "INSERT INTO watchdog_identifiers "
-                            "(chat_id, identifier_norm, display_label, kind, thread_ids_json, mention_count, updated_at) "
-                            "VALUES (?, ?, ?, ?, ?, 1, ?);",
+                            "(chat_id, identifier_norm, display_label, kind, thread_ids_json, mention_count, audit_status, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, 1, 'pending', ?);",
                             (
                                 chat_id,
                                 inorm,
@@ -206,6 +294,14 @@ def run_process_b_identifiers(
                                 now_iso,
                             ),
                         )
+                    wcur.execute(
+                        "INSERT INTO watchdog_identifier_evidence "
+                        "(chat_id, identifier_norm, display_label, thread_id, msg_id, source_stage, audit_status, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, 'process_b', 'pending', ?, ?) "
+                        "ON CONFLICT(chat_id, identifier_norm, thread_id) DO UPDATE SET "
+                        "msg_id = COALESCE(excluded.msg_id, watchdog_identifier_evidence.msg_id), updated_at = excluded.updated_at;",
+                        (chat_id, inorm, ident["label"], tid, ident.get("msg_id"), now_iso, now_iso),
+                    )
                 wconn.execute(
                     "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
                     "VALUES (?, ?, 0, 1, ?) "
@@ -225,12 +321,16 @@ def run_process_b_identifiers(
                 )
 
     log_progress(
-        f"[Watchdog B] Done: scanned={scanned}, extract_calls={extraction_calls}, "
-        f"unique_identifiers={len(unique_norms_seen)}"
+        f"[Watchdog B] {'Paused for escalation' if paused_for_escalation else 'Done'}: "
+        f"scanned={scanned}, extract_calls={extraction_calls}, retries={retries_triggered}, "
+        f"escalations={escalations_queued}, unique_identifiers={len(unique_norms_seen)}"
     )
     return {
         "threads_scanned": scanned,
         "threads_skipped_cached": len(done_tids),
         "extraction_calls": extraction_calls,
+        "retries_triggered": retries_triggered,
+        "escalations_queued": escalations_queued,
+        "paused_for_escalation": paused_for_escalation,
         "identifiers_touched": len(unique_norms_seen),
     }
