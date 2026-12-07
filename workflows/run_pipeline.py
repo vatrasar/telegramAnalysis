@@ -625,6 +625,33 @@ def plan_stage2_resume(
     )
 
 
+def evaluate_watchdog_shift(
+    total_threads: int,
+    a_done: int,
+    b_done: int,
+    pending_esc: int,
+    resolved_esc: int,
+    prev_progress: Tuple[int, int, int],
+    supervisor_status: str,
+) -> Dict[str, Any]:
+    """Evaluate Watchdog v2 supervisor shift outcome for 8-escalation rotation & stall detection."""
+    complete = (
+        total_threads == 0
+        or (a_done >= total_threads and b_done >= total_threads and pending_esc == 0)
+    )
+    needs_final_normalize = bool(
+        complete and str(supervisor_status or "").strip().upper() == "ROTATE"
+    )
+    cur_progress = (int(a_done), int(b_done), int(resolved_esc))
+    stalled = (not complete) and (cur_progress == prev_progress)
+    return {
+        "complete": complete,
+        "needs_final_normalize": needs_final_normalize,
+        "stalled": stalled,
+        "next_progress": cur_progress,
+    }
+
+
 # =============================================================================
 # STAGE 0: PRE-FLIGHT & CHAT DISCOVERY
 # =============================================================================
@@ -904,23 +931,57 @@ if MODE != "atena":
             log(f"▸ Stage 2 resume plan: {s2_plan['reason']}")
 
         if s2_plan["run_2a_watchdog"]:
-            log("▸ Launching `watchdog-supervisor` (Process A+B + System-1 verify/retry + pause-on-escalation)...")
-            sup_res = await tracked_agent(
-                "stage2",
-                f"Supervise Watchdog v2 for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-                f"1. Run `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
-                "2. Whenever it outputs `STATUS: ESCALATION_REQUIRED`, inspect ONLY the isolated thread dialogue + multi-part chain summary printed, "
-                "commit your decision directly to SQLite via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` (or `--no-findings`), "
-                "and immediately resume `--run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
-                "3. Never search other threads and never return extracted items in your final JSON receipt. Return receipt once READY_FOR_AUDIT.",
-                WATCHDOG_SUPERVISOR_SCHEMA,
-                role=f"Watchdog Supervisor ({CHAT_ID})",
-                type_name="watchdog-supervisor",
-            )
-            rem_esc = db_count("watchdog_escalations", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
-            if rem_esc > 0:
-                raise RuntimeError(f"Watchdog Supervisor exited with {rem_esc} unresolved escalation(s) in watchdog_escalations.")
-            log(f"▸ Watchdog v2 scan complete (escalations resolved: {sup_res.get('escalations_resolved', 0)})")
+            WATCHDOG_SHIFT_QUOTA = 8
+            total_resolved_shift = 0
+            a_done_pre = db_count("watchdog_scan_progress", "chat_id = ? AND process_a_done = 1", (CHAT_ID,))
+            b_done_pre = db_count("watchdog_scan_progress", "chat_id = ? AND process_b_done = 1", (CHAT_ID,))
+            res_esc_pre = db_count("watchdog_escalations", "chat_id = ? AND status = 'resolved'", (CHAT_ID,))
+            prev_prog: Tuple[int, int, int] = (a_done_pre, b_done_pre, res_esc_pre)
+            wd_complete = False
+
+            for shift_idx in range(1, 21):
+                log(f"▸ Launching `watchdog-supervisor` Shift #{shift_idx} (quota={WATCHDOG_SHIFT_QUOTA} escalations/shift)...")
+                sup_res = await tracked_agent(
+                    "stage2",
+                    f"Supervise Watchdog v2 for chat `{CHAT_ID}` (Subject: `{SUBJECT}`, Shift #{shift_idx}, max {WATCHDOG_SHIFT_QUOTA} escalations).\n"
+                    f"1. Run `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
+                    "2. Whenever it outputs `STATUS: ESCALATION_REQUIRED`, inspect ONLY the isolated thread dialogue + multi-part chain summary printed, "
+                    "commit your decision directly to SQLite via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` (or `--no-findings`).\n"
+                    f"3. After resolving {WATCHDOG_SHIFT_QUOTA} escalations in this shift, DO NOT re-run `--run-entity-watchdog` — immediately return `status=\"ROTATE\"`. "
+                    "Otherwise resume `--run-entity-watchdog --pause-on-escalation --defer-staging` until `READY_FOR_AUDIT`.\n"
+                    "4. Never search other threads and never return extracted items in your final JSON receipt.",
+                    WATCHDOG_SUPERVISOR_SCHEMA,
+                    role=f"Watchdog Supervisor ({CHAT_ID} · Shift {shift_idx})",
+                    type_name="watchdog-supervisor",
+                )
+                total_resolved_shift += int(sup_res.get("escalations_resolved") or 0)
+                a_done = db_count("watchdog_scan_progress", "chat_id = ? AND process_a_done = 1", (CHAT_ID,))
+                b_done = db_count("watchdog_scan_progress", "chat_id = ? AND process_b_done = 1", (CHAT_ID,))
+                pend_esc = db_count("watchdog_escalations", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
+                res_esc = db_count("watchdog_escalations", "chat_id = ? AND status = 'resolved'", (CHAT_ID,))
+                shift_eval = evaluate_watchdog_shift(
+                    thread_cnt, a_done, b_done, pend_esc, res_esc, prev_prog, str(sup_res.get("status") or ""),
+                )
+                prev_prog = shift_eval["next_progress"]
+                if shift_eval["complete"]:
+                    if shift_eval["needs_final_normalize"]:
+                        log("▸ Finalizing Watchdog normalization after shift rotation (0 LLM threads left)...")
+                        run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--run-entity-watchdog", "--pause-on-escalation", "--defer-staging"])
+                    wd_complete = True
+                    break
+                if shift_eval["stalled"]:
+                    raise RuntimeError(
+                        f"Watchdog Supervisor Shift #{shift_idx} stalled without progress "
+                        f"(A={a_done}/{thread_cnt}, B={b_done}/{thread_cnt}, pending_esc={pend_esc})."
+                    )
+                log(
+                    f"🔄 Watchdog Supervisor Shift #{shift_idx} rotated "
+                    f"(A={a_done}/{thread_cnt}, B={b_done}/{thread_cnt}, resolved={res_esc}, pending={pend_esc})"
+                )
+
+            if not wd_complete:
+                raise RuntimeError("Watchdog Supervisor exceeded 20 shifts without completing.")
+            log(f"▸ Watchdog v2 scan complete (escalations resolved across shifts: {total_resolved_shift})")
             save_checkpoint(CHAT_ID, "", "2a_watchdog")
 
         if s2_plan["run_2a_audit"]:

@@ -109,6 +109,7 @@ def _scan_single_thread_b(
     extracted: List[Dict[str, Any]] = []
     extract_calls = 0
     retries = 0
+    dropped_items: List[str] = []
 
     if prob >= 0.50:
         extract_calls += 1
@@ -117,16 +118,22 @@ def _scan_single_thread_b(
         )
         extracted = _parse_b_identifiers(res1)
         v1 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
-        if not v1["passed"]:
+        if v1["passed"]:
+            extracted = v1["kept_identifiers"]
+            dropped_items = v1["dropped"]
+        else:
             retries += 1
             extract_calls += 1
-            retry_ctx = build_retry_state(context, res1, v1["failures"])
+            retry_ctx = build_retry_state(context, res1, [*v1["failures"], *v1["dropped"]])
             res2 = extractor(
                 retry_ctx, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
             )
             extracted = _parse_b_identifiers(res2)
             v2 = verify_process_b_extraction(context, prob, extracted, api_key, triage_model, decider)
-            if not v2["passed"]:
+            if v2["passed"]:
+                extracted = v2["kept_identifiers"]
+                dropped_items = v2["dropped"]
+            else:
                 if pause_on_escalation and stop_event is not None:
                     stop_event.set()
                 return {
@@ -137,7 +144,7 @@ def _scan_single_thread_b(
                     "trigger_prob": round(prob, 4),
                     "attempt1": res1,
                     "attempt2": res2,
-                    "failures": v2["failures"],
+                    "failures": [*v2["failures"], *v2["dropped"]],
                     "identifiers": [],
                 }
 
@@ -149,6 +156,7 @@ def _scan_single_thread_b(
         "called_extract": extract_calls,
         "retries": retries,
         "escalated": False,
+        "dropped": dropped_items,
         "identifiers": extracted,
     }
 
@@ -199,6 +207,7 @@ def run_process_b_identifiers(
     scanned = 0
     extraction_calls = 0
     retries_triggered = 0
+    auto_pruned_total = 0
     escalations_queued = 0
     paused_for_escalation = False
     unique_norms_seen = set()
@@ -311,6 +320,10 @@ def run_process_b_identifiers(
                 wconn.commit()
                 wconn.close()
             scanned += 1
+            dropped = out.get("dropped") or []
+            if dropped:
+                auto_pruned_total += len(dropped)
+                log_progress(f"[Watchdog B {scanned}/{total_todo}] {tid} auto-pruned: {', '.join(dropped[:6])}")
             if out["identifiers"]:
                 labels_prev = ", ".join(i["label"] for i in out["identifiers"])[:80]
                 log_progress(f"[Watchdog B {scanned}/{total_todo}] {tid} -> identifiers=[{labels_prev}]")
@@ -330,6 +343,7 @@ def run_process_b_identifiers(
         "threads_skipped_cached": len(done_tids),
         "extraction_calls": extraction_calls,
         "retries_triggered": retries_triggered,
+        "auto_pruned": auto_pruned_total,
         "escalations_queued": escalations_queued,
         "paused_for_escalation": paused_for_escalation,
         "identifiers_touched": len(unique_norms_seen),
