@@ -360,6 +360,9 @@ def merge_registered_entity(
                 (chat_id, src_name, src_name),
             )
 
+        from watchdog_engine.duplicate_flags import repoint_on_registered_merge
+        repoint_stats = repoint_on_registered_merge(conn, chat_id, src_id, src_name, tgt_id, tgt_name, now_iso)
+
         cur.execute("DELETE FROM chat_entities WHERE chat_id = ? AND entity_id = ?;", (chat_id, src_id))
         conn.commit()
         return {
@@ -369,6 +372,7 @@ def merge_registered_entity(
             "source_name": src_name,
             "target_entity_id": tgt_id,
             "target_name": tgt_name,
+            **repoint_stats,
             "resolution": f"Merged registered entity '{src_name}' ({src_id}) into '{tgt_name}' ({tgt_id}).",
         }
     finally:

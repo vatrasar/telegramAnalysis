@@ -423,6 +423,26 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                 )
                 overall_failed = True
 
+        # 1c. Check pending duplicate entity flags (Stages 2C / 3A / 4 / 5)
+        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='entity_duplicate_flags';")
+        if cur.fetchone()[0] > 0:
+            cur.execute("SELECT COUNT(*) FROM entity_duplicate_flags WHERE chat_id = ? AND status = 'pending';", (cid,))
+            pending_dup_cnt = cur.fetchone()[0]
+            if pending_dup_cnt > 0:
+                if allow_late_staging:
+                    print(f"[i] NOTE: {pending_dup_cnt} pending duplicate entity flag(s) queued in entity_duplicate_flags for Stage 5 reconciliation.")
+                else:
+                    cur.execute(
+                        "SELECT entity_a, entity_b, reason FROM entity_duplicate_flags WHERE chat_id = ? AND status = 'pending' LIMIT 10;",
+                        (cid,),
+                    )
+                    dup_rows = cur.fetchall()
+                    print(f"[!] GATE BLOCKED: {pending_dup_cnt} pending suspected duplicate entity flag(s) require reconciler resolution!")
+                    for ea, eb, rsn in dup_rows:
+                        print(f"    - '{ea}' vs '{eb}' ({rsn})")
+                    print("    ACTION: Inspect '--pending-duplicate-flags' and resolve via '--merge-registered-entity' or '--record-distinct-pair'.")
+                    overall_failed = True
+
         # 2. Check conflation audit (skipped for non-HARD_ANCHOR collisions when Watchdog v2 thread disambiguation cleared)
         caudit = run_conflation_audit(db_path, cid)
         unresolved_hr = [

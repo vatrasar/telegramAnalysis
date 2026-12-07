@@ -224,5 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--concurrency", type=int, default=4, help="Worker concurrency for Watchdog v2 / disambiguation (default: 4)")
     parser.add_argument("--max-shard-size", type=int, default=25, help="Max unaudited threads per shard for --plan-deep-profile-batches (default: 25)")
     parser.add_argument("--output-dir", type=str, help="Output directory for --plan-deep-profile-batches entity fact indices")
+    parser.add_argument("--flag-duplicate-entity", nargs=2, metavar=("ENTITY_A", "ENTITY_B"), help="Flag two registered entities in chat_entities as suspected duplicates for reconciler merge")
+    parser.add_argument("--pending-duplicate-flags", action="store_true", help="Display pending suspected duplicate entity pairs awaiting reconciler resolution")
 
     return parser

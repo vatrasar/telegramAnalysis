@@ -56,6 +56,7 @@ Role: turn-by-turn forensic psychological/relational audit of assigned anomalous
 
 ### 1.3–1.6 Role-Specific Epistemic Deltas
 - [MEDICAL-DELTA: describe observable behavioral patterns, emotional dysregulation, coping mechanisms !FORBID formal psychiatric labels (BPD, bipolar, ADHD, depression) without unambiguous first-person disclosure]
+- [DUPLICATE-ENTITY-FLAG: if thread evidence proves two ALREADY-REGISTERED entities in `--entity-briefs` (e.g. `Caleb` and `CJ`) are the SAME physical person => immediately run `query_chat.py -C <chat_id> --flag-duplicate-entity "<EntityA>" "<EntityB>" --reason "[#ID] <proof>" --fact-thread <thread_id>`]
 - [ENTITY-DELTA: cross-reference registered entities before attributing traits; !FORBID `--register-entity`; late third-party discovery => REQUIRE `--stage-entity`]:
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> --entities

@@ -776,6 +776,8 @@ if MODE != "atena":
                 f"Resolve ONLY these uncertain `(thread_id, identifier)` pairs:\n"
                 f"{json.dumps(items_batch, ensure_ascii=False, indent=1)}\n"
                 "For each item: inspect the thread (`-t <tid>`) and wider chain context (`--backward` / adjacent threads if needed). "
+                "If thread proof shows two candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag them via "
+                f"`python3 .agents/scripts/query_chat.py -C {CHAT_ID} --flag-duplicate-entity \"<A>\" \"<B>\" --reason \"[#ID] <proof>\" --fact-thread <tid>`. "
                 "Commit final verdicts via `python3 .agents/scripts/query_chat.py -C " + CHAT_ID + " --resolve-disambiguations-batch '<JSON>'` "
                 "using status `resolved` (with `resolved_entity`), `neither_npc` (incidental random NPC), `multiple`, or `unresolved_ambiguous` "
                 "(when genuinely impossible to tell). Return compact JSON receipt."
@@ -783,6 +785,19 @@ if MODE != "atena":
             return tracked_agent(mode, p, RECEIPT_SCHEMA, role=f"Disambiguate Identifiers ({len(items_batch)})", type_name="entity-investigator")
 
         await run_batched(batches, make_disambig_worker)
+        if db_count("entity_duplicate_flags", "chat_id = ? AND status = 'pending'", (CHAT_ID,)) > 0:
+            dup_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-duplicate-flags", "--json"], check=False)
+            dup_json = dup_res.stdout[dup_res.stdout.index("{"):] if (dup_res.returncode == 0 and "{" in dup_res.stdout) else "{}"
+            log("♻️ Investigators flagged suspected duplicate registered entities — running lightweight `entity-reconciler`...")
+            await tracked_agent(
+                f"{mode}_dup_merge",
+                f"Resolve pending suspected duplicate entity flags for chat `{CHAT_ID}`:\n{dup_json[:8000]}\n"
+                "Merge confirmed duplicates via `--merge-registered-entity \"<Source>\" --into-entity \"<Target>\" --reason \"<evidence>\"` "
+                "or refute via `--record-distinct-pair \"<A>\" \"<B>\" --reason \"<evidence>\"`. Return JSON receipt.",
+                STAGE2_RECONCILER_SCHEMA,
+                role="Entity Reconciler (Duplicate Flags)",
+                type_name="entity-reconciler",
+            )
 
     def make_profiler_agent(batch: Dict[str, Any]):
         bname = batch["batch_name"]
@@ -1247,16 +1262,27 @@ if MODE != "atena":
         log(f"▸ Stage 5A (`5a_late_reconcile`) checkpoint done · {len(qualified_s5)} qualified entity/entities")
     else:
         late_pending = db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
+        pending_dup_flags = db_count("entity_duplicate_flags", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
         if late_pending > 1:
             run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--consolidate-pending-duplicates", "--json"], check=False)
+        dup_block = ""
+        if pending_dup_flags > 0:
+            dup_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-duplicate-flags", "--json"], check=False)
+            dup_json = dup_res.stdout[dup_res.stdout.index("{"):] if (dup_res.returncode == 0 and "{" in dup_res.stdout) else "{}"
+            dup_block = (
+                f"\n- PENDING SUSPECTED DUPLICATE FLAGS ({pending_dup_flags}):\n{dup_json[:6000]}\n"
+                "  Resolve EVERY flag BEFORE selecting `qualified_entities`: `--merge-registered-entity \"<Source>\" --into-entity \"<Target>\" --reason \"<proof>\"` "
+                "or `--record-distinct-pair \"<A>\" \"<B>\" --reason \"<proof>\"`.\n"
+            )
         sal_res = run_cli(
             ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--entity-salience-report", *SUBJ_CLI, "--json"],
             check=False,
         )
         sal_summary = sal_res.stdout[sal_res.stdout.index("{"):] if (sal_res.returncode == 0 and "{" in sal_res.stdout) else "{}"
         s5_prompt = (
-            f"Execute Stage 5 Late-Discovery & Entity Salience Gate for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            f"Execute Stage 5 Late-Discovery, Duplicate Flag Resolution & Entity Salience Gate for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
             f"1. Pending late-staged entities count: {late_pending}. If >0, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.\n"
+            f"{dup_block}"
             f"2. Review this deterministic post-Stage-4 SQLite Entity Salience Scorecard:\n{sal_summary[:12000]}\n"
             "3. Select `qualified_entities` (canonical names only) for Deep Profiling ONLY for genuinely important Subject-circle/mutual figures "
             "(core family/caregivers, key romantic figures, or entities with `>=2` facts/threads or high-salience conflict/trauma/authority).\n"

@@ -36,8 +36,9 @@ tools: [read_file, run_command]
 
 ### Mode B: Stage 5 Late-Discovery & Salience Gate (`stage5`)
 1. If `staging_entities` has pending rows from Stages 3–4, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.
-2. Review the pre-injected (or CLI `--entity-salience-report --subject "<Subject>" --json`) post-Stage-4 scorecard (`facts_count`, `total_threads`, `hot_threads`, `audited_threads`, `unaudited_count`, `circle`, `role`).
-3. Apply `STAGE-5-SALIENCE-GATE` and return `{"approved": N, "merged": M, "rejected": K, "qualified_entities": ["<Canonical_Name>", ...]}`.
+2. If `entity_duplicate_flags` has pending rows (check `--pending-duplicate-flags`), resolve EVERY flag via `--merge-registered-entity "<Source>" --into-entity "<Target>" --reason "<proof>"` or `--record-distinct-pair "<A>" "<B>" --reason "<proof>"` BEFORE selecting `qualified_entities`.
+3. Review the pre-injected (or CLI `--entity-salience-report --subject "<Subject>" --json`) post-Stage-4 scorecard (`facts_count`, `total_threads`, `hot_threads`, `audited_threads`, `unaudited_count`, `circle`, `role`).
+4. Apply `STAGE-5-SALIENCE-GATE` and return `{"approved": N, "merged": M, "rejected": K, "qualified_entities": ["<Canonical_Name>", ...]}`.
 
 ### Mode C: Post-Profiling Dedup (`post_phase_b_dedup`) & Atena Cross-Chat
 - `post_phase_b_dedup`: merge confirmed duplicate registered entities via `--merge-registered-entity "<Source>" --into-entity "<Target>" --reason "<evidence>"`, or record distinct pair via `--record-distinct-pair`.

@@ -98,6 +98,7 @@ When invoked to resolve `needs_system2` `(thread_id, identifier)` pairs from `--
    - `neither_npc`: incidental unknown NPC (neither listed candidate).
    - `multiple`: multiple listed candidates referenced by `<identifier>` in the same thread.
    - `unresolved_ambiguous`: genuinely impossible to tell even with wider context (explicitly persisted so downstream readers never guess).
+   - If thread proof shows two registered candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag via `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<A>" "<B>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
 3. Commit all verdicts via:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-disambiguations-batch '[
