@@ -11,6 +11,13 @@ from query_engine.entities import ensure_entities_tables
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
 from .escalations import queue_watchdog_escalation
 from .online_merge import clean_sender_possessive, order_thread_people_universally
+from .online_merge_runner import (
+    OnlineMergeState,
+    finalize_online_merges,
+    load_online_merge_state,
+    resolve_thread_people_online,
+)
+from .people_store import record_attr_evidence, upsert_extracted_person
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
@@ -21,6 +28,7 @@ from .schema import (
     merge_unique_str_list,
     normalize_label,
 )
+from .system4_retry import call_system4_retry, load_system4_model
 from .verification import (
     build_retry_state,
     extract_participant_norms,
@@ -123,95 +131,6 @@ def _format_known_people_block(known: Dict[str, Dict[str, Any]], max_items: int 
     return "\n".join(lines)
 
 
-def _upsert_person(
-    conn: sqlite3.Connection,
-    chat_id: str,
-    name: str,
-    role: str,
-    attributes: List[str],
-    thread_id: str,
-    first_msg_id: Optional[int],
-    now_iso: str,
-    system1_prob: Optional[float] = None,
-) -> None:
-    nk = normalize_label(name)
-    if not nk:
-        return
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT person_id, role, attributes_json, seen_threads_json, system1_prob FROM watchdog_extracted_people "
-        "WHERE chat_id = ? AND norm_key = ? LIMIT 1;",
-        (chat_id, nk),
-    )
-    row = cur.fetchone()
-    if row:
-        pid, old_role, old_attrs_raw, old_threads_raw, old_prob = row
-        merged_attrs = merge_unique_str_list(load_json_list(old_attrs_raw), attributes)
-        merged_threads = merge_unique_str_list(load_json_list(old_threads_raw), [thread_id])
-        final_role = old_role if (old_role and len(old_role) >= len(role)) else (role or old_role)
-        final_prob = old_prob if old_prob is not None else system1_prob
-        if old_prob is not None and system1_prob is not None:
-            final_prob = max(float(old_prob), float(system1_prob))
-        cur.execute(
-            "UPDATE watchdog_extracted_people SET role = ?, attributes_json = ?, seen_threads_json = ?, "
-            "system1_prob = ?, updated_at = ? WHERE person_id = ?;",
-            (
-                final_role,
-                json.dumps(merged_attrs, ensure_ascii=False),
-                json.dumps(merged_threads, ensure_ascii=False),
-                final_prob,
-                now_iso,
-                pid,
-            ),
-        )
-    else:
-        cur.execute(
-            "INSERT INTO watchdog_extracted_people "
-            "(chat_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, "
-            "first_msg_id, status, system1_prob, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', ?, ?, ?);",
-            (
-                chat_id,
-                name.strip(),
-                nk,
-                (role or "").strip(),
-                json.dumps(merge_unique_str_list([], attributes), ensure_ascii=False),
-                thread_id,
-                json.dumps([thread_id], ensure_ascii=False),
-                first_msg_id,
-                system1_prob,
-                now_iso,
-                now_iso,
-            ),
-        )
-
-
-def _record_attr_evidence(
-    conn: sqlite3.Connection,
-    chat_id: str,
-    person_nk: str,
-    attr: str,
-    thread_id: str,
-    msg_id: Optional[int],
-    now_iso: str,
-    system1_prob: Optional[float] = None,
-) -> None:
-    anorm = normalize_label(attr)
-    if not person_nk or not anorm:
-        return
-    conn.execute(
-        "INSERT INTO watchdog_attribute_evidence "
-        "(chat_id, person_norm_key, attribute_text, attribute_norm, thread_id, msg_id, "
-        "source_stage, audit_status, system1_prob, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'process_a', 'pending', ?, ?, ?) "
-        "ON CONFLICT(chat_id, person_norm_key, attribute_norm, thread_id) DO UPDATE SET "
-        "msg_id = COALESCE(excluded.msg_id, watchdog_attribute_evidence.msg_id), "
-        "system1_prob = COALESCE(excluded.system1_prob, watchdog_attribute_evidence.system1_prob), "
-        "updated_at = excluded.updated_at;",
-        (chat_id, person_nk, attr.strip(), anorm, thread_id, msg_id, system1_prob, now_iso, now_iso),
-    )
-
-
 def run_process_a_chronological(
     db_path: str,
     chat_id: str,
@@ -224,16 +143,27 @@ def run_process_a_chronological(
     db_lock: Optional[threading.Lock] = None,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    retry_fn: Optional[Callable[[str, str, str], Dict[str, Any]]] = None,
+    online_merge: Optional[bool] = None,
+    embed_fn: Optional[Callable[..., List[List[float]]]] = None,
+    sys3_fn: Optional[Callable[..., str]] = None,
 ) -> Dict[str, Any]:
-    """Run chronological Process A across 100% of threads with System-1 verification & escalation."""
+    """Run chronological Process A across 100% of threads with System-1 verification, System-4 Retry, & online merge."""
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
+    use_sys4 = retry_fn is not None or extract_fn is None
+    sys4_model = load_system4_model() if (retry_fn is None and extract_fn is None) else ""
+    use_online = (decisions_fn is None and extract_fn is None) if online_merge is None else bool(online_merge)
     lock = db_lock or threading.Lock()
+    om_state: Optional[OnlineMergeState] = None
 
     with lock:
         conn = connect_wal(db_path)
         ensure_watchdog_v2_tables(conn)
         known = _load_initial_known_people(conn, chat_id)
+        if use_online:
+            om_state = load_online_merge_state(conn, chat_id)
+            om_state.known_people = known
         cur = conn.cursor()
         extra_part_norms: Set[str] = set()
         cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
@@ -336,9 +266,14 @@ def run_process_a_chronological(
                 retries_triggered += 1
                 extracted_calls += 1
                 retry_ctx = build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
-                res2 = extractor(
-                    retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
-                )
+                if retry_fn is not None:
+                    res2 = retry_fn(retry_ctx, api_key, sys4_model)
+                elif use_sys4:
+                    res2 = call_system4_retry(retry_ctx, api_key, sys4_model)
+                else:
+                    res2 = extractor(
+                        retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
+                    )
                 parsed_new, parsed_upd = parse_process_a_extraction(res2, known, item["participant_norms"])
                 v2 = verify_process_a_extraction(
                     state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
@@ -381,25 +316,41 @@ def run_process_a_chronological(
             scanned += 1
             continue
 
+        if use_online and om_state is not None and parsed_new:
+            ordered_new = resolve_thread_people_online(
+                om_state, item, parsed_new, api_key, triage_model, decider_fn=decider, embed_fn=embed_fn, sys3_fn=sys3_fn
+            )
+        else:
+            ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
+
         with lock:
             wconn = connect_wal(db_path)
-            ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
             for p in ordered_new:
                 pname = clean_sender_possessive(str(p.get("name") or "").strip())
                 prole = str(p.get("role") or "").strip()
                 pattrs = [str(a).strip() for a in (p.get("attributes") or []) if str(a).strip()]
-                nk = normalize_label(pname)
+                nk = p.get("norm_key") or normalize_label(pname)
+                old_nk = p.get("old_norm_key")
                 if not nk:
                     continue
+                if old_nk and old_nk != nk:
+                    wconn.execute(
+                        "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
+                        (pname, nk, chat_id, old_nk),
+                    )
+                    wconn.execute(
+                        "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
+                        (nk, chat_id, old_nk),
+                    )
                 pmid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=item["anchor_id"])
                 attr_probs = p.get("attr_probs") or {}
-                _upsert_person(
+                upsert_extracted_person(
                     wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso,
                     system1_prob=p.get("system1_prob"),
                 )
                 for attr in pattrs:
                     amid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [attr, pname], fallback_msg_id=pmid)
-                    _record_attr_evidence(
+                    record_attr_evidence(
                         wconn, chat_id, nk, attr, tid, amid, now_iso,
                         system1_prob=attr_probs.get(attr),
                     )
@@ -418,10 +369,10 @@ def run_process_a_chronological(
                 known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
                 attr_updates_count += 1
                 uattr_probs = u.get("attr_probs") or {}
-                _upsert_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, item["anchor_id"], now_iso)
+                upsert_extracted_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, item["anchor_id"], now_iso)
                 for attr in nattrs:
                     amid = resolve_evidence_msg_id(tmsgs, u.get("msg_id"), [attr, tname], fallback_msg_id=item["anchor_id"])
-                    _record_attr_evidence(
+                    record_attr_evidence(
                         wconn, chat_id, nk, attr, tid, amid, now_iso,
                         system1_prob=uattr_probs.get(attr),
                     )
@@ -448,6 +399,13 @@ def run_process_a_chronological(
                 f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
                 f"extract_calls={extracted_calls} | known={len(known)}"
             )
+
+    if use_online and om_state is not None:
+        with lock:
+            wconn = connect_wal(db_path)
+            finalize_online_merges(wconn, chat_id, om_state, datetime.now(timezone.utc).isoformat())
+            wconn.commit()
+            wconn.close()
 
     log_progress(
         f"[Watchdog A] {'Paused for escalation' if paused_for_escalation else 'Done'}: "

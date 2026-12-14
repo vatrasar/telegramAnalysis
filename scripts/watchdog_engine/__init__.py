@@ -51,11 +51,13 @@ from .online_merge import (
     propagate_transitive_links,
     select_top_similar_labels,
 )
+from .online_merge_runner import OnlineMergeState, finalize_online_merges, load_online_merge_state, resolve_thread_people_online
 from .process_a_people import run_process_a_chronological
 from .process_b_identifiers import run_process_b_identifiers
 from .salience_report import build_entity_salience_report, plan_deep_profile_batches_v2
 from .schema import connect_wal, ensure_watchdog_v2_tables, normalize_label
 from .staging_prep import prepare_staging_from_watchdog, run_watchdog_scan_v2
+from .system4_retry import RETRY_PROC_A_SYSTEM_PROMPT, call_system4_retry, load_system4_model
 from .thread_annotations import (
     format_thread_entity_header,
     get_entity_confusable_labels,
@@ -75,6 +77,8 @@ __all__ = [
     "MERGE_MIN_EVIDENCE_FLOOR",
     "MERGE_SAFEGUARD_ACCEPT",
     "MERGE_SAFEGUARD_GRAY",
+    "OnlineMergeState",
+    "RETRY_PROC_A_SYSTEM_PROMPT",
     "TRANSITIVE_MIN_PROB",
     "apply_watchdog_audit_decision",
     "build_bounded_candidate_dossier",
@@ -83,6 +87,7 @@ __all__ = [
     "call_decisions_api",
     "call_extraction_schema",
     "call_normalization_llm",
+    "call_system4_retry",
     "canonicalize_labels_batch",
     "clean_sender_possessive",
     "connect_wal",
@@ -92,6 +97,7 @@ __all__ = [
     "ensure_watchdog_v2_tables",
     "evaluate_merge_candidates_multi_noul",
     "extract_verbatim_quote",
+    "finalize_online_merges",
     "find_merge_shortlist",
     "flag_duplicate_entity",
     "format_escalations_for_supervisor",
@@ -106,7 +112,9 @@ __all__ = [
     "get_pending_escalations",
     "get_thread_resolutions",
     "load_normalization_model",
+    "load_online_merge_state",
     "load_system3_and_embed_models",
+    "load_system4_model",
     "load_watchdog_models",
     "map_identifier_to_entities_system1",
     "mark_duplicate_flag_resolved",
@@ -120,6 +128,7 @@ __all__ = [
     "repoint_on_registered_merge",
     "resolve_disambiguations_batch",
     "resolve_evidence_msg_id",
+    "resolve_thread_people_online",
     "resolve_watchdog_escalation",
     "run_identifier_disambiguation",
     "run_process_a_chronological",
