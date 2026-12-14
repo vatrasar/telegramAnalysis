@@ -1,9 +1,12 @@
 """Embedding API client, vector serialization, and distance math."""
 
+import math
 import struct
 from typing import List
 
 from common.http_retry import post_json_with_retry
+
+_SUMPROD = getattr(math, "sumprod", None)
 
 DEFAULT_LOCAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/embeddings"
@@ -29,9 +32,35 @@ def deserialize_vector(blob: bytes) -> List[float]:
     return list(struct.unpack(f"{count}f", blob))
 
 
-def dot_product(v1: List[float], v2: List[float]) -> float:
-    """Compute dot product / cosine similarity between normalized vectors."""
+def normalize_vector(vec: List[float]) -> List[float]:
+    """Return L2-normalized copy of vec (or original if zero-norm/empty)."""
+    if not vec:
+        return vec
+    norm_sq = _SUMPROD(vec, vec) if _SUMPROD is not None else sum(x * x for x in vec)
+    if norm_sq <= 0.0:
+        return vec
+    if abs(norm_sq - 1.0) <= 1e-6:
+        return vec
+    inv = 1.0 / math.sqrt(norm_sq)
+    return [x * inv for x in vec]
+
+
+def dot_product(v1: List[float], v2: List[float], *, prenormalized: bool = False) -> float:
+    """Compute dot product / cosine similarity between vectors using C-accelerated sumprod."""
+    if not v1 or not v2:
+        return 0.0
+    if _SUMPROD is not None:
+        dot = _SUMPROD(v1, v2)
+        if prenormalized:
+            return dot
+        n1_sq = _SUMPROD(v1, v1)
+        n2_sq = _SUMPROD(v2, v2)
+        if n1_sq > 0.0 and n2_sq > 0.0:
+            return dot / math.sqrt(n1_sq * n2_sq)
+        return dot
     dot = sum(x * y for x, y in zip(v1, v2))
+    if prenormalized:
+        return dot
     norm1 = sum(x * x for x in v1) ** 0.5
     norm2 = sum(y * y for y in v2) ** 0.5
     if norm1 > 0 and norm2 > 0:

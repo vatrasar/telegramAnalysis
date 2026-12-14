@@ -414,6 +414,7 @@ def run_process_a_chronological(
                 ordered_new = resolve_thread_people_online(
                     om_state, item, parsed_new, api_key, triage_model,
                     decider_fn=decider, embed_fn=embed_fn, sys3_fn=sys3_fn, prefetcher=prefetcher,
+                    defer_sys3=True, async_embeds=True,
                 )
             else:
                 ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
@@ -460,8 +461,9 @@ def run_process_a_chronological(
             wconn.close()
 
     if use_online and om_state is not None:
+        om_state.drain_bg_profile_embeds()
         renames = run_post_stream_sys3_polish(
-            om_state, global_part_norms, api_key, embed_fn=embed_fn, sys3_fn=sys3_fn, concurrency=concurrency
+            om_state, global_part_norms, api_key, embed_fn=embed_fn, sys3_fn=sys3_fn, concurrency=max(15, int(concurrency))
         )
         run_post_stream_recheck_parallel(
             om_state, global_part_norms, api_key, triage_model,

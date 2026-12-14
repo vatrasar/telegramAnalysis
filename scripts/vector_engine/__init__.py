@@ -6,6 +6,7 @@ from .client import (
     is_local_ml_available,
     serialize_vector,
     deserialize_vector,
+    normalize_vector,
     dot_product,
     fetch_openrouter_embeddings,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "is_local_ml_available",
     "serialize_vector",
     "deserialize_vector",
+    "normalize_vector",
     "dot_product",
     "fetch_openrouter_embeddings",
     "init_vector_table",
