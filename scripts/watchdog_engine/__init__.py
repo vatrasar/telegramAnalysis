@@ -51,7 +51,20 @@ from .online_merge import (
     propagate_transitive_links,
     select_top_similar_labels,
 )
-from .online_merge_runner import OnlineMergeState, finalize_online_merges, load_online_merge_state, resolve_thread_people_online
+from .online_merge_runner import (
+    OnlineMergeState,
+    finalize_online_merges,
+    load_online_merge_state,
+    preembed_phase2a_extractions,
+    resolve_thread_people_online,
+)
+from .preflight_parallel import (
+    GATE_THRESHOLD,
+    PHASE1_GATE_QUESTIONS,
+    load_chat_global_participant_norms,
+    run_phase1_async_gate,
+    run_phase2a_parallel_extract,
+)
 from .process_a_people import run_process_a_chronological
 from .process_b_identifiers import run_process_b_identifiers
 from .salience_report import build_entity_salience_report, plan_deep_profile_batches_v2
@@ -65,6 +78,7 @@ from .thread_annotations import (
 )
 from .verification import (
     build_retry_state,
+    is_historical_or_fictional,
     resolve_evidence_msg_id,
     verify_process_a_extraction,
     verify_process_b_extraction,
@@ -72,12 +86,14 @@ from .verification import (
 
 __all__ = [
     "DISAMBIGUATION_CONFIDENCE_THRESHOLD",
+    "GATE_THRESHOLD",
     "IDENTIFIER_MATCH_THRESHOLD",
     "MERGE_HIGH_PLAUSIBLE_FLOOR",
     "MERGE_MIN_EVIDENCE_FLOOR",
     "MERGE_SAFEGUARD_ACCEPT",
     "MERGE_SAFEGUARD_GRAY",
     "OnlineMergeState",
+    "PHASE1_GATE_QUESTIONS",
     "RETRY_PROC_A_SYSTEM_PROMPT",
     "TRANSITIVE_MIN_PROB",
     "apply_watchdog_audit_decision",
@@ -111,6 +127,8 @@ __all__ = [
     "get_pending_duplicate_flags",
     "get_pending_escalations",
     "get_thread_resolutions",
+    "is_historical_or_fictional",
+    "load_chat_global_participant_norms",
     "load_normalization_model",
     "load_online_merge_state",
     "load_system3_and_embed_models",
@@ -122,6 +140,7 @@ __all__ = [
     "normalize_watchdog_outputs",
     "order_thread_people_universally",
     "plan_deep_profile_batches_v2",
+    "preembed_phase2a_extractions",
     "prepare_staging_from_watchdog",
     "propagate_transitive_links",
     "queue_watchdog_escalation",
@@ -131,6 +150,8 @@ __all__ = [
     "resolve_thread_people_online",
     "resolve_watchdog_escalation",
     "run_identifier_disambiguation",
+    "run_phase1_async_gate",
+    "run_phase2a_parallel_extract",
     "run_process_a_chronological",
     "run_process_b_identifiers",
     "run_watchdog_scan_v2",

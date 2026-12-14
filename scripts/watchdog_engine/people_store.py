@@ -1,8 +1,10 @@
-"""SQLite persistence helpers for Process A extracted people and attribute evidence."""
+"""SQLite persistence and loader helpers for Process A extracted people and attribute evidence."""
 
 import json
 import sqlite3
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+
+from query_engine.entities import ensure_entities_tables
 
 from .schema import load_json_list, merge_unique_str_list, normalize_label
 
@@ -96,3 +98,116 @@ def record_attr_evidence(
         "updated_at = excluded.updated_at;",
         (chat_id, person_nk, attr.strip(), anorm, thread_id, msg_id, system1_prob, now_iso, now_iso),
     )
+
+
+def _load_json_dict_list(raw: Any) -> List[Dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _merge_possible_links(
+    existing: List[Dict[str, Any]],
+    additions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    out = list(existing)
+    seen = {normalize_label(str(x.get("name") or "")) for x in out if x.get("name")}
+    for item in additions:
+        nk = normalize_label(str(item.get("name") or ""))
+        if nk and nk not in seen:
+            seen.add(nk)
+            out.append(item)
+    return out
+
+
+def load_initial_known_people(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Dict[str, Any]]:
+    """Seed chronological registry from existing chat_entities and watchdog_extracted_people."""
+    known: Dict[str, Dict[str, Any]] = {}
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
+    if cur.fetchone()[0] > 0:
+        ensure_entities_tables(conn)
+        cur.execute("PRAGMA table_info(chat_entities);")
+        cols = {c[1] for c in cur.fetchall()}
+        labels_sel = "COALESCE(source_labels, '')" if "source_labels" in cols else "''"
+        desc_sel = "COALESCE(associated_descriptors, '')" if "associated_descriptors" in cols else "''"
+        conf_clause = " AND LOWER(COALESCE(confidence, '')) != 'rejected'" if "confidence" in cols else ""
+        cur.execute(
+            f"SELECT name_or_alias, verified_role, {desc_sel}, {labels_sel} "
+            f"FROM chat_entities WHERE chat_id = ?{conf_clause};",
+            (chat_id,),
+        )
+        for name, role, desc, labels in cur.fetchall():
+            nk = normalize_label(name)
+            if not nk:
+                continue
+            attrs = [x.strip() for x in str(labels or "").split(",") if x.strip()]
+            known[nk] = {
+                "name": name,
+                "role": role or "",
+                "attributes": attrs,
+                "desc": desc or "",
+                "aliases": [],
+                "seen_threads": [],
+                "first_thread_id": "",
+                "quotes": [],
+                "possible_same_as": [],
+            }
+
+    cur.execute(
+        "SELECT name_or_alias, norm_key, role, attributes_json, first_thread_id, "
+        "seen_threads_json, aliases_json, possible_same_as_json, quotes_json "
+        "FROM watchdog_extracted_people WHERE chat_id = ? AND status != 'filtered_noise';",
+        (chat_id,),
+    )
+    for name, nk, role, attrs_raw, first_tid, seen_raw, aliases_raw, links_raw, quotes_raw in cur.fetchall():
+        key = nk or normalize_label(name)
+        if not key:
+            continue
+        attrs = load_json_list(attrs_raw)
+        seen_tids = load_json_list(seen_raw)
+        aliases = load_json_list(aliases_raw)
+        links = _load_json_dict_list(links_raw)
+        quotes = load_json_list(quotes_raw)[:3]
+        if key in known:
+            known[key]["attributes"] = merge_unique_str_list(known[key]["attributes"], attrs)
+            known[key]["seen_threads"] = merge_unique_str_list(known[key]["seen_threads"], seen_tids)
+            known[key]["aliases"] = merge_unique_str_list(known[key]["aliases"], aliases)
+            known[key]["quotes"] = merge_unique_str_list(known[key]["quotes"], quotes)[:3]
+            known[key]["possible_same_as"] = _merge_possible_links(known[key]["possible_same_as"], links)
+            if not known[key]["first_thread_id"] and first_tid:
+                known[key]["first_thread_id"] = str(first_tid)
+            if not known[key]["role"] and role:
+                known[key]["role"] = role
+        else:
+            known[key] = {
+                "name": name,
+                "role": role or "",
+                "attributes": attrs,
+                "desc": "",
+                "aliases": aliases,
+                "seen_threads": seen_tids,
+                "first_thread_id": str(first_tid or ""),
+                "quotes": quotes,
+                "possible_same_as": links,
+            }
+    return known
+
+
+def format_known_people_block(known: Dict[str, Dict[str, Any]], max_items: int = 200) -> str:
+    """Format known people summary for legacy prompt/escalation snapshots."""
+    if not known:
+        return "(None yet)"
+    lines: List[str] = []
+    for item in list(known.values())[:max_items]:
+        attrs = ", ".join(item.get("attributes") or [])
+        role = item.get("role") or "unspecified"
+        extra = f"; attributes: {attrs}" if attrs else ""
+        lines.append(f"- {item['name']} (role: {role}{extra})")
+    return "\n".join(lines)

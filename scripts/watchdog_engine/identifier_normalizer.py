@@ -1,6 +1,7 @@
 """Lightweight LLM lemmatization/canonicalization for Watchdog identifiers and attributes."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -41,10 +42,17 @@ def canonicalize_labels_batch(
         return {}
 
     caller = normalize_fn or call_normalization_llm
+    step = max(1, int(batch_size))
+    chunks = [unique_labels[idx : idx + step] for idx in range(0, len(unique_labels), step)]
+    chunk_results: List[Dict[str, str]]
+    if len(chunks) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(chunks))) as pool:
+            chunk_results = list(pool.map(lambda c: caller(c, NORMALIZATION_SYSTEM_PROMPT, api_key, model), chunks))
+    else:
+        chunk_results = [caller(chunks[0], NORMALIZATION_SYSTEM_PROMPT, api_key, model)]
+
     out: Dict[str, str] = {}
-    for idx in range(0, len(unique_labels), max(1, int(batch_size))):
-        chunk = unique_labels[idx : idx + max(1, int(batch_size))]
-        res = caller(chunk, NORMALIZATION_SYSTEM_PROMPT, api_key, model)
+    for chunk, res in zip(chunks, chunk_results):
         for raw in chunk:
             canon = str(res.get(raw) or "").strip()
             if not canon:
@@ -56,6 +64,41 @@ def canonicalize_labels_batch(
                         break
             out[raw] = canon or raw
     return out
+
+
+def _load_dict_list(raw: Any) -> List[Dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _merge_possible_links(
+    existing: List[Dict[str, Any]],
+    additions: List[Dict[str, Any]],
+    cmap: Dict[str, str],
+    self_norm: str,
+) -> List[Dict[str, Any]]:
+    by_norm: Dict[str, Dict[str, Any]] = {}
+    for item in [*existing, *additions]:
+        raw_name = str(item.get("name") or "").strip()
+        if not raw_name:
+            continue
+        mapped_name = cmap.get(raw_name, raw_name).strip() or raw_name
+        nk = normalize_label(mapped_name)
+        if not nk or nk == self_norm:
+            continue
+        prob = float(item.get("safeguard_prob") or 0.0)
+        entry = {**item, "name": mapped_name}
+        prev = by_norm.get(nk)
+        if prev is None or prob > float(prev.get("safeguard_prob") or 0.0):
+            by_norm[nk] = entry
+    return list(by_norm.values())
 
 
 def normalize_watchdog_outputs(
@@ -79,7 +122,8 @@ def normalize_watchdog_outputs(
 
     cur.execute(
         "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, "
-        "seen_threads_json, first_msg_id, system1_prob, created_at "
+        "seen_threads_json, first_msg_id, system1_prob, created_at, "
+        "aliases_json, possible_same_as_json, quotes_json "
         "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw';",
         (chat_id,),
     )
@@ -104,7 +148,7 @@ def normalize_watchdog_outputs(
     all_surface: List[str] = []
     for _, disp, _, _, _, _ in ident_rows:
         all_surface.append(disp)
-    for _, name, _, _, attrs_raw, _, _, _, _, _ in people_rows:
+    for _, name, _, _, attrs_raw, _, _, _, _, _, _, _, _ in people_rows:
         all_surface.append(name)
         all_surface.extend(load_json_list(attrs_raw))
     for _, _, atext, _, _, _, _, _, _, _ in attr_ev_rows:
@@ -161,9 +205,12 @@ def normalize_watchdog_outputs(
             ),
         )
 
-    # 2. Fold watchdog_extracted_people (status = 'raw')
+    # 2. Fold watchdog_extracted_people (status = 'raw') while preserving aliases, possible_same_as, and quotes
     merged_people: Dict[str, Dict[str, Any]] = {}
-    for pid, name, old_nk, role, attrs_raw, first_tid, seen_raw, first_mid, s1_prob, created_at in people_rows:
+    for (
+        pid, name, old_nk, role, attrs_raw, first_tid, seen_raw,
+        first_mid, s1_prob, created_at, aliases_raw, links_raw, quotes_raw,
+    ) in people_rows:
         canon_name = cmap.get(name, name).strip() or name
         cnorm = normalize_label(canon_name)
         if not cnorm:
@@ -173,10 +220,18 @@ def normalize_watchdog_outputs(
         person_key_remap[normalize_label(name)] = cnorm
         canon_attrs = merge_unique_str_list([], [cmap.get(a, a) for a in load_json_list(attrs_raw)])
         seen_tids = load_json_list(seen_raw)
+        raw_aliases = load_json_list(aliases_raw)
+        if normalize_label(name) != cnorm:
+            raw_aliases = merge_unique_str_list(raw_aliases, [name])
+        links = _load_dict_list(links_raw)
+        quotes = load_json_list(quotes_raw)[:3]
         if cnorm in merged_people:
             ent = merged_people[cnorm]
             ent["attributes"] = merge_unique_str_list(ent["attributes"], canon_attrs)
             ent["seen_threads"] = merge_unique_str_list(ent["seen_threads"], seen_tids)
+            ent["aliases"] = merge_unique_str_list(ent["aliases"], raw_aliases)
+            ent["quotes"] = merge_unique_str_list(ent["quotes"], quotes)[:3]
+            ent["possible_same_as"] = _merge_possible_links(ent["possible_same_as"], links, cmap, cnorm)
             if not ent["role"] and role:
                 ent["role"] = role
             if s1_prob is not None:
@@ -195,6 +250,9 @@ def normalize_watchdog_outputs(
                 "first_msg_id": first_mid,
                 "system1_prob": float(s1_prob) if s1_prob is not None else None,
                 "created_at": created_at or now_iso,
+                "aliases": raw_aliases,
+                "possible_same_as": _merge_possible_links([], links, cmap, cnorm),
+                "quotes": quotes,
             }
 
     cur.execute("DELETE FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw';", (chat_id,))
@@ -202,8 +260,9 @@ def normalize_watchdog_outputs(
         cur.execute(
             "INSERT INTO watchdog_extracted_people "
             "(chat_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, "
-            "first_msg_id, status, audit_status, system1_prob, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', 'pending', ?, ?, ?);",
+            "first_msg_id, status, audit_status, system1_prob, aliases_json, possible_same_as_json, quotes_json, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', 'pending', ?, ?, ?, ?, ?, ?);",
             (
                 chat_id,
                 ent["name"],
@@ -214,6 +273,9 @@ def normalize_watchdog_outputs(
                 json.dumps(ent["seen_threads"], ensure_ascii=False),
                 ent["first_msg_id"],
                 ent["system1_prob"],
+                json.dumps(ent["aliases"], ensure_ascii=False),
+                json.dumps(ent["possible_same_as"], ensure_ascii=False),
+                json.dumps(ent["quotes"], ensure_ascii=False),
                 ent["created_at"],
                 now_iso,
             ),

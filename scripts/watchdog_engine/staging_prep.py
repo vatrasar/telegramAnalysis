@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -11,15 +12,17 @@ from query_engine.staging_entities import ensure_staging_tables, stage_entity
 
 from .clients import (
     call_decisions_api,
+    call_extraction_schema,
     extract_noul_prob,
     load_normalization_model,
     load_watchdog_models,
 )
 from .escalations import get_pending_escalations
 from .identifier_normalizer import normalize_watchdog_outputs
-from .process_a_people import run_process_a_chronological
+from .preflight_parallel import GATE_THRESHOLD, run_phase1_async_gate, run_phase2a_parallel_extract
+from .process_a_people import PROCESS_A_SCHEMA, PROCESS_A_SYSTEM_PROMPT, run_process_a_chronological
 from .process_b_identifiers import run_process_b_identifiers
-from .schema import connect_wal, ensure_watchdog_v2_tables, load_json_list, log_progress, normalize_label
+from .schema import connect_wal, ensure_watchdog_v2_tables, load_json_list, load_thread_with_chain_context, log_progress, normalize_label
 
 
 def _screen_candidate_system1(
@@ -185,14 +188,15 @@ def run_watchdog_scan_v2(
     db_path: str,
     chat_id: str,
     force: bool = False,
-    concurrency: int = 4,
+    concurrency: int = 10,
     pause_on_escalation: bool = False,
     defer_staging: bool = False,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     normalize_fn: Optional[Callable[[List[str], str, str, str], Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
-    """Run Process A (chronological) and Process B (parallel) concurrently, normalize, and stage."""
+    """Run shared Phase-1/2A preflight, concurrent Process A + B, normalization, and staging."""
+    t_total0 = time.perf_counter()
     api_key, triage_model, extraction_model = load_watchdog_models()
     if normalize_fn is None:
         _, norm_model = load_normalization_model()
@@ -210,8 +214,62 @@ def run_watchdog_scan_v2(
                 "process_b": {"threads_scanned": 0, "paused_for_escalation": True},
             }
 
+    decider = decisions_fn or call_decisions_api
+    extractor = extract_fn or call_extraction_schema
     db_lock = threading.Lock()
-    stop_event = threading.Event() if pause_on_escalation else None
+
+    # Load union of threads needing Process A or Process B for shared single-pass Phase 1 Gate
+    with db_lock:
+        conn = connect_wal(db_path)
+        ensure_watchdog_v2_tables(conn)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT thread_id FROM threads WHERE chat_id = ? "
+            "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
+            (chat_id,),
+        )
+        ordered_tids = [r[0] for r in cur.fetchall()]
+        done_a: set = set()
+        done_b: set = set()
+        if not force:
+            for tid, pa, pb in cur.execute(
+                "SELECT thread_id, process_a_done, process_b_done FROM watchdog_scan_progress WHERE chat_id = ?;",
+                (chat_id,),
+            ).fetchall():
+                if pa:
+                    done_a.add(tid)
+                if pb:
+                    done_b.add(tid)
+        gate_items: List[Dict[str, Any]] = []
+        need_a_tids: set = set()
+        for tid in ordered_tids:
+            need_a = tid not in done_a
+            need_b = tid not in done_b
+            if need_a:
+                need_a_tids.add(tid)
+            if need_a or need_b:
+                gate_items.append({"thread_id": tid, "context": load_thread_with_chain_context(conn, tid)})
+        conn.close()
+
+    gate_map, phase1_gate_s = run_phase1_async_gate(
+        gate_items, api_key, triage_model, decider, concurrency=max(12, int(concurrency))
+    )
+    a_hit_items = [
+        it for it in gate_items
+        if it["thread_id"] in need_a_tids
+        and float((gate_map.get(it["thread_id"]) or {}).get("p_person", 0.0)) >= GATE_THRESHOLD
+    ]
+    proc_a_raw, phase2a_extract_s = run_phase2a_parallel_extract(
+        a_hit_items,
+        api_key,
+        extraction_model,
+        extractor,
+        PROCESS_A_SYSTEM_PROMPT,
+        PROCESS_A_SCHEMA,
+        concurrency=max(1, int(concurrency)),
+    )
+
+    stop_event_a = threading.Event() if pause_on_escalation else None
     with ThreadPoolExecutor(max_workers=2) as pair_pool:
         fut_a = pair_pool.submit(
             run_process_a_chronological,
@@ -222,10 +280,13 @@ def run_watchdog_scan_v2(
             extraction_model,
             force=force,
             pause_on_escalation=pause_on_escalation,
-            stop_event=stop_event,
+            stop_event=stop_event_a,
             db_lock=db_lock,
             decisions_fn=decisions_fn,
             extract_fn=extract_fn,
+            concurrency=concurrency,
+            prefetched_gate=gate_map,
+            prefetched_extractions=proc_a_raw,
         )
         fut_b = pair_pool.submit(
             run_process_b_identifiers,
@@ -235,32 +296,54 @@ def run_watchdog_scan_v2(
             triage_model,
             extraction_model,
             force=force,
-            concurrency=concurrency,
-            pause_on_escalation=pause_on_escalation,
-            stop_event=stop_event,
+            concurrency=max(6, min(int(concurrency), 10)),
+            pause_on_escalation=False,
+            stop_event=None,
             db_lock=db_lock,
             decisions_fn=decisions_fn,
             extract_fn=extract_fn,
+            prefetched_gate=gate_map,
         )
         res_a = fut_a.result()
         res_b = fut_b.result()
 
+    timings = {
+        "phase1_gate_s": round(phase1_gate_s, 3),
+        "phase2a_extract_s": round(phase2a_extract_s, 3),
+        "stream_a_s": float(res_a.get("stream_a_s") or 0.0),
+        "process_b_s": float(res_b.get("elapsed_s") or 0.0),
+    }
+
     pending_esc = get_pending_escalations(db_path, chat_id)
     if pending_esc and pause_on_escalation:
+        timings["total_s"] = round(time.perf_counter() - t_total0, 3)
+        log_progress(
+            f"[Watchdog Timings] gate={timings['phase1_gate_s']}s, p2a={timings['phase2a_extract_s']}s, "
+            f"stream_a={timings['stream_a_s']}s, proc_b={timings['process_b_s']}s, total={timings['total_s']}s"
+        )
         return {
             "status": "ESCALATION_REQUIRED",
             "chat_id": chat_id,
             "pending_escalations": pending_esc,
             "process_a": res_a,
             "process_b": res_b,
+            "timings": timings,
         }
 
+    t_norm0 = time.perf_counter()
     norm_res = normalize_watchdog_outputs(
         db_path=db_path,
         chat_id=chat_id,
         api_key=api_key,
         normalization_model=norm_model,
         normalize_fn=normalize_fn,
+    )
+    timings["norm_s"] = round(time.perf_counter() - t_norm0, 3)
+    timings["total_s"] = round(time.perf_counter() - t_total0, 3)
+    log_progress(
+        f"[Watchdog Timings] gate={timings['phase1_gate_s']}s, p2a={timings['phase2a_extract_s']}s, "
+        f"stream_a={timings['stream_a_s']}s, proc_b={timings['process_b_s']}s, "
+        f"norm={timings['norm_s']}s, total={timings['total_s']}s"
     )
     if defer_staging:
         return {
@@ -270,6 +353,7 @@ def run_watchdog_scan_v2(
             "process_a": res_a,
             "process_b": res_b,
             "normalization": norm_res,
+            "timings": timings,
         }
 
     stage_res = prepare_staging_from_watchdog(
@@ -280,6 +364,7 @@ def run_watchdog_scan_v2(
         concurrency=concurrency,
         decisions_fn=decisions_fn,
     )
+    timings["total_s"] = round(time.perf_counter() - t_total0, 3)
     return {
         "status": "COMPLETED",
         "chat_id": chat_id,
@@ -288,4 +373,5 @@ def run_watchdog_scan_v2(
         "process_b": res_b,
         "normalization": norm_res,
         "staging": stage_res,
+        "timings": timings,
     }

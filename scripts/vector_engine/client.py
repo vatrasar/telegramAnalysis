@@ -1,12 +1,9 @@
 """Embedding API client, vector serialization, and distance math."""
 
-import json
-import time
 import struct
-import random
-import urllib.request
-import urllib.error
 from typing import List
+
+from common.http_retry import post_json_with_retry
 
 DEFAULT_LOCAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/embeddings"
@@ -70,42 +67,15 @@ def fetch_openrouter_embeddings(
         "input": texts
     }
 
-    req_data = json.dumps(payload).encode("utf-8")
-
-    for attempt in range(max_retries):
-        req = urllib.request.Request(endpoint, data=req_data, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                resp_body = json.loads(resp.read().decode("utf-8"))
-                data_items = resp_body.get("data", [])
-                data_items.sort(key=lambda x: x.get("index", 0))
-                return [item["embedding"] for item in data_items]
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            # Handle rate limit (429) or transient server errors (500, 502, 503, 504)
-            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                retry_after_hdr = e.headers.get("Retry-After") if hasattr(e, "headers") else None
-                sleep_time = None
-                if retry_after_hdr:
-                    try:
-                        sleep_time = float(retry_after_hdr) + random.uniform(0.5, 1.5)
-                    except ValueError:
-                        pass
-                if sleep_time is None:
-                    sleep_time = min(60.0, (initial_backoff * (2 ** attempt)) + random.uniform(0.5, 2.0))
-
-                print(f"[!] OpenRouter HTTP {e.code} (Rate limit/busy). Backing off for {sleep_time:.1f}s (attempt {attempt + 1}/{max_retries})...")
-                time.sleep(sleep_time)
-                continue
-            raise RuntimeError(f"OpenRouter HTTP {e.code} Error: {err_msg}")
-        except (urllib.error.URLError, TimeoutError) as e:
-            if attempt < max_retries - 1:
-                sleep_time = min(30.0, (initial_backoff * (1.5 ** attempt)) + random.uniform(0.5, 1.5))
-                print(f"[!] OpenRouter connection timeout/error ({e}). Retrying in {sleep_time:.1f}s (attempt {attempt + 1}/{max_retries})...")
-                time.sleep(sleep_time)
-                continue
-            raise RuntimeError(f"OpenRouter Connection Error: {e}")
-        except Exception as e:
-            raise RuntimeError(f"OpenRouter Unexpected Error: {e}")
-
-    raise RuntimeError(f"Max retries ({max_retries}) exceeded calling OpenRouter /embeddings.")
+    resp_body = post_json_with_retry(
+        endpoint,
+        headers,
+        payload,
+        api_label="OpenRouter Embeddings API",
+        timeout=60,
+        max_retries=max_retries,
+        base_delay=initial_backoff,
+    )
+    data_items = resp_body.get("data", [])
+    data_items.sort(key=lambda x: x.get("index", 0))
+    return [item["embedding"] for item in data_items]

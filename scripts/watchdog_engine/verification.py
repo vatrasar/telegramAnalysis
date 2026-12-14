@@ -15,6 +15,16 @@ BARE_PRONOUNS: Set[str] = {
     "on", "ona", "ono", "oni", "one", "go", "jego", "jej", "ich", "ja", "ty", "wy",
 }
 _EMPTY_DESC_TOKENS: Set[str] = {"none", "n/a", "na", "null", "nil", "-", "unspecified", "unknown", ""}
+NON_THIRD_PARTY_ROLE_TERMS: Tuple[str, ...] = (
+    "historical figure",
+    "legendary",
+    "fictional",
+    "mythological",
+    "deity",
+    "prophet",
+    "celebrity",
+    "politician",
+)
 
 PERSON_ACCEPT = 0.80
 NEW_ATTR_ACCEPT = 0.50
@@ -71,10 +81,17 @@ def is_chat_participant(name: str, role: str, participant_norms: Set[str]) -> bo
     return any(tok in rlow for tok in ("chat participant", "primary interlocutor", "chat subject"))
 
 
+def is_historical_or_fictional(name: str, role: str) -> bool:
+    """Return True if name/role denotes a historical, fictional, mythological, or celebrity figure."""
+    combined = f"{name} {role}".lower()
+    return any(term in combined for term in NON_THIRD_PARTY_ROLE_TERMS)
+
+
 def parse_process_a_extraction(
     res: Dict[str, Any],
     known: Dict[str, Dict[str, Any]],
     participant_norms: Set[str],
+    split_known: bool = True,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Parse pure-extraction `mentioned_people` (or legacy `new_people`/`attribute_updates`) and diff vs known."""
     if isinstance(res.get("mentioned_people"), list):
@@ -85,7 +102,7 @@ def parse_process_a_extraction(
                 continue
             name = str(item.get("name") or "").strip()
             role = str(item.get("role") or "").strip()
-            if not name or is_chat_participant(name, role, participant_norms):
+            if not name or is_chat_participant(name, role, participant_norms) or is_historical_or_fictional(name, role):
                 continue
             nk = normalize_label(name)
             if not nk:
@@ -115,7 +132,7 @@ def parse_process_a_extraction(
         parsed_upd: List[Dict[str, Any]] = []
         for nk in order:
             ent = consolidated[nk]
-            if nk in known:
+            if split_known and nk in known:
                 known_attrs = {normalize_label(a) for a in (known[nk].get("attributes") or [])}
                 new_descs = [d for d in ent["attributes"] if normalize_label(d) not in known_attrs]
                 if new_descs:
@@ -135,7 +152,7 @@ def parse_process_a_extraction(
             continue
         pname = str(p["name"]).strip()
         prole = str(p.get("role") or "").strip()
-        if is_chat_participant(pname, prole, participant_norms):
+        if is_chat_participant(pname, prole, participant_norms) or is_historical_or_fictional(pname, prole):
             continue
         raw_desc = p.get("attributes") if "attributes" in p else p.get("descriptors")
         parsed_new.append({
@@ -210,6 +227,7 @@ def verify_process_a_extraction(
     dropped: List[str] = []
     gray_failures: List[str] = []
     hard_failures: List[str] = []
+    retry_hints: List[str] = []
 
     new_keys = {normalize_label(str(p.get("name") or "")) for p in parsed_new}
     valid_targets = known_keys | new_keys
@@ -220,8 +238,9 @@ def verify_process_a_extraction(
         questions[f"verify_person_{idx}"] = {
             "type": "noul",
             "instructions": (
-                f"Is '{pname}' (role: '{prole or 'unspecified'}') genuinely mentioned in the THREAD DIALOGUE "
-                "as a third-party human individual (NOT one of the two chat participants, a celebrity, or hallucinated)?"
+                f"In THREAD DIALOGUE, is '{pname}' (role: '{prole or 'unspecified'}') "
+                "a genuinely mentioned, unambiguous third-party human individual "
+                "(NOT a chat participant, historical/fictional figure, celebrity, or hallucination)?"
             ),
         }
         for a_idx, attr in enumerate(p.get("attributes") or []):
@@ -231,8 +250,10 @@ def verify_process_a_extraction(
             questions[f"verify_new_attr_{idx}_{a_idx}"] = {
                 "type": "noul",
                 "instructions": (
-                    f"In the THREAD DIALOGUE, is the attribute/descriptor '{astr}' genuinely and accurately "
-                    f"assigned to '{pname}' (not hallucinated or belonging to someone else)?"
+                    f"In THREAD DIALOGUE, is '{astr}' a genuine, durable/meaningful biographical, relational, "
+                    f"or behavioral fact actually stated about '{pname}' (NOT an ephemeral chat status like "
+                    "'typing'/'replied', NOT a meta-comment like 'mentioned by', NOT hypothetical speculation "
+                    "treated as fact, and NOT belonging to someone else)?"
                 ),
             }
 
@@ -251,8 +272,9 @@ def verify_process_a_extraction(
             questions[f"verify_upd_attr_{u_idx}_{a_idx}"] = {
                 "type": "noul",
                 "instructions": (
-                    f"In the THREAD DIALOGUE, is the new attribute/descriptor '{astr}' unambiguously assigned "
-                    f"specifically to the known person '{tname}' (not hallucinated and not belonging to another person)?"
+                    f"In THREAD DIALOGUE, is '{astr}' a genuine, durable/meaningful biographical, relational, "
+                    f"or behavioral fact actually stated about known person '{tname}' (NOT an ephemeral chat "
+                    "status, NOT a meta-comment, NOT hypothetical speculation, and NOT belonging to someone else)?"
                 ),
             }
 
@@ -286,9 +308,13 @@ def verify_process_a_extraction(
         pprob = scores.get(f"verify_person_{idx}", 0.0)
         if pprob < AUTO_DROP_THRESHOLD:
             dropped.append(f"new_person:{pname}(P={pprob:.2f})")
+            retry_hints.append(f"EXCLUDE or RESOLVE person '{pname}'")
             continue
         if pprob < PERSON_ACCEPT:
             gray_failures.append(f"new_person:{pname}(P={pprob:.2f})")
+            retry_hints.append(
+                f"VERIFY/RESOLVE person '{pname}' (keep only if clearly a distinct third-party human in this dialogue, or omit if ambiguous)"
+            )
             continue
         kept_attrs: List[str] = []
         attr_probs: Dict[str, float] = {}
@@ -302,8 +328,10 @@ def verify_process_a_extraction(
                 attr_probs[astr] = aprob
             elif aprob < AUTO_DROP_THRESHOLD:
                 dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
+                retry_hints.append(f"REASSIGN OR DROP attribute '{astr}' from '{pname}'")
             else:
                 gray_failures.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
+                retry_hints.append(f"RE-CHECK attribute '{astr}' on '{pname}'")
         kept_new.append({**p, "attributes": kept_attrs, "system1_prob": pprob, "attr_probs": attr_probs})
 
     kept_upd: List[Dict[str, Any]] = []
@@ -321,8 +349,10 @@ def verify_process_a_extraction(
                 uattr_probs[astr] = uprob
             elif uprob < AUTO_DROP_THRESHOLD:
                 dropped.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
+                retry_hints.append(f"REASSIGN OR DROP attribute '{astr}' from '{tname}'")
             else:
                 gray_failures.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
+                retry_hints.append(f"RE-CHECK attribute '{astr}' on '{tname}'")
         if kept_uattrs:
             kept_upd.append({**upd, "new_attributes": kept_uattrs, "attr_probs": uattr_probs})
 
@@ -330,21 +360,26 @@ def verify_process_a_extraction(
         mprob = scores.get("missed_new_person", 0.0)
         if mprob >= MISSED_PERSON_THRESHOLD:
             hard_failures.append(f"missed_new_person(P={mprob:.2f})")
+            retry_hints.append("EXTRACT any third-party human individual mentioned in this dialogue")
     if not parsed_upd and p_attr >= 0.70:
         maprob = scores.get("missed_attr_update", 0.0)
         if maprob >= MISSED_ATTR_THRESHOLD:
             hard_failures.append(f"missed_attr_update(P={maprob:.2f})")
+            retry_hints.append("EXTRACT durable traits/descriptors stated about third-party people in this dialogue")
 
     if parsed_new and not kept_new and not gray_failures and p_new >= 0.65:
         hard_failures.append("all_new_people_dropped_high_trigger")
+        retry_hints.append("RE-EXTRACT valid third-party human individuals with exact names/roles from dialogue")
     if parsed_upd and not kept_upd and not kept_new and not gray_failures and p_attr >= 0.70:
         hard_failures.append("all_attr_updates_dropped_high_trigger")
+        retry_hints.append("RE-EXTRACT durable attributes accurately grounded in dialogue")
 
     failures = [*gray_failures, *hard_failures]
     return {
         "passed": len(failures) == 0,
         "failures": failures,
         "dropped": dropped,
+        "retry_hints": retry_hints,
         "kept_new": kept_new,
         "kept_upd": kept_upd,
         "scores": scores,
@@ -423,14 +458,20 @@ def verify_process_b_extraction(
 
 def build_retry_state(
     base_state: str,
-    attempt1_output: Dict[str, Any],
-    failure_reasons: List[str],
+    attempt1_output: Optional[Dict[str, Any]] = None,
+    failure_reasons: Optional[List[str]] = None,
+    *,
+    clean_hints: Optional[List[str]] = None,
 ) -> str:
-    """Append targeted System-1 verification feedback for second-chance extraction."""
+    """Build clean System-4 retry prompt or legacy feedback block for second-chance extraction."""
+    if clean_hints:
+        hints_block = "\n- ".join(clean_hints)
+        return f"RETRY FEEDBACK:\n- {hints_block}\n\n{base_state}"
+    reasons = failure_reasons or []
     feedback = (
         "RETRY FEEDBACK (ATTEMPT 2 OF 2 — FIX PREVIOUS ERRORS):\n"
-        f"System-1 verification rejected Attempt 1 for: {', '.join(failure_reasons)}.\n"
-        f"Attempt 1 JSON was: {json.dumps(attempt1_output, ensure_ascii=False)[:1200]}\n"
+        f"System-1 verification rejected Attempt 1 for: {', '.join(reasons)}.\n"
+        f"Attempt 1 JSON was: {json.dumps(attempt1_output or {}, ensure_ascii=False)[:1200]}\n"
         "Strict rules for Attempt 2:\n"
         "- Extract ONLY third-party human individuals explicitly grounded in [#msg_id] lines of THREAD DIALOGUE.\n"
         "- Exclude chat participants, bare pronouns (he/she/her), celebrities, or hallucinated traits.\n"
