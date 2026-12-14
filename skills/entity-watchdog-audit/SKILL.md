@@ -14,7 +14,7 @@ description: >-
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json
    ```
-   - **Process A (Chronological, 100% threads):** Walks threads chronologically with multi-part chain summaries + running known-people list -> `scaledown/extract`.
+   - **Process A (Chronological, 100% threads):** Walks threads chronologically with multi-part chain summaries + running known-people list -> `extraction_model`.
    - **Process B (Parallel, 100% threads):** Extracts standalone shorthand/title/demographic identifiers (excluding passive adjectives).
    - **Normalization (`normalization_model`):** Folds declensions/plurals (e.g. `"Szymona"`/`"Szymonów"` -> `"Szymon"`, `"US guys"` -> `"US guy"`).
    - **Noise Filter & Staging:** System 1 drops celebrities/bystanders and stages valid candidates into `staging_entities`.

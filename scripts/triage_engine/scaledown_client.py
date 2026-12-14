@@ -1,4 +1,4 @@
-"""Scaledown SLM integration (summarization and candidate entity extraction)."""
+"""OpenRouter summarization (Scaledown) and structured candidate entity extraction clients."""
 
 import json
 
@@ -56,9 +56,9 @@ def call_openrouter_extraction(
         "HTTP-Referer": "https://github.com/vatrasar/telegramAnalysis",
         "X-Title": "Candidate Entity Extraction"
     }
-    trimmed = dialogue_text[:16000]
-    payload = {
-        "model": model,
+    trimmed = dialogue_text[:60000]
+    payload: dict = {
+        "model": model.strip(),
         "messages": [
             {
                 "role": "system",
@@ -69,14 +69,14 @@ def call_openrouter_extraction(
                     "historical or public figures, fictional characters, medications, drugs, apps, companies, or incidental "
                     "transactional bystanders (waiter, taxi driver, courier). "
                     "Include both personal names (e.g. 'Sarah', 'Ahmed') and relational/functional descriptions (e.g. 'my ex', 'boss', 'pediatrician', 'roommate'). "
-                    "Respond ONLY with a valid JSON array of objects: [{\"mention\": \"...\", \"role\": \"...\"}]. "
-                    "If no third-party individuals are mentioned, respond with []."
+                    "Respond ONLY with a valid JSON object: {\"people\": [{\"mention\": \"...\", \"role\": \"...\"}]}. "
+                    "If no third-party individuals are mentioned, respond with {\"people\": []}."
                 )
             },
             {"role": "user", "content": trimmed}
         ],
         "temperature": 0.0,
-        "max_tokens": 300
+        "max_tokens": 800
     }
 
     if "extract" in model.lower():
@@ -106,15 +106,20 @@ def call_openrouter_extraction(
                 }
             }
         }
+    else:
+        payload["reasoning"] = {"enabled": False}
+        payload["response_format"] = {"type": "json_object"}
 
     resp_data = post_json_with_retry(
         url, headers, payload, api_label="OpenRouter Extraction API", timeout=45, max_retries=max_retries, base_delay=3.0
     )
-    content = resp_data["choices"][0]["message"]["content"].strip()
+    content = (resp_data["choices"][0]["message"].get("content") or "").strip()
     if content.startswith("```"):
-        content = content.split("```")[1]
-        if content.startswith("json"):
-            content = content[4:].strip()
+        parts = content.split("```")
+        if len(parts) >= 2:
+            content = parts[1].strip()
+            if content.lower().startswith("json"):
+                content = content[4:].strip()
     try:
         parsed = json.loads(content)
         if isinstance(parsed, dict):
@@ -122,7 +127,7 @@ def call_openrouter_extraction(
             if isinstance(sr, str):
                 try:
                     sr = json.loads(sr)
-                except Exception:
+                except json.JSONDecodeError:
                     pass
             if isinstance(sr, dict) and "people" in sr:
                 parsed = sr["people"]

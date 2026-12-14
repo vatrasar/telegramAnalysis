@@ -1,4 +1,4 @@
-"""OpenRouter System-1 Decisions API and Scaledown Extraction clients for Watchdog v2."""
+"""OpenRouter System-1 Decisions API and structured Extraction clients for Watchdog v2."""
 
 import json
 from typing import Any, Dict, List, Tuple
@@ -146,10 +146,10 @@ def call_extraction_schema(
     api_key: str,
     model: str,
     max_retries: int = 5,
-    timeout: int = 55,
-    max_tokens: int = 1200,
+    timeout: int = 45,
+    max_tokens: int = 2000,
 ) -> Dict[str, Any]:
-    """Call OpenRouter Chat Completions / Scaledown Extract with strict json_schema."""
+    """Call OpenRouter Chat Completions for structured extraction (non-reasoning Flash json_object or legacy Scaledown json_schema)."""
     url = "https://openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key.strip()}",
@@ -161,7 +161,7 @@ def call_extraction_schema(
         "model": model.strip(),
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": dialogue_text[:18000]},
+            {"role": "user", "content": dialogue_text[:60000]},
         ],
         "temperature": 0.0,
         "max_tokens": max_tokens,
@@ -176,13 +176,23 @@ def call_extraction_schema(
             },
         }
     else:
+        payload["reasoning"] = {"enabled": False}
         payload["response_format"] = {"type": "json_object"}
 
-    resp_data = post_json_with_retry(
-        url, headers, payload, api_label="OpenRouter Extraction API", timeout=timeout, max_retries=max_retries, base_delay=1.5
-    )
-    content = resp_data["choices"][0]["message"]["content"]
-    return _unwrap_structured_json(content)
+    from .schema import log_progress
+
+    for parse_try in range(2):
+        resp_data = post_json_with_retry(
+            url, headers, payload, api_label="OpenRouter Extraction API", timeout=timeout, max_retries=max_retries, base_delay=1.5
+        )
+        content = resp_data["choices"][0]["message"].get("content") or ""
+        try:
+            return _unwrap_structured_json(content)
+        except json.JSONDecodeError as exc:
+            log_progress(
+                f"[Watchdog Extract] Malformed/truncated JSON from {model} on {schema_name} (try {parse_try + 1}/2): {exc}"
+            )
+    return {}
 
 
 def call_normalization_llm(
