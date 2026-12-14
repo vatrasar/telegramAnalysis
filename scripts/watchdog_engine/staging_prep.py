@@ -235,7 +235,7 @@ def run_watchdog_scan_v2(
     db_path: str,
     chat_id: str,
     force: bool = False,
-    concurrency: int = 16,
+    concurrency: int = 12,
     pause_on_escalation: bool = False,
     defer_staging: bool = False,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
@@ -356,7 +356,7 @@ def run_watchdog_scan_v2(
             fut_b = wave_pool.submit(
                 run_process_b_identifiers,
                 db_path, chat_id, api_key, triage_model, extraction_model,
-                force=force, concurrency=max(10, min(int(concurrency), 16)),
+                force=force, concurrency=max(8, min(int(concurrency), 10)),
                 pause_on_escalation=False, stop_event=None, db_lock=db_lock,
                 decisions_fn=decisions_fn, extract_fn=extract_fn,
                 prefetched_gate=gate_map, prefetched_work_items=b_work_items,
@@ -422,7 +422,7 @@ def run_watchdog_scan_v2(
             fut_b = pair_pool.submit(
                 run_process_b_identifiers,
                 db_path, chat_id, api_key, triage_model, extraction_model,
-                force=force, concurrency=max(10, min(int(concurrency), 16)),
+                force=force, concurrency=max(8, min(int(concurrency), 10)),
                 pause_on_escalation=False, stop_event=None, db_lock=db_lock,
                 decisions_fn=decisions_fn, extract_fn=extract_fn,
                 prefetched_gate=gate_map, prefetched_work_items=b_work_items,
