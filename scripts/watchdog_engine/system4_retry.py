@@ -1,11 +1,13 @@
 """System 4 (minimal-reasoning Flash LLM) Retry #2 client for local Watchdog extraction repair."""
 
+import json
 from typing import Any, Dict
 
 from common.config import load_config
 from common.http_retry import post_json_with_retry
 
 from .clients import _unwrap_structured_json
+from .schema import log_progress
 
 RETRY_PROC_A_SYSTEM_PROMPT = (
     "You are a precision entity extraction & repair engine.\n"
@@ -55,9 +57,17 @@ def call_system4_retry(
         "temperature": 0.0,
         "reasoning": {"effort": "minimal"},
         "response_format": {"type": "json_object"},
-        "max_tokens": 2000,
+        "max_tokens": 4000,
     }
-    resp_data = post_json_with_retry(
-        url, headers, payload, api_label="System 4 Retry", timeout=timeout, max_retries=max_retries, base_delay=1.5
-    )
-    return _unwrap_structured_json(resp_data["choices"][0]["message"]["content"])
+    for parse_try in range(2):
+        resp_data = post_json_with_retry(
+            url, headers, payload, api_label="System 4 Retry", timeout=timeout, max_retries=max_retries, base_delay=1.5
+        )
+        content = resp_data["choices"][0]["message"]["content"]
+        try:
+            return _unwrap_structured_json(content)
+        except json.JSONDecodeError as exc:
+            log_progress(
+                f"[System 4 Retry] Malformed/truncated JSON from {sys4_model} (try {parse_try + 1}/2): {exc}"
+            )
+    return {}
