@@ -16,7 +16,7 @@ BARE_PRONOUNS: Set[str] = {
 }
 _EMPTY_DESC_TOKENS: Set[str] = {"none", "n/a", "na", "null", "nil", "-", "unspecified", "unknown", ""}
 
-PERSON_ACCEPT = 0.50
+PERSON_ACCEPT = 0.80
 NEW_ATTR_ACCEPT = 0.50
 UPD_ATTR_ACCEPT = 0.55
 IDENT_ACCEPT = 0.45
@@ -291,6 +291,7 @@ def verify_process_a_extraction(
             gray_failures.append(f"new_person:{pname}(P={pprob:.2f})")
             continue
         kept_attrs: List[str] = []
+        attr_probs: Dict[str, float] = {}
         for a_idx, attr in enumerate(p.get("attributes") or []):
             astr = str(attr or "").strip()
             if not astr:
@@ -298,16 +299,18 @@ def verify_process_a_extraction(
             aprob = scores.get(f"verify_new_attr_{idx}_{a_idx}", 0.0)
             if aprob >= NEW_ATTR_ACCEPT:
                 kept_attrs.append(astr)
+                attr_probs[astr] = aprob
             elif aprob < AUTO_DROP_THRESHOLD:
                 dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
             else:
                 gray_failures.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
-        kept_new.append({**p, "attributes": kept_attrs})
+        kept_new.append({**p, "attributes": kept_attrs, "system1_prob": pprob, "attr_probs": attr_probs})
 
     kept_upd: List[Dict[str, Any]] = []
     for u_idx, upd in valid_upds:
         tname = str(upd.get("target_name") or "").strip()
         kept_uattrs: List[str] = []
+        uattr_probs: Dict[str, float] = {}
         for a_idx, attr in enumerate(upd.get("new_attributes") or []):
             astr = str(attr or "").strip()
             if not astr:
@@ -315,12 +318,13 @@ def verify_process_a_extraction(
             uprob = scores.get(f"verify_upd_attr_{u_idx}_{a_idx}", 0.0)
             if uprob >= UPD_ATTR_ACCEPT:
                 kept_uattrs.append(astr)
+                uattr_probs[astr] = uprob
             elif uprob < AUTO_DROP_THRESHOLD:
                 dropped.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
             else:
                 gray_failures.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
         if kept_uattrs:
-            kept_upd.append({**upd, "new_attributes": kept_uattrs})
+            kept_upd.append({**upd, "new_attributes": kept_uattrs, "attr_probs": uattr_probs})
 
     if not parsed_new and p_new >= 0.65:
         mprob = scores.get("missed_new_person", 0.0)
@@ -394,7 +398,7 @@ def verify_process_b_extraction(
     for idx, ident, label in indexed_idents:
         prob = scores.get(f"verify_ident_{idx}", 0.0)
         if prob >= IDENT_ACCEPT:
-            kept_identifiers.append(ident)
+            kept_identifiers.append({**ident, "system1_prob": prob})
         elif prob < AUTO_DROP_THRESHOLD:
             dropped.append(f"identifier:{label}(P={prob:.2f})")
         else:

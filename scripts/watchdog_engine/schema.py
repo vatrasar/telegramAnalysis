@@ -59,6 +59,12 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
     wp_cols = {col[1] for col in cur.fetchall()}
     if "audit_status" not in wp_cols:
         cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN audit_status TEXT NOT NULL DEFAULT 'pending';")
+    if "system1_prob" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN system1_prob REAL;")
+    if "aliases_json" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN aliases_json TEXT DEFAULT '[]';")
+    if "possible_same_as_json" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN possible_same_as_json TEXT DEFAULT '[]';")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_watchdog_people_chat_norm "
         "ON watchdog_extracted_people(chat_id, norm_key);"
@@ -103,6 +109,10 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_watchdog_attr_ev_chat_status "
         "ON watchdog_attribute_evidence(chat_id, audit_status);"
     )
+    cur.execute("PRAGMA table_info(watchdog_attribute_evidence);")
+    wae_cols = {col[1] for col in cur.fetchall()}
+    if "system1_prob" not in wae_cols:
+        cur.execute("ALTER TABLE watchdog_attribute_evidence ADD COLUMN system1_prob REAL;")
     cur.execute("""
     CREATE TABLE IF NOT EXISTS watchdog_identifier_evidence (
         evidence_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,6 +128,10 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         UNIQUE(chat_id, identifier_norm, thread_id)
     );
     """)
+    cur.execute("PRAGMA table_info(watchdog_identifier_evidence);")
+    wie_cols = {col[1] for col in cur.fetchall()}
+    if "system1_prob" not in wie_cols:
+        cur.execute("ALTER TABLE watchdog_identifier_evidence ADD COLUMN system1_prob REAL;")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_watchdog_ident_ev_chat_status "
         "ON watchdog_identifier_evidence(chat_id, audit_status);"
