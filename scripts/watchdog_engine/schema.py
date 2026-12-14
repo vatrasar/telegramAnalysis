@@ -65,6 +65,8 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN aliases_json TEXT DEFAULT '[]';")
     if "possible_same_as_json" not in wp_cols:
         cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN possible_same_as_json TEXT DEFAULT '[]';")
+    if "quotes_json" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN quotes_json TEXT DEFAULT '[]';")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_watchdog_people_chat_norm "
         "ON watchdog_extracted_people(chat_id, norm_key);"
