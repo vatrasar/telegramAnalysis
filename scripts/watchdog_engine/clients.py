@@ -287,7 +287,8 @@ def generate_canonical_label_system3(
         "If that anchor person is unknown/unidentified in the thread, explicitly mark it as unidentified "
         "(e.g. 'unidentified candidate's mother', translated into the input language if the inputs are not in English).\n"
         "5. If no proper name exists, synthesize the clearest short descriptive label from role/traits, "
-        "preserving the owner prefix if relational (e.g. 'ParticipantA's mom', 'ParticipantA's police suitor').\n"
+        "preserving the owner prefix if relational (e.g. 'ParticipantA's mom', 'ParticipantA's police suitor'), "
+        "and NEVER embed fictional-character or celebrity comparison names into the label.\n"
         "6. LANGUAGE LOCK: ALWAYS match the exact language of `observed_labels`, `key_traits`, and `thread_summary`. "
         "NEVER translate labels into another language. Return ONLY JSON: {\"canonical_label\": \"...\"}."
     )

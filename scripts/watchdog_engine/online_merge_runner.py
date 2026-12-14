@@ -30,6 +30,7 @@ from .online_merge_fast import (
     hydrate_known_people_vectors,
     snapshot_shortlist_immutable,
 )
+from .people_store import finalize_online_merges  # noqa: F401
 from .schema import log_progress, merge_unique_str_list, normalize_label
 from .transitive_links import TRANSITIVE_MIN_PROB, propagate_transitive_links
 from .verification import is_chat_participant, is_historical_or_fictional, split_flat_descriptors
@@ -196,6 +197,7 @@ def resolve_thread_people_online(
     resolved_records: List[Dict[str, Any]] = []
     dirty_vec_keys: Set[str] = set()
     claimed_keys_in_thread: Set[str] = set()
+    created_in_thread_keys: List[str] = []
 
     for p in ordered:
         pname = clean_sender_possessive(str(p.get("name") or "").strip())
@@ -315,6 +317,8 @@ def resolve_thread_people_online(
                 bump_person_version(kp_m)
                 claimed_keys_in_thread.add(top_key)
                 claimed_keys_in_thread.add(final_key)
+                if final_key not in created_in_thread_keys:
+                    created_in_thread_keys.append(final_key)
                 merged_key = final_key
                 thread_resolved_labels.append(kp_m["name"])
                 resolved_records.append({
@@ -335,6 +339,30 @@ def resolve_thread_people_online(
                         "start_date": item.get("start_date", ""),
                         "context": str(item.get("context") or "")[:3000],
                     }
+
+        if not merged_key and created_in_thread_keys:
+            intra_sl = [(ck, known[ck], 5.0) for ck in created_in_thread_keys if ck in known and ck != nk][:5]
+            if intra_sl:
+                intra_scores = evaluate_merge_candidates_multi_noul(
+                    item, pname, prole, pattrs, quote, intra_sl, state.thread_vecs, state.thread_summaries,
+                    api_key, triage_model, decider_fn=decider_fn, thread_meta=state.thread_meta, msg_id=p.get("msg_id"),
+                )
+                ik, is_prob, _ = intra_scores[0] if intra_scores else ("", 0.0, 0.0)
+                if ik and is_prob >= MERGE_SAFEGUARD_ACCEPT and ik in known:
+                    kp_m = known[ik]
+                    kp_m["attributes"] = merge_unique_str_list(kp_m.get("attributes") or [], pattrs)
+                    if quote and len(kp_m.setdefault("quotes", [])) < 3 and quote not in kp_m["quotes"]:
+                        kp_m["quotes"].append(quote)
+                    if normalize_label(pname) != normalize_label(kp_m["name"]):
+                        kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
+                    kp_m["_sys3_polish_needed"] = True
+                    bump_person_version(kp_m)
+                    dirty_vec_keys.add(ik)
+                    merged_key = ik
+                    resolved_records.append({
+                        **p, "name": kp_m["name"], "norm_key": ik, "aliases": kp_m.get("aliases", []),
+                        "_is_new": False, "_enriched": bool(pattrs),
+                    })
 
         if not merged_key:
             if defer_sys3:
@@ -383,6 +411,7 @@ def resolve_thread_people_online(
                 _record_suspected_links(new_kp, cand_scores, known, tid, exclude_key=canon_key)
             known[canon_key] = new_kp
             claimed_keys_in_thread.add(canon_key)
+            created_in_thread_keys.append(canon_key)
             thread_resolved_labels.append(canon_name)
             resolved_records.append({
                 **p,
@@ -445,44 +474,3 @@ def preembed_phase2a_extractions(
             embed_fn=embed_fn,
         )
     return len(unique_texts)
-
-
-def finalize_online_merges(
-    conn: sqlite3.Connection,
-    chat_id: str,
-    state: OnlineMergeState,
-    now_iso: str,
-    renames: Optional[List[Tuple[str, str, str]]] = None,
-) -> int:
-    """Apply post-stream renames, propagate transitive possible_same_as links, and persist metadata to SQLite."""
-    for old_nk, new_nk, new_name in (renames or []):
-        if old_nk and new_nk and old_nk != new_nk:
-            conn.execute(
-                "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
-                (new_name, new_nk, chat_id, old_nk),
-            )
-            conn.execute(
-                "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
-                (new_nk, chat_id, old_nk),
-            )
-    added = propagate_transitive_links(
-        state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
-    )
-    for nk, kp in state.known_people.items():
-        conn.execute(
-            "UPDATE watchdog_extracted_people "
-            "SET name_or_alias = ?, aliases_json = ?, possible_same_as_json = ?, quotes_json = ?, updated_at = ? "
-            "WHERE chat_id = ? AND norm_key = ?;",
-            (
-                kp["name"],
-                json.dumps(kp.get("aliases") or [], ensure_ascii=False),
-                json.dumps(kp.get("possible_same_as") or [], ensure_ascii=False),
-                json.dumps((kp.get("quotes") or [])[:3], ensure_ascii=False),
-                now_iso,
-                chat_id,
-                nk,
-            ),
-        )
-    if added:
-        log_progress(f"[Watchdog A] Propagated +{added} transitive possible_same_as link(s).")
-    return added

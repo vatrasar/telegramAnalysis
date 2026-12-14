@@ -2,11 +2,12 @@
 
 import json
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from query_engine.entities import ensure_entities_tables
 
-from .schema import load_json_list, merge_unique_str_list, normalize_label
+from .schema import load_json_list, log_progress, merge_unique_str_list, normalize_label
+from .transitive_links import MERGE_SAFEGUARD_GRAY, TRANSITIVE_MIN_PROB, propagate_transitive_links
 
 
 def upsert_extracted_person(
@@ -285,3 +286,44 @@ def persist_thread_a_results(
         (chat_id, tid, now_iso),
     )
     return new_cnt, upd_cnt
+
+
+def finalize_online_merges(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    state: Any,
+    now_iso: str,
+    renames: Optional[List[Tuple[str, str, str]]] = None,
+) -> int:
+    """Apply post-stream renames, propagate transitive possible_same_as links, and persist metadata to SQLite."""
+    for old_nk, new_nk, new_name in (renames or []):
+        if old_nk and new_nk and old_nk != new_nk:
+            conn.execute(
+                "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
+                (new_name, new_nk, chat_id, old_nk),
+            )
+            conn.execute(
+                "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
+                (new_nk, chat_id, old_nk),
+            )
+    added = propagate_transitive_links(
+        state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
+    )
+    for nk, kp in state.known_people.items():
+        conn.execute(
+            "UPDATE watchdog_extracted_people "
+            "SET name_or_alias = ?, aliases_json = ?, possible_same_as_json = ?, quotes_json = ?, updated_at = ? "
+            "WHERE chat_id = ? AND norm_key = ?;",
+            (
+                kp["name"],
+                json.dumps(kp.get("aliases") or [], ensure_ascii=False),
+                json.dumps(kp.get("possible_same_as") or [], ensure_ascii=False),
+                json.dumps((kp.get("quotes") or [])[:3], ensure_ascii=False),
+                now_iso,
+                chat_id,
+                nk,
+            ),
+        )
+    if added:
+        log_progress(f"[Watchdog A] Propagated +{added} transitive possible_same_as link(s).")
+    return added
