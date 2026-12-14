@@ -10,6 +10,7 @@ from query_engine.entities import ensure_entities_tables
 
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
 from .escalations import queue_watchdog_escalation
+from .online_merge import clean_sender_possessive, order_thread_people_universally
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
@@ -131,29 +132,34 @@ def _upsert_person(
     thread_id: str,
     first_msg_id: Optional[int],
     now_iso: str,
+    system1_prob: Optional[float] = None,
 ) -> None:
     nk = normalize_label(name)
     if not nk:
         return
     cur = conn.cursor()
     cur.execute(
-        "SELECT person_id, role, attributes_json, seen_threads_json FROM watchdog_extracted_people "
+        "SELECT person_id, role, attributes_json, seen_threads_json, system1_prob FROM watchdog_extracted_people "
         "WHERE chat_id = ? AND norm_key = ? LIMIT 1;",
         (chat_id, nk),
     )
     row = cur.fetchone()
     if row:
-        pid, old_role, old_attrs_raw, old_threads_raw = row
+        pid, old_role, old_attrs_raw, old_threads_raw, old_prob = row
         merged_attrs = merge_unique_str_list(load_json_list(old_attrs_raw), attributes)
         merged_threads = merge_unique_str_list(load_json_list(old_threads_raw), [thread_id])
         final_role = old_role if (old_role and len(old_role) >= len(role)) else (role or old_role)
+        final_prob = old_prob if old_prob is not None else system1_prob
+        if old_prob is not None and system1_prob is not None:
+            final_prob = max(float(old_prob), float(system1_prob))
         cur.execute(
-            "UPDATE watchdog_extracted_people SET role = ?, attributes_json = ?, seen_threads_json = ?, updated_at = ? "
-            "WHERE person_id = ?;",
+            "UPDATE watchdog_extracted_people SET role = ?, attributes_json = ?, seen_threads_json = ?, "
+            "system1_prob = ?, updated_at = ? WHERE person_id = ?;",
             (
                 final_role,
                 json.dumps(merged_attrs, ensure_ascii=False),
                 json.dumps(merged_threads, ensure_ascii=False),
+                final_prob,
                 now_iso,
                 pid,
             ),
@@ -162,8 +168,8 @@ def _upsert_person(
         cur.execute(
             "INSERT INTO watchdog_extracted_people "
             "(chat_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, "
-            "first_msg_id, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', ?, ?);",
+            "first_msg_id, status, system1_prob, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'raw', ?, ?, ?);",
             (
                 chat_id,
                 name.strip(),
@@ -173,6 +179,7 @@ def _upsert_person(
                 thread_id,
                 json.dumps([thread_id], ensure_ascii=False),
                 first_msg_id,
+                system1_prob,
                 now_iso,
                 now_iso,
             ),
@@ -187,6 +194,7 @@ def _record_attr_evidence(
     thread_id: str,
     msg_id: Optional[int],
     now_iso: str,
+    system1_prob: Optional[float] = None,
 ) -> None:
     anorm = normalize_label(attr)
     if not person_nk or not anorm:
@@ -194,12 +202,13 @@ def _record_attr_evidence(
     conn.execute(
         "INSERT INTO watchdog_attribute_evidence "
         "(chat_id, person_norm_key, attribute_text, attribute_norm, thread_id, msg_id, "
-        "source_stage, audit_status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'process_a', 'pending', ?, ?) "
+        "source_stage, audit_status, system1_prob, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'process_a', 'pending', ?, ?, ?) "
         "ON CONFLICT(chat_id, person_norm_key, attribute_norm, thread_id) DO UPDATE SET "
         "msg_id = COALESCE(excluded.msg_id, watchdog_attribute_evidence.msg_id), "
+        "system1_prob = COALESCE(excluded.system1_prob, watchdog_attribute_evidence.system1_prob), "
         "updated_at = excluded.updated_at;",
-        (chat_id, person_nk, attr.strip(), anorm, thread_id, msg_id, now_iso, now_iso),
+        (chat_id, person_nk, attr.strip(), anorm, thread_id, msg_id, system1_prob, now_iso, now_iso),
     )
 
 
@@ -374,18 +383,26 @@ def run_process_a_chronological(
 
         with lock:
             wconn = connect_wal(db_path)
-            for p in parsed_new:
-                pname = str(p.get("name") or "").strip()
+            ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
+            for p in ordered_new:
+                pname = clean_sender_possessive(str(p.get("name") or "").strip())
                 prole = str(p.get("role") or "").strip()
                 pattrs = [str(a).strip() for a in (p.get("attributes") or []) if str(a).strip()]
                 nk = normalize_label(pname)
                 if not nk:
                     continue
                 pmid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=item["anchor_id"])
-                _upsert_person(wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso)
+                attr_probs = p.get("attr_probs") or {}
+                _upsert_person(
+                    wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso,
+                    system1_prob=p.get("system1_prob"),
+                )
                 for attr in pattrs:
                     amid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [attr, pname], fallback_msg_id=pmid)
-                    _record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso)
+                    _record_attr_evidence(
+                        wconn, chat_id, nk, attr, tid, amid, now_iso,
+                        system1_prob=attr_probs.get(attr),
+                    )
                 if nk not in known:
                     known[nk] = {"name": pname, "role": prole, "attributes": pattrs, "desc": ""}
                     new_people_count += 1
@@ -400,10 +417,14 @@ def run_process_a_chronological(
                     continue
                 known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
                 attr_updates_count += 1
+                uattr_probs = u.get("attr_probs") or {}
                 _upsert_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, item["anchor_id"], now_iso)
                 for attr in nattrs:
                     amid = resolve_evidence_msg_id(tmsgs, u.get("msg_id"), [attr, tname], fallback_msg_id=item["anchor_id"])
-                    _record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso)
+                    _record_attr_evidence(
+                        wconn, chat_id, nk, attr, tid, amid, now_iso,
+                        system1_prob=uattr_probs.get(attr),
+                    )
 
             wconn.execute(
                 "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
