@@ -1,12 +1,10 @@
 """OpenRouter System-1 Decisions API and Scaledown Extraction clients for Watchdog v2."""
 
 import json
-import time
-import urllib.error
-import urllib.request
 from typing import Any, Dict, List, Tuple
 
 from common.config import _parse_bool, get_api_key, load_config
+from common.http_retry import post_json_with_retry
 
 
 def load_watchdog_models() -> Tuple[str, str, str]:
@@ -54,7 +52,7 @@ def call_decisions_api(
     api_key: str,
     model: str,
     title: str = "Watchdog System-1",
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> Dict[str, Any]:
     """Call OpenRouter Decisions API (/api/alpha/decisions) preserving exact model string."""
     url = "https://openrouter.ai/api/alpha/decisions"
@@ -69,25 +67,10 @@ def call_decisions_api(
         "state": state,
         "questions": questions,
     }
-    req_data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    for attempt in range(max_retries):
-        try:
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=35) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data.get("answers", {})
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2.0 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Decisions API HTTP {e.code}: {err_msg}")
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(1.5 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Decisions API request failed: {e}") from e
-    raise RuntimeError(f"Decisions API request failed after {max_retries} attempts.")
+    data = post_json_with_retry(
+        url, headers, payload, api_label="OpenRouter Decisions API", timeout=35, max_retries=max_retries
+    )
+    return data.get("answers", {})
 
 
 def extract_noul_prob(ans: Any) -> float:
@@ -162,7 +145,7 @@ def call_extraction_schema(
     schema_name: str,
     api_key: str,
     model: str,
-    max_retries: int = 3,
+    max_retries: int = 5,
     timeout: int = 60,
     max_tokens: int = 1200,
 ) -> Dict[str, Any]:
@@ -195,26 +178,11 @@ def call_extraction_schema(
     else:
         payload["response_format"] = {"type": "json_object"}
 
-    req_data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    for attempt in range(max_retries):
-        try:
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-            content = resp_data["choices"][0]["message"]["content"]
-            return _unwrap_structured_json(content)
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(3.0 * (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Extraction API HTTP {e.code}: {err_msg}")
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(1.5 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Extraction API failed: {e}") from e
-    raise RuntimeError(f"Extraction API failed after {max_retries} attempts.")
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="OpenRouter Extraction API", timeout=timeout, max_retries=max_retries, base_delay=3.0
+    )
+    content = resp_data["choices"][0]["message"]["content"]
+    return _unwrap_structured_json(content)
 
 
 def call_normalization_llm(
@@ -222,7 +190,7 @@ def call_normalization_llm(
     system_prompt: str,
     api_key: str,
     model: str,
-    max_retries: int = 3,
+    max_retries: int = 5,
     timeout: int = 45,
 ) -> Dict[str, str]:
     """Call lightweight non-reasoning LLM to map inflected/plural labels to canonical base forms."""
@@ -246,30 +214,15 @@ def call_normalization_llm(
         "response_format": {"type": "json_object"},
         "max_tokens": 1200,
     }
-    req_data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    for attempt in range(max_retries):
-        try:
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-            content = resp_data["choices"][0]["message"]["content"]
-            parsed = _unwrap_structured_json(content)
-            raw_map = parsed.get("canonical_map") if isinstance(parsed.get("canonical_map"), dict) else parsed
-            out: Dict[str, str] = {}
-            if isinstance(raw_map, dict):
-                for k, v in raw_map.items():
-                    if isinstance(v, str) and v.strip():
-                        out[str(k)] = v.strip()
-            return out
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(2.0 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Normalization API HTTP {e.code}: {err_msg}")
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(1.5 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"OpenRouter Normalization API failed: {e}") from e
-    raise RuntimeError(f"Normalization API failed after {max_retries} attempts.")
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="OpenRouter Normalization API", timeout=timeout, max_retries=max_retries
+    )
+    content = resp_data["choices"][0]["message"]["content"]
+    parsed = _unwrap_structured_json(content)
+    raw_map = parsed.get("canonical_map") if isinstance(parsed.get("canonical_map"), dict) else parsed
+    out: Dict[str, str] = {}
+    if isinstance(raw_map, dict):
+        for k, v in raw_map.items():
+            if isinstance(v, str) and v.strip():
+                out[str(k)] = v.strip()
+    return out

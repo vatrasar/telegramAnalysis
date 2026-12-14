@@ -1,9 +1,8 @@
 """Scaledown SLM integration (summarization and candidate entity extraction)."""
 
 import json
-import time
-import urllib.request
-import urllib.error
+
+from common.http_retry import post_json_with_retry
 
 
 def call_openrouter_summary(
@@ -37,32 +36,17 @@ def call_openrouter_summary(
         "temperature": 0.2,
         "max_tokens": 120
     }
-    req_data = json.dumps(payload).encode("utf-8")
-    for attempt in range(max_retries):
-        try:
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-            return resp_data["choices"][0]["message"]["content"].strip()
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(3.0 * (attempt + 1))
-                continue
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"OpenRouter Summary API error {e.code}: {err_msg}")
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(1.5 ** attempt)
-                continue
-            raise e
-    raise RuntimeError("Max retries exceeded calling call_openrouter_summary.")
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="OpenRouter Summary API", timeout=30, max_retries=max_retries, base_delay=3.0
+    )
+    return resp_data["choices"][0]["message"]["content"].strip()
 
 
 def call_openrouter_extraction(
     dialogue_text: str,
     model: str,
     api_key: str,
-    max_retries: int = 3
+    max_retries: int = 5
 ) -> str:
     """Extract candidate external individuals and relational entities from dialogue as JSON string."""
     url = "https://openrouter.ai/api/v1/chat/completions"
@@ -123,52 +107,37 @@ def call_openrouter_extraction(
             }
         }
 
-    req_data = json.dumps(payload).encode("utf-8")
-    for attempt in range(max_retries):
-        try:
-            req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-            content = resp_data["choices"][0]["message"]["content"].strip()
-            if content.startswith("```"):
-                content = content.split("```")[1]
-                if content.startswith("json"):
-                    content = content[4:].strip()
-            try:
-                parsed = json.loads(content)
-                if isinstance(parsed, dict):
-                    sr = parsed.get("structured_result")
-                    if isinstance(sr, str):
-                        try:
-                            sr = json.loads(sr)
-                        except Exception:
-                            pass
-                    if isinstance(sr, dict) and "people" in sr:
-                        parsed = sr["people"]
-                    elif isinstance(sr, list) and sr:
-                        parsed = sr
-                    elif "people" in parsed:
-                        parsed = parsed["people"]
-                    elif parsed.get("entities"):
-                        parsed = parsed["entities"]
-                    elif isinstance(sr, dict):
-                        # Any list inside structured_result
-                        for val in sr.values():
-                            if isinstance(val, list):
-                                parsed = val
-                                break
-                return json.dumps(parsed, ensure_ascii=False)
-            except Exception:
-                return json.dumps([{"mention": content[:80], "role": "unparsed"}], ensure_ascii=False)
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < max_retries - 1:
-                time.sleep(3.0 * (attempt + 1))
-                continue
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"OpenRouter Extraction API error {e.code}: {err_msg}")
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(1.5 ** attempt)
-                continue
-            raise e
-    raise RuntimeError("Max retries exceeded calling call_openrouter_extraction.")
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="OpenRouter Extraction API", timeout=45, max_retries=max_retries, base_delay=3.0
+    )
+    content = resp_data["choices"][0]["message"]["content"].strip()
+    if content.startswith("```"):
+        content = content.split("```")[1]
+        if content.startswith("json"):
+            content = content[4:].strip()
+    try:
+        parsed = json.loads(content)
+        if isinstance(parsed, dict):
+            sr = parsed.get("structured_result")
+            if isinstance(sr, str):
+                try:
+                    sr = json.loads(sr)
+                except Exception:
+                    pass
+            if isinstance(sr, dict) and "people" in sr:
+                parsed = sr["people"]
+            elif isinstance(sr, list) and sr:
+                parsed = sr
+            elif "people" in parsed:
+                parsed = parsed["people"]
+            elif parsed.get("entities"):
+                parsed = parsed["entities"]
+            elif isinstance(sr, dict):
+                # Any list inside structured_result
+                for val in sr.values():
+                    if isinstance(val, list):
+                        parsed = val
+                        break
+        return json.dumps(parsed, ensure_ascii=False)
+    except Exception:
+        return json.dumps([{"mention": content[:80], "role": "unparsed"}], ensure_ascii=False)
