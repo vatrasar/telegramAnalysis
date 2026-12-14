@@ -945,8 +945,8 @@ if MODE != "atena":
                     "stage2",
                     f"Supervise Watchdog v2 for chat `{CHAT_ID}` (Subject: `{SUBJECT}`, Shift #{shift_idx}, max {WATCHDOG_SHIFT_QUOTA} escalations).\n"
                     f"1. Run `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --run-entity-watchdog --pause-on-escalation --defer-staging`.\n"
-                    "2. Whenever it outputs `STATUS: ESCALATION_REQUIRED`, inspect ONLY the isolated thread dialogue + multi-part chain summary printed, "
-                    "commit your decision directly to SQLite via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` (or `--no-findings`).\n"
+                    "2. Whenever it outputs `STATUS: ESCALATION_REQUIRED`, resolve EVERY escalation printed in the batch using ONLY its isolated thread dialogue + multi-part chain summary, "
+                    "committing each decision directly to SQLite via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` (or `--no-findings`).\n"
                     f"3. After resolving {WATCHDOG_SHIFT_QUOTA} escalations in this shift, DO NOT re-run `--run-entity-watchdog` — immediately return `status=\"ROTATE\"`. "
                     "Otherwise resume `--run-entity-watchdog --pause-on-escalation --defer-staging` until `READY_FOR_AUDIT`.\n"
                     "4. Never search other threads and never return extracted items in your final JSON receipt.",

@@ -40,6 +40,18 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
     );
     """)
     cur.execute("""
+    CREATE TABLE IF NOT EXISTS watchdog_preflight_cache (
+        chat_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        gate_json TEXT DEFAULT '',
+        extract_a_json TEXT DEFAULT '',
+        verified_a_json TEXT DEFAULT '',
+        verified_a_status TEXT DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (chat_id, thread_id)
+    );
+    """)
+    cur.execute("""
     CREATE TABLE IF NOT EXISTS watchdog_extracted_people (
         person_id INTEGER PRIMARY KEY AUTOINCREMENT,
         chat_id TEXT NOT NULL,

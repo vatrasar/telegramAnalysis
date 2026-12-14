@@ -191,42 +191,50 @@ def run_process_b_identifiers(
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     prefetched_gate: Optional[Dict[str, Dict[str, float]]] = None,
+    prefetched_work_items: Optional[List[tuple]] = None,
 ) -> Dict[str, Any]:
-    """Run parallel Process B across 100% of threads with System-1 verification & escalation."""
+    """Run parallel Process B across 100% of threads (LPT ordered) with System-1 verification & escalation."""
     t0 = time.perf_counter()
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     lock = db_lock or threading.Lock()
 
-    with lock:
-        conn = connect_wal(db_path)
-        ensure_watchdog_v2_tables(conn)
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT thread_id, participants FROM threads WHERE chat_id = ? "
-            "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
-            (chat_id,),
-        )
-        all_tids = cur.fetchall()
-        global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_tids)
-        done_tids = set()
-        if not force:
+    if prefetched_work_items is not None:
+        work_items = list(prefetched_work_items)
+        done_tids: Set[str] = set()
+    else:
+        with lock:
+            conn = connect_wal(db_path)
+            ensure_watchdog_v2_tables(conn)
+            cur = conn.cursor()
             cur.execute(
-                "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_b_done = 1;",
+                "SELECT thread_id, participants FROM threads WHERE chat_id = ? "
+                "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
                 (chat_id,),
             )
-            done_tids = {r[0] for r in cur.fetchall()}
-        work_items = [
-            (
-                tid,
-                load_thread_with_chain_context(conn, tid),
-                load_thread_messages(conn, chat_id, tid),
-                extract_participant_norms(str(parts or "")) | global_part_norms,
-            )
-            for tid, parts in all_tids
-            if tid not in done_tids
-        ]
-        conn.close()
+            all_tids = cur.fetchall()
+            global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_tids)
+            done_tids = set()
+            if not force:
+                cur.execute(
+                    "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_b_done = 1;",
+                    (chat_id,),
+                )
+                done_tids = {r[0] for r in cur.fetchall()}
+            work_items = [
+                (
+                    tid,
+                    load_thread_with_chain_context(conn, tid),
+                    load_thread_messages(conn, chat_id, tid),
+                    extract_participant_norms(str(parts or "")) | global_part_norms,
+                )
+                for tid, parts in all_tids
+                if tid not in done_tids
+            ]
+            conn.close()
+
+    # LPT scheduling: longest threads first to eliminate tail-latency stalls
+    work_items.sort(key=lambda w: len(str(w[1] or "")), reverse=True)
 
     scanned = 0
     extraction_calls = 0

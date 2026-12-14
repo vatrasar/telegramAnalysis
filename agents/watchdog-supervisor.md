@@ -20,15 +20,16 @@ tools: [read_file, run_command]
    ```
 3. Check stdout:
    - If `STATUS: ESCALATION_REQUIRED`:
-     - Inspect ONLY the printed `ISOLATED THREAD CONTEXT` (that single thread's `[#msg_id]` dialogue + `MULTI-PART CHAIN CONTEXT` summary if multi-part), `KNOWN PEOPLE SO FAR` (for Process A), and Attempt 1/2 failures.
-     - Decide what (if anything) should be recorded in SQLite:
-       - Process A JSON: `{"new_people":[{"name":"...","role":"...","attributes":["..."],"msg_id":123}],"attribute_updates":[{"target_name":"...","new_attributes":["..."],"msg_id":123}],"notes":"..."}`
+     - Up to 8 escalations are printed together in one batch (`PENDING_ESCALATIONS: N (SHOWING M IN THIS BATCH)`).
+     - Inspect ONLY the printed `ISOLATED THREAD CONTEXT` (that single thread's `[#msg_id]` dialogue + `MULTI-PART CHAIN CONTEXT` summary if multi-part) and Attempt 1/2 failures.
+     - Decide what (if anything) should be recorded in SQLite for that isolated thread:
+       - Process A JSON: `{"new_people":[{"name":"...","role":"...","attributes":["..."],"msg_id":123}],"notes":"..."}` (local extraction only — chronological online merge runs afterwards)
        - Process B JSON: `{"standalone_identifiers":[{"label":"...","kind":"descriptor|title|relational|other","msg_id":123}],"notes":"..."}`
-     - Commit directly to SQLite (or pass `--no-findings` if nothing valid exists):
+     - Commit EVERY escalation shown in this batch directly to SQLite (or pass `--no-findings` if nothing valid exists):
        ```bash
        python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-watchdog-escalation <ESCALATION_ID> --resolution '<JSON>'
        ```
-     - Increment `resolved_count` for each escalation resolved in this call.
+     - Increment `resolved_count` for each escalation resolved in this shift.
      - **Shift Rotation Guard:** If `resolved_count >= MAX_ESCALATIONS_PER_SHIFT`, **DO NOT** run `--run-entity-watchdog` again (avoid loading extra threads into a closing context); immediately stop and return `{"status":"ROTATE","escalations_resolved":resolved_count,"notes":"Reached shift quota; rotating to fresh supervisor"}`.
-     - Otherwise, resume step 2 immediately (`--run-entity-watchdog --pause-on-escalation --defer-staging`).
+     - Otherwise, resume step 2 immediately (`--run-entity-watchdog --pause-on-escalation --defer-staging`) until `READY_FOR_AUDIT`.
    - If `Watchdog v2 READY_FOR_AUDIT`: stop and return compact JSON receipt (`{"status":"READY_FOR_AUDIT","escalations_resolved":resolved_count,"notes":"..."}`).

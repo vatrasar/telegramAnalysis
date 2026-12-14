@@ -28,10 +28,10 @@ def load_normalization_model() -> Tuple[str, str]:
     api_key = get_api_key(cfg)
     if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key or api_key.startswith("YOUR_"):
         raise ValueError("Missing or placeholder OpenRouter api_key in config/embeddings_config.json")
-    norm_model = str(cfg.get("normalization_model") or "").strip()
+    norm_model = str(cfg.get("normalization_model") or cfg.get("system3_model") or "").strip()
     if not norm_model or norm_model.startswith("YOUR_"):
         raise ValueError(
-            "Missing normalization_model in config/embeddings_config.json — "
+            "Missing normalization_model / system3_model in config/embeddings_config.json — "
             "configure a lightweight non-reasoning model slug"
         )
     return api_key, norm_model
@@ -179,7 +179,7 @@ def call_extraction_schema(
         payload["response_format"] = {"type": "json_object"}
 
     resp_data = post_json_with_retry(
-        url, headers, payload, api_label="OpenRouter Extraction API", timeout=timeout, max_retries=max_retries, base_delay=3.0
+        url, headers, payload, api_label="OpenRouter Extraction API", timeout=timeout, max_retries=max_retries, base_delay=1.5
     )
     content = resp_data["choices"][0]["message"]["content"]
     return _unwrap_structured_json(content)
@@ -226,3 +226,86 @@ def call_normalization_llm(
             if isinstance(v, str) and v.strip():
                 out[str(k)] = v.strip()
     return out
+
+
+def load_system3_and_embed_models() -> Tuple[str, str]:
+    """Load configured (system3_model, embedding_model) from config/embeddings_config.json without fallback."""
+    cfg = load_config()
+    sys3 = str(cfg.get("system3_model") or cfg.get("normalization_model") or "").strip()
+    if not sys3:
+        raise ValueError("Missing 'system3_model' in config/embeddings_config.json")
+    emb = str(cfg.get("model") or "").strip()
+    if not emb:
+        raise ValueError("Missing 'model' (embedding model) in config/embeddings_config.json")
+    return sys3, emb
+
+
+def generate_canonical_label_system3(
+    names_or_aliases: List[str],
+    role: str,
+    attrs: List[str],
+    thread_summary: str,
+    api_key: str,
+    system3_model: str,
+    forbidden_participants: Any = None,
+    existing_labels: Any = None,
+    thread_people_labels: Any = None,
+) -> str:
+    """Use System 3 (non-reasoning Flash LLM) to produce a distinct, language-locked canonical label."""
+    if not names_or_aliases:
+        return ""
+    from .schema import log_progress
+
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {api_key.strip()}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://github.com/vatrasar/telegramAnalysis",
+        "X-Title": "System 3 Canonical Label",
+    }
+    sys_prompt = (
+        "Generate the single best, ultra-short (1 to 5 words) canonical identifier label for a third-party person.\n"
+        "Rules:\n"
+        "1. NEVER output a chat participant's own bare name (listed in `forbidden_participants`) as the label.\n"
+        "2. UNIQUENESS: If `existing_labels` is provided and this is a distinct person, NEVER reuse an existing label "
+        "(generic OR same proper name — e.g. if 'Alex' already exists for a different person, output 'Alex (Osaka chef)' or 'Alex (doctor)'). "
+        "Keep the distinctive trait/profession/nationality in the label.\n"
+        "3. If a real third-party proper name exists in the inputs (e.g. 'Alex', 'Dr. Smith'), ALWAYS use that proper name.\n"
+        "4. RELATIONAL ANCHORING: If this person is defined by a relation to another third party (e.g. X's mother, X's friend), "
+        "ALWAYS anchor X using the exact resolved label from `thread_people_labels`. "
+        "If that anchor person is unknown/unidentified in the thread, explicitly mark it as unidentified "
+        "(e.g. 'unidentified candidate's mother', translated into the input language if the inputs are not in English).\n"
+        "5. If no proper name exists, synthesize the clearest short descriptive label from role/traits, "
+        "preserving the owner prefix if relational (e.g. 'ParticipantA's mom', 'ParticipantA's police suitor').\n"
+        "6. LANGUAGE LOCK: ALWAYS match the exact language of `observed_labels`, `key_traits`, and `thread_summary`. "
+        "NEVER translate labels into another language. Return ONLY JSON: {\"canonical_label\": \"...\"}."
+    )
+    user_payload = {
+        "forbidden_participants": list(forbidden_participants or []),
+        "existing_labels": list(existing_labels or [])[:15],
+        "thread_people_labels": list(thread_people_labels or [])[:10],
+        "observed_labels": names_or_aliases[:6],
+        "role": role,
+        "key_traits": attrs[:6],
+        "thread_summary": (thread_summary or "")[:320],
+    }
+    payload = {
+        "model": system3_model.strip(),
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+        "temperature": 0.0,
+        "reasoning": {"enabled": False},
+        "response_format": {"type": "json_object"},
+        "max_tokens": 50,
+    }
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="System 3 Label", timeout=20, max_retries=3, base_delay=1.0
+    )
+    parsed = _unwrap_structured_json(resp_data["choices"][0]["message"]["content"])
+    lbl = str(parsed.get("canonical_label") or "").strip()
+    if lbl and len(lbl) <= 60:
+        return lbl
+    log_progress(f"[System 3] Empty/oversized canonical_label returned; keeping '{names_or_aliases[0]}'.")
+    return names_or_aliases[0]
