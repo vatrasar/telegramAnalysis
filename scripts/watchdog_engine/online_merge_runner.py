@@ -282,24 +282,61 @@ def resolve_thread_people_online(
     return resolved_records
 
 
+def hydrate_known_people_vectors(
+    state: OnlineMergeState,
+    api_key: str,
+    embed_fn: Optional[Callable[..., List[List[float]]]] = None,
+) -> int:
+    """Batch-hydrate missing `profile_vec` embeddings for preloaded known_people after resume."""
+    targets: List[Tuple[Dict[str, Any], str]] = []
+    for kp in state.known_people.values():
+        if kp.get("profile_vec"):
+            continue
+        ptxt = format_person_embed_text(
+            str(kp.get("name") or ""),
+            str(kp.get("role") or ""),
+            [str(a).strip() for a in (kp.get("attributes") or []) if str(a).strip()],
+            [str(a).strip() for a in (kp.get("aliases") or []) if str(a).strip()],
+        )
+        if ptxt:
+            targets.append((kp, ptxt))
+    if not targets:
+        return 0
+    vecs = embed_texts_cached(
+        [ptxt for _, ptxt in targets],
+        state.person_vec_cache,
+        api_key,
+        state.embed_model,
+        embed_fn=embed_fn,
+    )
+    hydrated = 0
+    for (kp, _), vec in zip(targets, vecs):
+        if vec:
+            kp["profile_vec"] = vec
+            hydrated += 1
+    return hydrated
+
+
 def finalize_online_merges(
     conn: sqlite3.Connection,
     chat_id: str,
     state: OnlineMergeState,
     now_iso: str,
 ) -> int:
-    """Propagate transitive possible_same_as links and persist aliases/links to watchdog_extracted_people."""
+    """Propagate transitive possible_same_as links and persist aliases/links/quotes to watchdog_extracted_people."""
     added = propagate_transitive_links(
         state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
     )
     for nk, kp in state.known_people.items():
         conn.execute(
-            "UPDATE watchdog_extracted_people SET name_or_alias = ?, aliases_json = ?, possible_same_as_json = ?, updated_at = ? "
+            "UPDATE watchdog_extracted_people "
+            "SET name_or_alias = ?, aliases_json = ?, possible_same_as_json = ?, quotes_json = ?, updated_at = ? "
             "WHERE chat_id = ? AND norm_key = ?;",
             (
                 kp["name"],
                 json.dumps(kp.get("aliases") or [], ensure_ascii=False),
                 json.dumps(kp.get("possible_same_as") or [], ensure_ascii=False),
+                json.dumps((kp.get("quotes") or [])[:3], ensure_ascii=False),
                 now_iso,
                 chat_id,
                 nk,
