@@ -1,15 +1,21 @@
-"""Process A: Parallel Phase-1/2A preflight + Chronological Stream A with System-4 Retry & online merge."""
+"""Process A: Cached parallel Phase-1/2A Extract+Verify+Retry + Chronological Stream A with speculative lookahead."""
 
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .clients import call_decisions_api, call_extraction_schema
 from .escalations import queue_watchdog_escalation
 from .online_merge import clean_sender_possessive, order_thread_people_universally
+from .online_merge_fast import (
+    SpeculativeMergePrefetcher,
+    run_post_stream_recheck_parallel,
+    run_post_stream_sys3_polish,
+)
 from .online_merge_runner import (
     OnlineMergeState,
+    _record_suspected_links,
     finalize_online_merges,
     hydrate_known_people_vectors,
     load_online_merge_state,
@@ -19,14 +25,17 @@ from .online_merge_runner import (
 from .people_store import (
     format_known_people_block,
     load_initial_known_people,
-    record_attr_evidence,
-    upsert_extracted_person,
+    persist_thread_a_results,
 )
 from .preflight_parallel import (
     GATE_THRESHOLD,
+    clear_preflight_cache,
     load_chat_global_participant_norms,
+    load_preflight_cache,
     run_phase1_async_gate,
     run_phase2a_parallel_extract,
+    run_phase2a_parallel_extract_and_verify,
+    save_gate_cache_batch,
 )
 from .schema import (
     connect_wal,
@@ -114,8 +123,13 @@ def run_process_a_chronological(
     concurrency: int = 10,
     prefetched_gate: Optional[Dict[str, Dict[str, float]]] = None,
     prefetched_extractions: Optional[Dict[str, Dict[str, Any]]] = None,
+    prefetched_verified_map: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    prefetched_thread_contexts: Optional[List[Dict[str, Any]]] = None,
+    prefetched_global_pnorms: Optional[Set[str]] = None,
+    prefetched_done_count: int = 0,
+    prefetched_stats: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Run parallel Phase-1/2A preflight + chronological Stream A with System-1 verification & online merge."""
+    """Run cached parallel Phase-1/2A Extract+Verify+Retry + uninterrupted chronological Stream A."""
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     use_sys4 = retry_fn is not None or extract_fn is None
@@ -127,38 +141,48 @@ def run_process_a_chronological(
     with lock:
         conn = connect_wal(db_path)
         ensure_watchdog_v2_tables(conn)
+        if force and prefetched_verified_map is None:
+            clear_preflight_cache(conn, chat_id)
+            conn.commit()
         known = load_initial_known_people(conn, chat_id)
         if use_online:
             om_state = load_online_merge_state(conn, chat_id)
             om_state.known_people = known
             hydrate_known_people_vectors(om_state, api_key, embed_fn=embed_fn)
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT thread_id, anchor_message_id, start_date, participants FROM threads WHERE chat_id = ? "
-            "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
-            (chat_id,),
-        )
-        all_threads = cur.fetchall()
-        global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_threads)
-        done_tids: Set[str] = set()
-        if not force:
+        cached_pf = load_preflight_cache(conn, chat_id) if (use_online and prefetched_verified_map is None) else {}
+        if prefetched_thread_contexts is not None and prefetched_global_pnorms is not None:
+            thread_contexts = list(prefetched_thread_contexts)
+            global_part_norms = set(prefetched_global_pnorms)
+            done_tids_count = int(prefetched_done_count)
+        else:
+            cur = conn.cursor()
             cur.execute(
-                "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_a_done = 1;",
+                "SELECT thread_id, anchor_message_id, start_date, participants FROM threads WHERE chat_id = ? "
+                "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
                 (chat_id,),
             )
-            done_tids = {r[0] for r in cur.fetchall()}
-        thread_contexts: List[Dict[str, Any]] = []
-        for tid, anchor_id, start_date, participants in all_threads:
-            if tid in done_tids:
-                continue
-            thread_contexts.append({
-                "thread_id": tid,
-                "anchor_id": anchor_id,
-                "start_date": str(start_date or ""),
-                "participant_norms": extract_participant_norms(str(participants or "")) | global_part_norms,
-                "context": load_thread_with_chain_context(conn, tid),
-                "messages": load_thread_messages(conn, chat_id, tid),
-            })
+            all_threads = cur.fetchall()
+            global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_threads)
+            done_tids: Set[str] = set()
+            if not force:
+                cur.execute(
+                    "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_a_done = 1;",
+                    (chat_id,),
+                )
+                done_tids = {r[0] for r in cur.fetchall()}
+            done_tids_count = len(done_tids)
+            thread_contexts = []
+            for tid, anchor_id, start_date, participants in all_threads:
+                if tid in done_tids:
+                    continue
+                thread_contexts.append({
+                    "thread_id": tid,
+                    "anchor_id": anchor_id,
+                    "start_date": str(start_date or ""),
+                    "participant_norms": extract_participant_norms(str(participants or "")) | global_part_norms,
+                    "context": load_thread_with_chain_context(conn, tid),
+                    "messages": load_thread_messages(conn, chat_id, tid),
+                })
         conn.close()
 
     total_todo = len(thread_contexts)
@@ -167,42 +191,92 @@ def run_process_a_chronological(
     if prefetched_gate is not None:
         gate_map = prefetched_gate
     else:
+        cached_gate = {
+            tid: ent["gate"] for tid, ent in cached_pf.items() if isinstance(ent.get("gate"), dict)
+        }
         gate_map, gate_s = run_phase1_async_gate(
-            thread_contexts, api_key, triage_model, decider, concurrency=max(12, int(concurrency))
+            thread_contexts, api_key, triage_model, decider,
+            concurrency=max(12, int(concurrency)), cached_gate=cached_gate,
         )
+        if use_online and gate_map:
+            with lock:
+                wconn = connect_wal(db_path)
+                save_gate_cache_batch(wconn, chat_id, gate_map, datetime.now(timezone.utc).isoformat())
+                wconn.commit()
+                wconn.close()
 
     hit_contexts = [
         it for it in thread_contexts if float((gate_map.get(it["thread_id"]) or {}).get("p_person", 0.0)) >= GATE_THRESHOLD
     ]
-    if prefetched_extractions is not None:
-        raw_extractions = prefetched_extractions
-    else:
-        raw_extractions, extract_s = run_phase2a_parallel_extract(
-            hit_contexts,
-            api_key,
-            extraction_model,
-            extractor,
-            PROCESS_A_SYSTEM_PROMPT,
-            PROCESS_A_SCHEMA,
-            concurrency=max(1, int(concurrency)),
-        )
 
-    if use_online and om_state is not None and raw_extractions:
-        preembed_phase2a_extractions(om_state, raw_extractions, global_part_norms, api_key, embed_fn=embed_fn)
-
-    t_stream0 = time.perf_counter()
-    scanned = 0
-    extracted_calls = len(hit_contexts) if prefetched_extractions is None else sum(
-        1 for it in hit_contexts if it["thread_id"] in raw_extractions
-    )
-    new_people_count = 0
-    attr_updates_count = 0
+    extracted_calls = 0
     retries_triggered = 0
     auto_pruned_count = 0
     escalations_queued = 0
+    verified_map: Optional[Dict[str, List[Dict[str, Any]]]] = None
+    raw_extractions: Dict[str, Dict[str, Any]] = {}
+
+    if use_online:
+        if prefetched_verified_map is not None:
+            verified_map = prefetched_verified_map
+            pstats = prefetched_stats or {}
+            extracted_calls = int(pstats.get("extraction_calls") or 0)
+            retries_triggered = int(pstats.get("retries_triggered") or 0)
+            auto_pruned_count = int(pstats.get("auto_pruned") or 0)
+            escalations_queued = int(pstats.get("escalations_queued") or 0)
+            extract_s = float(pstats.get("elapsed_s") or 0.0)
+        else:
+            p2a = run_phase2a_parallel_extract_and_verify(
+                db_path, chat_id, hit_contexts, gate_map, api_key, triage_model, extraction_model,
+                decider, extractor, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
+                use_sys4=use_sys4, sys4_model=sys4_model, retry_fn=retry_fn,
+                concurrency=max(1, int(concurrency)), db_lock=lock,
+                cached_preflight=cached_pf, prefetched_extractions=prefetched_extractions,
+            )
+            verified_map = p2a["verified_map"]
+            extracted_calls = int(p2a["extraction_calls"])
+            retries_triggered = int(p2a["retries_triggered"])
+            auto_pruned_count = int(p2a["auto_pruned"])
+            escalations_queued = int(p2a["escalations_queued"])
+            extract_s = float(p2a["elapsed_s"])
+            if pause_on_escalation and p2a["escalated_tids"]:
+                if stop_event is not None:
+                    stop_event.set()
+                return {
+                    "threads_scanned": 0,
+                    "threads_skipped_cached": done_tids_count,
+                    "extraction_calls": extracted_calls,
+                    "retries_triggered": retries_triggered,
+                    "auto_pruned": auto_pruned_count,
+                    "escalations_queued": escalations_queued,
+                    "paused_for_escalation": True,
+                    "new_people_discovered": 0,
+                    "attribute_updates": 0,
+                    "known_people_total": len(known),
+                    "phase1_gate_s": round(gate_s, 3),
+                    "phase2a_extract_s": round(extract_s, 3),
+                    "stream_a_s": 0.0,
+                }
+        if om_state is not None and verified_map:
+            preembed_phase2a_extractions(om_state, verified_map, global_part_norms, api_key, embed_fn=embed_fn)
+    else:
+        if prefetched_extractions is not None:
+            raw_extractions = prefetched_extractions
+            extracted_calls = sum(1 for it in hit_contexts if it["thread_id"] in raw_extractions)
+        else:
+            raw_extractions, extract_s = run_phase2a_parallel_extract(
+                hit_contexts, api_key, extraction_model, extractor,
+                PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, concurrency=max(1, int(concurrency)),
+            )
+            extracted_calls = len(hit_contexts)
+
+    t_stream0 = time.perf_counter()
+    scanned = 0
+    new_people_count = 0
+    attr_updates_count = 0
     paused_for_escalation = False
     log_progress(
-        f"[Watchdog A] Starting chronological Stream A: {total_todo} thread(s) ({len(hit_contexts)} hits, {len(done_tids)} cached)..."
+        f"[Watchdog A] Starting chronological Stream A: {total_todo} thread(s) ({len(hit_contexts)} hits, {done_tids_count} cached)..."
     )
 
     skipped_batch: List[str] = []
@@ -218,206 +292,165 @@ def run_process_a_chronological(
         )
         skipped_batch.clear()
 
-    for idx, item in enumerate(thread_contexts, 1):
-        if stop_event is not None and stop_event.is_set():
-            paused_for_escalation = True
-            break
-        tid = item["thread_id"]
-        tmsgs = item["messages"]
-        gscores = gate_map.get(tid) or {}
-        p_new = float(gscores.get("p_person", 0.0))
-        p_attr = 0.0
-        now_iso = datetime.now(timezone.utc).isoformat()
+    # Prepare deterministic lookahead queue for online Stream A
+    prefetcher: Optional[SpeculativeMergePrefetcher] = None
+    upcoming_hit_list: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []
+    upcoming_pos: Dict[str, int] = {}
+    if use_online and om_state is not None and verified_map is not None:
+        for it in thread_contexts:
+            vt = verified_map.get(it["thread_id"])
+            if vt:
+                upcoming_pos[it["thread_id"]] = len(upcoming_hit_list)
+                upcoming_hit_list.append((it, vt))
+        prefetcher = SpeculativeMergePrefetcher(
+            om_state, api_key, triage_model, decider_fn=decider,
+            max_workers=min(4, max(1, int(concurrency))), window=3,
+        )
 
-        if p_new < GATE_THRESHOLD:
-            skipped_batch.append(tid)
+    try:
+        for idx, item in enumerate(thread_contexts, 1):
+            if stop_event is not None and stop_event.is_set():
+                paused_for_escalation = True
+                break
+            tid = item["thread_id"]
+            tmsgs = item["messages"]
+            gscores = gate_map.get(tid) or {}
+            p_new = float(gscores.get("p_person", 0.0))
+            now_iso = datetime.now(timezone.utc).isoformat()
+
+            if p_new < GATE_THRESHOLD:
+                skipped_batch.append(tid)
+                scanned += 1
+                if idx % 25 == 0 or idx == total_todo:
+                    with lock:
+                        wconn = connect_wal(db_path)
+                        _flush_skipped(wconn, now_iso)
+                        wconn.commit()
+                        wconn.close()
+                    log_progress(
+                        f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
+                        f"extract_calls={extracted_calls} | known={len(known)}"
+                    )
+                continue
+
+            parsed_new: List[Dict[str, Any]] = []
+            parsed_upd: List[Dict[str, Any]] = []
+            escalated_this_thread = False
+
+            if use_online and verified_map is not None:
+                if tid not in verified_map:
+                    # Unresolved escalated thread when pause_on_escalation=False: skip without marking done
+                    scanned += 1
+                    continue
+                parsed_new = verified_map[tid]
+                if prefetcher is not None and tid in upcoming_pos:
+                    pos = upcoming_pos[tid]
+                    prefetcher.prefetch_upcoming(upcoming_hit_list[pos + 1 : pos + 1 + prefetcher.window])
+            else:
+                res1 = raw_extractions.get(tid)
+                if res1 is None:
+                    extracted_calls += 1
+                    res1 = extractor(
+                        item["context"], PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
+                        "watchdog_process_a_people", api_key, extraction_model,
+                    )
+                known_block = format_known_people_block(known)
+                verify_state = f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
+                parsed_new, parsed_upd = parse_process_a_extraction(
+                    res1, known, item["participant_norms"], split_known=True
+                )
+                if parsed_new or parsed_upd or p_new >= 0.65:
+                    v1 = verify_process_a_extraction(
+                        verify_state, p_new, 0.0, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+                    )
+                    if v1["passed"]:
+                        parsed_new, parsed_upd = v1["kept_new"], v1["kept_upd"]
+                        auto_pruned_count += len(v1["dropped"])
+                    else:
+                        retries_triggered += 1
+                        extracted_calls += 1
+                        retry_ctx = build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
+                        res2 = (
+                            retry_fn(retry_ctx, api_key, sys4_model)
+                            if retry_fn is not None
+                            else extractor(
+                                retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
+                                "watchdog_process_a_people", api_key, extraction_model,
+                            )
+                        )
+                        parsed_new, parsed_upd = parse_process_a_extraction(
+                            res2, known, item["participant_norms"], split_known=True
+                        )
+                        v2 = verify_process_a_extraction(
+                            verify_state, p_new, 0.0, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+                        )
+                        if v2["passed"]:
+                            parsed_new, parsed_upd = v2["kept_new"], v2["kept_upd"]
+                            auto_pruned_count += len(v2["dropped"])
+                        else:
+                            escalated_this_thread = True
+                            escalations_queued += 1
+                            fail_notes = [*v2["failures"], *v2["dropped"]]
+                            with lock:
+                                wconn = connect_wal(db_path)
+                                _flush_skipped(wconn, now_iso)
+                                queue_watchdog_escalation(
+                                    wconn, chat_id, "A", tid, {"has_person_or_attr": round(p_new, 4)},
+                                    known_block, res1, res2, fail_notes,
+                                )
+                                wconn.commit()
+                                wconn.close()
+                            if pause_on_escalation:
+                                paused_for_escalation = True
+                                if stop_event is not None:
+                                    stop_event.set()
+                                break
+
+            if escalated_this_thread:
+                scanned += 1
+                continue
+
+            if use_online and om_state is not None and parsed_new:
+                ordered_new = resolve_thread_people_online(
+                    om_state, item, parsed_new, api_key, triage_model,
+                    decider_fn=decider, embed_fn=embed_fn, sys3_fn=sys3_fn, prefetcher=prefetcher,
+                )
+            else:
+                ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
+
+            with lock:
+                wconn = connect_wal(db_path)
+                _flush_skipped(wconn, now_iso)
+                d_new, d_upd = persist_thread_a_results(
+                    wconn, chat_id, tid, item["anchor_id"], tmsgs, ordered_new, parsed_upd,
+                    known, now_iso, clean_sender_possessive, resolve_evidence_msg_id,
+                )
+                new_people_count += d_new
+                attr_updates_count += d_upd
+                wconn.commit()
+                wconn.close()
             scanned += 1
-            if idx % 25 == 0 or idx == total_todo:
-                with lock:
-                    wconn = connect_wal(db_path)
-                    _flush_skipped(wconn, now_iso)
-                    wconn.commit()
-                    wconn.close()
+            if ordered_new or parsed_upd:
+                names_prev = ", ".join(
+                    [*(str(p.get("name") or "") for p in ordered_new), *(str(u.get("target_name") or "") for u in parsed_upd)]
+                )[:80]
+                log_progress(
+                    f"[Watchdog A {idx}/{total_todo}] {tid} | p_gate={p_new:.2f} "
+                    f"-> +{len(ordered_new)} mentions, +{len(parsed_upd)} attrs ({names_prev}) | known={len(known)}"
+                )
+            elif idx % 25 == 0 or idx == total_todo:
                 log_progress(
                     f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
                     f"extract_calls={extracted_calls} | known={len(known)}"
                 )
-            continue
-
-        res1 = raw_extractions.get(tid)
-        if res1 is None:
-            extracted_calls += 1
-            res1 = extractor(
-                item["context"], PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
-            )
-
-        known_block = format_known_people_block(known)
-        verify_state = f"THREAD DIALOGUE:\n{item['context']}" if use_online else f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
-        parsed_new, parsed_upd = parse_process_a_extraction(
-            res1, known, item["participant_norms"], split_known=(not use_online)
-        )
-        escalated_this_thread = False
-
-        if parsed_new or parsed_upd or p_new >= 0.65:
-            v1 = verify_process_a_extraction(
-                verify_state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
-            )
-            if v1["passed"]:
-                parsed_new = v1["kept_new"]
-                parsed_upd = v1["kept_upd"]
-                if v1["dropped"]:
-                    auto_pruned_count += len(v1["dropped"])
-                    log_progress(f"[Watchdog A {idx}/{total_todo}] {tid} auto-pruned: {', '.join(v1['dropped'][:6])}")
-            else:
-                retries_triggered += 1
-                extracted_calls += 1
-                clean_hints = v1.get("retry_hints") or None
-                retry_ctx = (
-                    build_retry_state(item["context"], clean_hints=clean_hints)
-                    if (use_sys4 and clean_hints)
-                    else build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
+    finally:
+        if prefetcher is not None:
+            if prefetcher.submitted > 0:
+                log_progress(
+                    f"[Watchdog A] Speculative lookahead: hits={prefetcher.hits}, "
+                    f"misses={prefetcher.misses}, submitted={prefetcher.submitted}"
                 )
-                if retry_fn is not None:
-                    res2 = retry_fn(retry_ctx, api_key, sys4_model)
-                elif use_sys4:
-                    res2 = call_system4_retry(retry_ctx, api_key, sys4_model)
-                else:
-                    res2 = extractor(
-                        retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
-                    )
-                parsed_new, parsed_upd = parse_process_a_extraction(
-                    res2, known, item["participant_norms"], split_known=(not use_online)
-                )
-                v2 = verify_process_a_extraction(
-                    verify_state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
-                )
-                if v2["passed"]:
-                    parsed_new = v2["kept_new"]
-                    parsed_upd = v2["kept_upd"]
-                    if v2["dropped"]:
-                        auto_pruned_count += len(v2["dropped"])
-                        log_progress(f"[Watchdog A {idx}/{total_todo}] {tid} auto-pruned (retry): {', '.join(v2['dropped'][:6])}")
-                else:
-                    escalated_this_thread = True
-                    escalations_queued += 1
-                    fail_notes = [*v2["failures"], *v2["dropped"]]
-                    with lock:
-                        wconn = connect_wal(db_path)
-                        _flush_skipped(wconn, now_iso)
-                        esc_id = queue_watchdog_escalation(
-                            wconn,
-                            chat_id,
-                            "A",
-                            tid,
-                            {"has_person_or_attr": round(p_new, 4)},
-                            known_block,
-                            res1,
-                            res2,
-                            fail_notes,
-                        )
-                        wconn.commit()
-                        wconn.close()
-                    log_progress(
-                        f"[Watchdog A {idx}/{total_todo}] ESCALATION #{esc_id} queued on {tid}: {fail_notes}"
-                    )
-                    if pause_on_escalation:
-                        paused_for_escalation = True
-                        if stop_event is not None:
-                            stop_event.set()
-                        break
-
-        if escalated_this_thread:
-            scanned += 1
-            continue
-
-        if use_online and om_state is not None and parsed_new:
-            ordered_new = resolve_thread_people_online(
-                om_state, item, parsed_new, api_key, triage_model, decider_fn=decider, embed_fn=embed_fn, sys3_fn=sys3_fn
-            )
-        else:
-            ordered_new = order_thread_people_universally(parsed_new, item["participant_norms"])
-
-        with lock:
-            wconn = connect_wal(db_path)
-            _flush_skipped(wconn, now_iso)
-            for p in ordered_new:
-                pname = clean_sender_possessive(str(p.get("name") or "").strip())
-                prole = str(p.get("role") or "").strip()
-                pattrs = [str(a).strip() for a in (p.get("attributes") or []) if str(a).strip()]
-                nk = p.get("norm_key") or normalize_label(pname)
-                old_nk = p.get("old_norm_key")
-                if not nk:
-                    continue
-                if old_nk and old_nk != nk:
-                    wconn.execute(
-                        "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
-                        (pname, nk, chat_id, old_nk),
-                    )
-                    wconn.execute(
-                        "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
-                        (nk, chat_id, old_nk),
-                    )
-                pmid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=item["anchor_id"])
-                attr_probs = p.get("attr_probs") or {}
-                upsert_extracted_person(
-                    wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso,
-                    system1_prob=p.get("system1_prob"),
-                )
-                for attr in pattrs:
-                    amid = resolve_evidence_msg_id(tmsgs, p.get("msg_id"), [attr, pname], fallback_msg_id=pmid)
-                    record_attr_evidence(
-                        wconn, chat_id, nk, attr, tid, amid, now_iso,
-                        system1_prob=attr_probs.get(attr),
-                    )
-                is_new_person = bool(p["_is_new"]) if "_is_new" in p else (nk not in known)
-                if is_new_person:
-                    new_people_count += 1
-                elif p.get("_enriched"):
-                    attr_updates_count += 1
-                if nk not in known:
-                    known[nk] = {"name": pname, "role": prole, "attributes": pattrs, "desc": ""}
-                else:
-                    known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], pattrs)
-
-            for u in parsed_upd:
-                tname = str(u.get("target_name") or "").strip()
-                nattrs = [str(a).strip() for a in (u.get("new_attributes") or []) if str(a).strip()]
-                nk = normalize_label(tname)
-                if not nk or not nattrs or nk not in known:
-                    continue
-                known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
-                attr_updates_count += 1
-                uattr_probs = u.get("attr_probs") or {}
-                upsert_extracted_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, item["anchor_id"], now_iso)
-                for attr in nattrs:
-                    amid = resolve_evidence_msg_id(tmsgs, u.get("msg_id"), [attr, tname], fallback_msg_id=item["anchor_id"])
-                    record_attr_evidence(
-                        wconn, chat_id, nk, attr, tid, amid, now_iso,
-                        system1_prob=uattr_probs.get(attr),
-                    )
-
-            wconn.execute(
-                "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
-                "VALUES (?, ?, 1, 0, ?) "
-                "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, updated_at = excluded.updated_at;",
-                (chat_id, tid, now_iso),
-            )
-            wconn.commit()
-            wconn.close()
-        scanned += 1
-        if ordered_new or parsed_upd:
-            names_prev = ", ".join(
-                [*(str(p.get("name") or "") for p in ordered_new), *(str(u.get("target_name") or "") for u in parsed_upd)]
-            )[:80]
-            log_progress(
-                f"[Watchdog A {idx}/{total_todo}] {tid} | p_gate={p_new:.2f} "
-                f"-> +{len(ordered_new)} mentions, +{len(parsed_upd)} attrs ({names_prev}) | known={len(known)}"
-            )
-        elif idx % 25 == 0 or idx == total_todo:
-            log_progress(
-                f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
-                f"extract_calls={extracted_calls} | known={len(known)}"
-            )
+            prefetcher.close()
 
     if skipped_batch:
         with lock:
@@ -427,9 +460,16 @@ def run_process_a_chronological(
             wconn.close()
 
     if use_online and om_state is not None:
+        renames = run_post_stream_sys3_polish(
+            om_state, global_part_norms, api_key, embed_fn=embed_fn, sys3_fn=sys3_fn, concurrency=concurrency
+        )
+        run_post_stream_recheck_parallel(
+            om_state, global_part_norms, api_key, triage_model,
+            decider_fn=decider, record_links_fn=_record_suspected_links, concurrency=max(12, int(concurrency)),
+        )
         with lock:
             wconn = connect_wal(db_path)
-            finalize_online_merges(wconn, chat_id, om_state, datetime.now(timezone.utc).isoformat())
+            finalize_online_merges(wconn, chat_id, om_state, datetime.now(timezone.utc).isoformat(), renames=renames)
             wconn.commit()
             wconn.close()
 
@@ -442,7 +482,7 @@ def run_process_a_chronological(
     )
     return {
         "threads_scanned": scanned,
-        "threads_skipped_cached": len(done_tids),
+        "threads_skipped_cached": done_tids_count,
         "extraction_calls": extracted_calls,
         "retries_triggered": retries_triggered,
         "auto_pruned": auto_pruned_count,

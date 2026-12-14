@@ -103,12 +103,15 @@ def format_escalations_for_supervisor(
     chat_id: str,
     escalations: List[Dict[str, Any]],
     progress_summary: Optional[Dict[str, Any]] = None,
+    max_batch: int = 8,
 ) -> str:
-    """Format pending escalations for the watchdog-supervisor System-2 agent."""
+    """Format pending escalations (capped to max_batch) for the watchdog-supervisor System-2 agent."""
+    total_pending = len(escalations)
+    shown = escalations[: max(1, int(max_batch))]
     lines: List[str] = [
         "STATUS: ESCALATION_REQUIRED",
         f"CHAT_ID: {chat_id}",
-        f"PENDING_ESCALATIONS: {len(escalations)}",
+        f"PENDING_ESCALATIONS: {total_pending} (SHOWING {len(shown)} IN THIS BATCH)",
     ]
     if progress_summary:
         lines.append(f"PROGRESS: {json.dumps(progress_summary, ensure_ascii=False)}")
@@ -116,10 +119,10 @@ def format_escalations_for_supervisor(
         "INSTRUCTIONS FOR WATCHDOG-SUPERVISOR:\n"
         "- Decide ONLY from the isolated thread dialogue + multi-part chain summary below.\n"
         "- Do NOT search or read any other threads in the database.\n"
-        "- Commit your decision directly to SQLite using `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` "
-        "(or `--no-findings`), then resume `--run-entity-watchdog --pause-on-escalation --defer-staging`."
+        "- Resolve EVERY escalation printed below via `--resolve-watchdog-escalation <ID> --resolution '<JSON>'` "
+        "(or `--no-findings`), then rotate if shift quota is reached or resume `--run-entity-watchdog --pause-on-escalation --defer-staging`."
     )
-    for esc in escalations:
+    for esc in shown:
         lines.append("=" * 72)
         lines.append(
             f"ESCALATION #{esc['escalation_id']} | PROCESS {esc['process_type']} | THREAD {esc['thread_id']}"
@@ -129,11 +132,11 @@ def format_escalations_for_supervisor(
         lines.append(f"Attempt 1 Extraction: {json.dumps(esc['attempt1'], ensure_ascii=False)}")
         lines.append(f"Attempt 2 Extraction: {json.dumps(esc['attempt2'], ensure_ascii=False)}")
         if esc["process_type"] == "A":
-            lines.append(f"KNOWN PEOPLE SO FAR:\n{esc['known_people_snapshot'] or '(None yet)'}")
+            if esc.get("known_people_snapshot"):
+                lines.append(f"KNOWN PEOPLE SO FAR:\n{esc['known_people_snapshot']}")
             lines.append(
-                "Expected resolution JSON for Process A:\n"
+                "Expected resolution JSON for Process A (local extraction from THIS thread only — online merge runs chronologically afterwards):\n"
                 '{"new_people":[{"name":"...","role":"...","attributes":["..."],"msg_id":123}],'
-                '"attribute_updates":[{"target_name":"...","new_attributes":["..."],"msg_id":123}],'
                 '"notes":"..."}'
             )
         else:
@@ -228,6 +231,82 @@ def resolve_watchdog_escalation(
     anchor_id = t_row[0] if t_row else None
     now_iso = datetime.now(timezone.utc).isoformat()
     applied = {"people_added": 0, "attr_updates": 0, "identifiers_added": 0}
+
+    # Check if this Process A escalation belongs to the pre-Stream-A parallel preflight cache.
+    # If so, commit the supervisor's local extraction into watchdog_preflight_cache ('resolved_s2')
+    # so chronological Stream A runs Online Merge + System 3 in exact thread order (1 -> N).
+    preflight_escalated = False
+    if ptype == "A":
+        pf_row = conn.execute(
+            "SELECT verified_a_status FROM watchdog_preflight_cache WHERE chat_id = ? AND thread_id = ? LIMIT 1;",
+            (chat_id, tid),
+        ).fetchone()
+        preflight_escalated = bool(pf_row and str(pf_row[0] or "") == "escalated")
+
+    if ptype == "A" and preflight_escalated:
+        verified_local: List[Dict[str, Any]] = []
+        if not no_findings:
+            raw_items = list(payload.get("mentioned_people") or []) + list(payload.get("new_people") or [])
+            for p in raw_items:
+                if not isinstance(p, dict) or not str(p.get("name") or "").strip():
+                    continue
+                pname = str(p["name"]).strip()
+                prole = str(p.get("role") or "").strip()
+                raw_attrs = p.get("attributes") if isinstance(p.get("attributes"), list) else p.get("descriptors")
+                pattrs = (
+                    [str(a).strip() for a in raw_attrs if str(a).strip()]
+                    if isinstance(raw_attrs, list)
+                    else [a.strip() for a in str(raw_attrs or "").split(";") if a.strip()]
+                )
+                mid = resolve_evidence_msg_id(thread_msgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=anchor_id)
+                verified_local.append({
+                    "name": pname,
+                    "role": prole,
+                    "attributes": pattrs,
+                    "msg_id": mid or 0,
+                    "system1_prob": 1.0,
+                    "attr_probs": {a: 1.0 for a in pattrs},
+                })
+                applied["people_added"] += 1
+            for u in payload.get("attribute_updates") or []:
+                if not isinstance(u, dict) or not str(u.get("target_name") or "").strip():
+                    continue
+                tname = str(u["target_name"]).strip()
+                nattrs = [str(a).strip() for a in (u.get("new_attributes") or []) if str(a).strip()]
+                if not nattrs:
+                    continue
+                mid = resolve_evidence_msg_id(thread_msgs, u.get("msg_id"), [tname, *nattrs], fallback_msg_id=anchor_id)
+                verified_local.append({
+                    "name": tname,
+                    "role": "",
+                    "attributes": nattrs,
+                    "msg_id": mid or 0,
+                    "system1_prob": 1.0,
+                    "attr_probs": {a: 1.0 for a in nattrs},
+                })
+                applied["attr_updates"] += 1
+        conn.execute(
+            "UPDATE watchdog_preflight_cache "
+            "SET verified_a_json = ?, verified_a_status = 'resolved_s2', updated_at = ? "
+            "WHERE chat_id = ? AND thread_id = ?;",
+            (json.dumps(verified_local, ensure_ascii=False), now_iso, chat_id, tid),
+        )
+        notes = "no_findings" if no_findings else str(payload.get("notes") or "resolved_by_supervisor")
+        conn.execute(
+            "UPDATE watchdog_escalations SET status = 'resolved', resolution_notes = ?, resolved_at = ? "
+            "WHERE escalation_id = ?;",
+            (notes[:1000], now_iso, int(escalation_id)),
+        )
+        conn.commit()
+        conn.close()
+        return {
+            "escalation_id": int(escalation_id),
+            "process_type": ptype,
+            "thread_id": tid,
+            "status": "resolved",
+            "deferred_to_stream_a": True,
+            **applied,
+        }
 
     if ptype == "A" and not no_findings:
         for p in payload.get("new_people") or []:

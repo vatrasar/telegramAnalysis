@@ -279,11 +279,16 @@ def verify_process_a_extraction(
             }
 
     if not parsed_new and p_new >= 0.65:
+        has_known_block = "KNOWN PEOPLE SO FAR:" in state
         questions["missed_new_person"] = {
             "type": "noul",
             "instructions": (
-                "Extraction returned NO new people, yet an earlier check flagged a new third-party person. "
-                "Does this dialogue definitely introduce a new third-party human missing from KNOWN PEOPLE SO FAR?"
+                "Extraction returned NO people, yet an earlier check flagged a third-party person. "
+                + (
+                    "Does this dialogue definitely introduce a new third-party human missing from KNOWN PEOPLE SO FAR?"
+                    if has_known_block
+                    else "Does this dialogue definitely mention a third-party human individual (NOT the chat participants, celebrities, or one-off service bystanders)?"
+                )
             ),
         }
 

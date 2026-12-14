@@ -1,4 +1,4 @@
-"""Online merge orchestration for Process A: profile embeddings, multi-noul verification, System 3 labels, and re-check."""
+"""Online merge orchestration for Process A: profile embeddings, multi-noul verification, System 3 labels, and batch finalization."""
 
 import json
 import sqlite3
@@ -22,9 +22,17 @@ from .online_merge import (
     order_thread_people_universally,
     select_top_similar_labels,
 )
+from .online_merge_fast import (
+    SpeculativeMergePrefetcher,
+    bump_person_version,
+    flush_dirty_profile_vectors,
+    snapshot_shortlist_immutable,
+)
 from .schema import log_progress, merge_unique_str_list, normalize_label
 from .transitive_links import TRANSITIVE_MIN_PROB, propagate_transitive_links
 from .verification import is_chat_participant, is_historical_or_fictional, split_flat_descriptors
+
+SYS3_EARLY_ATTR_THRESHOLD = 2
 
 
 class OnlineMergeState:
@@ -125,8 +133,9 @@ def resolve_thread_people_online(
     decider_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     embed_fn: Optional[Callable[..., List[List[float]]]] = None,
     sys3_fn: Optional[Callable[..., str]] = None,
+    prefetcher: Optional[SpeculativeMergePrefetcher] = None,
 ) -> List[Dict[str, Any]]:
-    """Run universal ordering, profile embeddings, multi-noul merge check, re-check, and System 3 labeling."""
+    """Run universal ordering, intra-thread/speculative multi-noul merge, System 3 labeling, and batched end-of-thread embeds."""
     tid = item["thread_id"]
     pnorms = item["participant_norms"]
     ordered = order_thread_people_universally(parsed_new, pnorms)
@@ -143,9 +152,14 @@ def resolve_thread_people_online(
     ]
     embed_texts_cached(embed_inputs, state.person_vec_cache, api_key, state.embed_model, embed_fn=embed_fn)
 
+    # Evaluate all mentions in THIS thread concurrently (or claim validated speculative prefetch hits)
+    batch_scores = prefetcher.evaluate_thread_batch(item, ordered) if prefetcher is not None else {}
+
     label_fn = sys3_fn or generate_canonical_label_system3
     thread_resolved_labels: List[str] = []
     resolved_records: List[Dict[str, Any]] = []
+    dirty_vec_keys: Set[str] = set()
+    claimed_keys_in_thread: Set[str] = set()
 
     for p in ordered:
         pname = clean_sender_possessive(str(p.get("name") or "").strip())
@@ -157,7 +171,8 @@ def resolve_thread_people_online(
             continue
         pattrs = [str(a).strip() for a in (p.get("attributes") or []) if str(a).strip()]
         quote = extract_verbatim_quote(item.get("context", ""), p.get("msg_id"))
-        cur_pvec = state.person_vec_cache.get(format_person_embed_text(pname, prole, pattrs), [])
+        orig_ptxt = format_person_embed_text(pname, prole, pattrs)
+        cur_pvec = state.person_vec_cache.get(orig_ptxt, [])
         known = state.known_people
 
         if nk in known and tid in (known[nk].get("seen_threads") or []):
@@ -165,6 +180,9 @@ def resolve_thread_people_online(
             kp_m["attributes"] = merge_unique_str_list(kp_m.get("attributes") or [], pattrs)
             if quote and len(kp_m.setdefault("quotes", [])) < 3 and quote not in kp_m["quotes"]:
                 kp_m["quotes"].append(quote)
+            if pattrs:
+                dirty_vec_keys.add(nk)
+                bump_person_version(kp_m)
             thread_resolved_labels.append(kp_m["name"])
             resolved_records.append({
                 **p,
@@ -180,18 +198,25 @@ def resolve_thread_people_online(
             tid, pname, prole, pattrs, known, state.thread_vecs,
             cur_person_vec=cur_pvec, extra_stopwords=pnorms, thread_meta=state.thread_meta, limit=5,
         )
-        if nk in known and all(c[0] != nk for c in shortlist):
+        if nk in known and tid not in (known[nk].get("seen_threads") or []) and all(c[0] != nk for c in shortlist):
             shortlist = [(nk, known[nk], 99.0)] + shortlist[:4]
 
         merged_key = ""
         cand_scores: List[Tuple[str, float, float]] = []
         if shortlist:
-            cand_scores = evaluate_merge_candidates_multi_noul(
-                item, pname, prole, pattrs, quote, shortlist, state.thread_vecs, state.thread_summaries,
-                api_key, triage_model, decider_fn=decider_fn, thread_meta=state.thread_meta,
-            )
+            cur_sig, _ = snapshot_shortlist_immutable(shortlist)
+            cached_batch = batch_scores.get(nk)
+            if cached_batch is not None and cached_batch[0] == cur_sig and not (
+                claimed_keys_in_thread and any(c[0] in claimed_keys_in_thread for c in shortlist)
+            ):
+                cand_scores = cached_batch[1]
+            else:
+                cand_scores = evaluate_merge_candidates_multi_noul(
+                    item, pname, prole, pattrs, quote, shortlist, state.thread_vecs, state.thread_summaries,
+                    api_key, triage_model, decider_fn=decider_fn, thread_meta=state.thread_meta, msg_id=p.get("msg_id"),
+                )
             top_key, top_s, _ = cand_scores[0] if cand_scores else ("", 0.0, 0.0)
-            if top_key and top_s >= MERGE_SAFEGUARD_ACCEPT:
+            if top_key and top_s >= MERGE_SAFEGUARD_ACCEPT and top_key in known:
                 kp_m = known[top_key]
                 prev_attr_cnt = len(kp_m.get("attributes") or [])
                 prev_q_cnt = len(kp_m.get("quotes") or [])
@@ -210,7 +235,7 @@ def resolve_thread_people_online(
                 has_new_attrs = len(kp_m["attributes"]) > prev_attr_cnt
 
                 final_key = top_key
-                if has_new_alias or has_new_attrs:
+                if has_new_alias or (has_new_attrs and prev_attr_cnt <= SYS3_EARLY_ATTR_THRESHOLD):
                     obs_labels = merge_unique_str_list([kp_m["name"]], (kp_m.get("aliases") or []) + [pname])
                     other_labels = select_top_similar_labels(
                         tid, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"],
@@ -233,11 +258,16 @@ def resolve_thread_people_online(
                             final_key = sys3_key
                     elif norm_pname != normalize_label(kp_m["name"]):
                         kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
-                elif norm_pname != normalize_label(kp_m["name"]):
-                    kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
+                else:
+                    if has_new_attrs:
+                        kp_m["_sys3_polish_needed"] = True
+                    if norm_pname != normalize_label(kp_m["name"]):
+                        kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
 
-                ptxt_m = format_person_embed_text(kp_m["name"], kp_m.get("role", ""), kp_m["attributes"], kp_m.get("aliases", []))
-                kp_m["profile_vec"] = embed_texts_cached([ptxt_m], state.person_vec_cache, api_key, state.embed_model, embed_fn=embed_fn)[0]
+                dirty_vec_keys.add(final_key)
+                bump_person_version(kp_m)
+                claimed_keys_in_thread.add(top_key)
+                claimed_keys_in_thread.add(final_key)
                 merged_key = final_key
                 thread_resolved_labels.append(kp_m["name"])
                 resolved_records.append({
@@ -250,21 +280,14 @@ def resolve_thread_people_online(
                     "_enriched": bool(has_new_alias or has_new_attrs),
                 })
 
+                # Defer re-check to one parallel post-Stream-A pass on complete enriched profiles
                 if len(kp_m["attributes"]) > prev_attr_cnt or len(kp_m.get("quotes") or []) > prev_q_cnt:
-                    existing_links = {normalize_label(x.get("name", "")) for x in (kp_m.get("possible_same_as") or [])}
-                    re_sl = [
-                        c for c in find_merge_shortlist(
-                            tid, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"], known, state.thread_vecs,
-                            cur_person_vec=kp_m["profile_vec"], extra_stopwords=pnorms, thread_meta=state.thread_meta, limit=5,
-                        )
-                        if c[0] != final_key and normalize_label(c[1]["name"]) not in existing_links
-                    ]
-                    if re_sl:
-                        re_scores = evaluate_merge_candidates_multi_noul(
-                            item, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"], quote, re_sl,
-                            state.thread_vecs, state.thread_summaries, api_key, triage_model, decider_fn=decider_fn, thread_meta=state.thread_meta,
-                        )
-                        _record_suspected_links(kp_m, re_scores, known, tid, exclude_key=final_key)
+                    kp_m["_recheck_needed"] = True
+                    kp_m["_last_item"] = {
+                        "thread_id": tid,
+                        "start_date": item.get("start_date", ""),
+                        "context": str(item.get("context") or "")[:3000],
+                    }
 
         if not merged_key:
             existing_names = select_top_similar_labels(
@@ -294,15 +317,18 @@ def resolve_thread_people_online(
 
             init_aliases = [pname] if normalize_label(pname) != canon_key else []
             ptxt_new = format_person_embed_text(canon_name, prole, pattrs, init_aliases)
-            pvec_new = embed_texts_cached([ptxt_new], state.person_vec_cache, api_key, state.embed_model, embed_fn=embed_fn)[0]
+            pvec_init = state.person_vec_cache.get(ptxt_new) or cur_pvec
+            if ptxt_new != orig_ptxt and ptxt_new not in state.person_vec_cache:
+                dirty_vec_keys.add(canon_key)
             new_kp: Dict[str, Any] = {
                 "name": canon_name, "role": prole, "aliases": init_aliases, "quotes": [quote] if quote else [],
                 "possible_same_as": [], "first_thread_id": tid, "attributes": list(pattrs),
-                "seen_threads": [tid], "profile_vec": pvec_new,
+                "seen_threads": [tid], "profile_vec": pvec_init, "_ver": 1,
             }
             if cand_scores:
                 _record_suspected_links(new_kp, cand_scores, known, tid, exclude_key=canon_key)
             known[canon_key] = new_kp
+            claimed_keys_in_thread.add(canon_key)
             thread_resolved_labels.append(canon_name)
             resolved_records.append({
                 **p,
@@ -313,23 +339,30 @@ def resolve_thread_people_online(
                 "_enriched": False,
             })
 
+    # One batched embedding round-trip for all new/modified profiles from this thread
+    if dirty_vec_keys:
+        flush_dirty_profile_vectors(state, dirty_vec_keys, api_key, embed_fn=embed_fn)
+
     return resolved_records
 
 
 def preembed_phase2a_extractions(
     state: OnlineMergeState,
-    raw_extractions: Dict[str, Dict[str, Any]],
+    raw_extractions: Dict[str, Any],
     participant_norms: Set[str],
     api_key: str,
     embed_fn: Optional[Callable[..., List[List[float]]]] = None,
     batch_size: int = 128,
 ) -> int:
-    """Batch-embed all Phase 2A extracted mentions upfront to avoid per-thread embedding roundtrips."""
+    """Batch-embed all Phase 2A extracted or verified mentions upfront to avoid per-thread embedding roundtrips."""
     texts: List[str] = []
     for res in raw_extractions.values():
-        if not isinstance(res, dict):
+        if isinstance(res, list):
+            items = res
+        elif isinstance(res, dict):
+            items = res.get("mentioned_people") if isinstance(res.get("mentioned_people"), list) else (res.get("new_people") or [])
+        else:
             continue
-        items = res.get("mentioned_people") if isinstance(res.get("mentioned_people"), list) else (res.get("new_people") or [])
         for p in items:
             if not isinstance(p, dict):
                 continue
@@ -397,8 +430,19 @@ def finalize_online_merges(
     chat_id: str,
     state: OnlineMergeState,
     now_iso: str,
+    renames: Optional[List[Tuple[str, str, str]]] = None,
 ) -> int:
-    """Propagate transitive possible_same_as links and persist aliases/links/quotes to watchdog_extracted_people."""
+    """Apply post-stream renames, propagate transitive possible_same_as links, and persist metadata to SQLite."""
+    for old_nk, new_nk, new_name in (renames or []):
+        if old_nk and new_nk and old_nk != new_nk:
+            conn.execute(
+                "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
+                (new_name, new_nk, chat_id, old_nk),
+            )
+            conn.execute(
+                "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
+                (new_nk, chat_id, old_nk),
+            )
     added = propagate_transitive_links(
         state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
     )

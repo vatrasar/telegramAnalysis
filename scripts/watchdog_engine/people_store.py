@@ -211,3 +211,77 @@ def format_known_people_block(known: Dict[str, Dict[str, Any]], max_items: int =
         extra = f"; attributes: {attrs}" if attrs else ""
         lines.append(f"- {item['name']} (role: {role}{extra})")
     return "\n".join(lines)
+
+
+def persist_thread_a_results(
+    wconn: sqlite3.Connection,
+    chat_id: str,
+    tid: str,
+    anchor_id: Any,
+    tmsgs: List[Dict[str, Any]],
+    ordered_new: List[Dict[str, Any]],
+    parsed_upd: List[Dict[str, Any]],
+    known: Dict[str, Dict[str, Any]],
+    now_iso: str,
+    clean_name_fn: Any,
+    resolve_mid_fn: Any,
+) -> tuple[int, int]:
+    """Persist resolved Process A mentions & attribute updates for one thread and sync `known`."""
+    new_cnt = 0
+    upd_cnt = 0
+    for p in ordered_new:
+        pname = clean_name_fn(str(p.get("name") or "").strip())
+        prole = str(p.get("role") or "").strip()
+        pattrs = [str(a).strip() for a in (p.get("attributes") or []) if str(a).strip()]
+        nk = p.get("norm_key") or normalize_label(pname)
+        old_nk = p.get("old_norm_key")
+        if not nk:
+            continue
+        if old_nk and old_nk != nk:
+            wconn.execute(
+                "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
+                (pname, nk, chat_id, old_nk),
+            )
+            wconn.execute(
+                "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
+                (nk, chat_id, old_nk),
+            )
+        pmid = resolve_mid_fn(tmsgs, p.get("msg_id"), [pname, *pattrs], fallback_msg_id=anchor_id)
+        attr_probs = p.get("attr_probs") or {}
+        upsert_extracted_person(
+            wconn, chat_id, pname, prole, pattrs, tid, pmid, now_iso, system1_prob=p.get("system1_prob")
+        )
+        for attr in pattrs:
+            amid = resolve_mid_fn(tmsgs, p.get("msg_id"), [attr, pname], fallback_msg_id=pmid)
+            record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso, system1_prob=attr_probs.get(attr))
+        is_new_person = bool(p["_is_new"]) if "_is_new" in p else (nk not in known)
+        if is_new_person:
+            new_cnt += 1
+        elif p.get("_enriched"):
+            upd_cnt += 1
+        if nk not in known:
+            known[nk] = {"name": pname, "role": prole, "attributes": pattrs, "desc": ""}
+        else:
+            known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], pattrs)
+
+    for u in parsed_upd:
+        tname = str(u.get("target_name") or "").strip()
+        nattrs = [str(a).strip() for a in (u.get("new_attributes") or []) if str(a).strip()]
+        nk = normalize_label(tname)
+        if not nk or not nattrs or nk not in known:
+            continue
+        known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], nattrs)
+        upd_cnt += 1
+        uattr_probs = u.get("attr_probs") or {}
+        upsert_extracted_person(wconn, chat_id, known[nk]["name"], "", nattrs, tid, anchor_id, now_iso)
+        for attr in nattrs:
+            amid = resolve_mid_fn(tmsgs, u.get("msg_id"), [attr, tname], fallback_msg_id=anchor_id)
+            record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso, system1_prob=uattr_probs.get(attr))
+
+    wconn.execute(
+        "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
+        "VALUES (?, ?, 1, 0, ?) "
+        "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, updated_at = excluded.updated_at;",
+        (chat_id, tid, now_iso),
+    )
+    return new_cnt, upd_cnt
