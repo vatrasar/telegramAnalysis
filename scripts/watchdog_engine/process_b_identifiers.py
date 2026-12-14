@@ -36,7 +36,8 @@ PROCESS_B_SYSTEM_PROMPT = (
     "CRITICAL EXCLUSION: Do NOT extract passive adjectives that merely describe someone who is already identified "
     "by a different label in the thread (e.g. if a thread says 'Hilal's mom, she is Indian', extract 'Hilal's mom' if used as identifier, NOT 'Indian').\n"
     "Also do NOT extract proper given names unless paired with a title/descriptor, and do NOT extract the two chat participants.\n"
-    "Respond strictly matching the JSON schema."
+    'If none are used, return {"standalone_identifiers": []}.\n'
+    'Respond ONLY as JSON: {"standalone_identifiers": [{"label": "...", "kind": "descriptor|title|relational|other", "msg_id": 123}]}.'
 )
 
 PROCESS_B_SCHEMA: Dict[str, Any] = {

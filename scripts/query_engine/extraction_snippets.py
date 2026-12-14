@@ -1,6 +1,6 @@
 """Extraction-driven thread snippet resolution and ASCII output formatting.
 
-Uses task-specific SLM extraction (e.g. scaledown/extract) to locate key psychological facts,
+Uses task-specific extraction (configured via extraction_model, e.g. qwen/qwen4-35b-a3b) to locate key psychological facts,
 quotes, and anomalies, then anchors them in SQLite to generate contextual windowed snippets.
 """
 
@@ -75,7 +75,9 @@ def call_scaledown_extraction(
     if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key:
         return []
 
-    model = str(config.get("extraction_model", "scaledown/extract")).strip()
+    model = str(config.get("extraction_model") or "").strip()
+    if not model:
+        raise ValueError("Missing extraction_model in config/embeddings_config.json")
     endpoint = "https://openrouter.ai/api/v1/chat/completions"
 
     schema = {
@@ -97,19 +99,25 @@ def call_scaledown_extraction(
         "required": ["quotes"]
     }
 
-    payload = {
+    sys_prompt = (
+        f"You are a forensic conversational extraction model. {focus_prompt}\n"
+        'Respond ONLY as JSON: {"quotes": [{"verbatim_quote": "...", "speaker": "...", "fact_summary": "..."}]}. '
+        'If no relevant quotes exist, return {"quotes": []}.'
+    )
+    payload: Dict[str, Any] = {
         "model": model,
         "messages": [
-            {
-                "role": "system",
-                "content": f"You are a forensic conversational extraction model. {focus_prompt}"
-            },
+            {"role": "system", "content": sys_prompt},
             {
                 "role": "user",
                 "content": f"Extract relevant quotes and facts from this dialogue:\n\n{dialogue_text}"
             }
         ],
-        "response_format": {
+        "temperature": 0.0,
+        "max_tokens": 1800,
+    }
+    if "extract" in model.lower():
+        payload["response_format"] = {
             "type": "json_schema",
             "json_schema": {
                 "name": "extract_quotes",
@@ -117,7 +125,9 @@ def call_scaledown_extraction(
                 "schema": schema
             }
         }
-    }
+    else:
+        payload["reasoning"] = {"enabled": False}
+        payload["response_format"] = {"type": "json_object"}
 
     data_bytes = json.dumps(payload).encode("utf-8")
     headers = {
@@ -135,11 +145,20 @@ def call_scaledown_extraction(
                 choices = resp_data.get("choices", [])
                 if not choices:
                     return []
-                raw_content = choices[0].get("message", {}).get("content", "{}")
+                raw_content = (choices[0].get("message", {}).get("content") or "{}").strip()
+                if raw_content.startswith("```"):
+                    parts = raw_content.split("```")
+                    if len(parts) >= 2:
+                        raw_content = parts[1].strip()
+                        if raw_content.lower().startswith("json"):
+                            raw_content = raw_content[4:].strip()
                 parsed = json.loads(raw_content)
                 if isinstance(parsed, dict):
                     if "structured_result" in parsed:
-                        return parsed["structured_result"].get("quotes", [])
+                        sr = parsed["structured_result"]
+                        if isinstance(sr, str):
+                            sr = json.loads(sr)
+                        return sr.get("quotes", []) if isinstance(sr, dict) else []
                     return parsed.get("quotes", [])
                 return []
         except urllib.error.HTTPError as exc:

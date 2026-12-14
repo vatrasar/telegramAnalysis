@@ -38,7 +38,7 @@ def init_and_load_config() -> Dict[str, Any]:
                 "model": "qwen/qwen3-embedding-8b",
                 "triage_model": "~perplexity/pplx-decider-latest",
                 "summary_model": "scaledown/summarize",
-                "extraction_model": "scaledown/extract",
+                "extraction_model": "qwen/qwen4-35b-a3b",
                 "normalization_model": "YOUR_LIGHTWEIGHT_NORMALIZATION_MODEL_HERE",
                 "normalization_reasoning": False,
                 "dev_feedback": False
@@ -218,6 +218,26 @@ def test_model_connectivity(api_key: str, model: str, role_name: str) -> int:
                 }
             }
         }).encode("utf-8")
+    elif role_name == "Extraction":
+        test_payload = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "user", "content": 'Respond ONLY as JSON: {"status": "ok"}'}
+            ],
+            "temperature": 0.0,
+            "reasoning": {"enabled": False},
+            "response_format": {"type": "json_object"},
+            "max_tokens": 30
+        }).encode("utf-8")
+    elif role_name == "Normalization":
+        test_payload = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "user", "content": "Respond with OK"}
+            ],
+            "reasoning": {"enabled": False},
+            "max_tokens": 20
+        }).encode("utf-8")
     else:
         test_payload = json.dumps({
             "model": model,
@@ -272,7 +292,7 @@ def main() -> int:
     embeddings_model = str(config.get("model", "qwen/qwen3-embedding-8b")).strip()
     triage_model = str(config.get("triage_model", "~perplexity/pplx-decider-latest")).strip()
     summary_model = str(config.get("summary_model", "scaledown/summarize")).strip()
-    extraction_model = str(config.get("extraction_model", "scaledown/extract")).strip()
+    extraction_model = str(config.get("extraction_model", "qwen/qwen4-35b-a3b")).strip()
     normalization_model = str(config.get("normalization_model", "")).strip()
 
     if not api_key or "YOUR_OPENROUTER_API_KEY" in api_key or api_key.startswith("YOUR_"):

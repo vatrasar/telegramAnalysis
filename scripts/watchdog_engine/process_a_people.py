@@ -74,7 +74,7 @@ PROCESS_A_SYSTEM_PROMPT = (
     "(typing, hasn't replied, made a status), meta-comments (mentioned by, talked with, detected correctly), "
     "and NEVER turn hypotheticals/speculation ('could be', 'might') into stated facts.\n"
     'If none are mentioned, return {"mentioned_people": []}.\n'
-    "Respond strictly matching the JSON schema."
+    'Respond ONLY as JSON: {"mentioned_people": [{"name": "...", "role": "...", "descriptors": "...", "msg_id": 123}]}.'
 )
 
 PROCESS_A_SCHEMA: Dict[str, Any] = {
