@@ -146,7 +146,7 @@ def call_extraction_schema(
     api_key: str,
     model: str,
     max_retries: int = 5,
-    timeout: int = 60,
+    timeout: int = 35,
     max_tokens: int = 1200,
 ) -> Dict[str, Any]:
     """Call OpenRouter Chat Completions / Scaledown Extract with strict json_schema."""

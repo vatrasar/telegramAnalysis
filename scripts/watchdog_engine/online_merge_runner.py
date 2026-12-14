@@ -2,9 +2,10 @@
 
 import json
 import sqlite3
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from vector_engine import deserialize_vector
+from vector_engine import deserialize_vector, normalize_vector
 
 from .online_merge import (
     MERGE_HIGH_PLAUSIBLE_FLOOR,
@@ -26,6 +27,7 @@ from .online_merge_fast import (
     SpeculativeMergePrefetcher,
     bump_person_version,
     flush_dirty_profile_vectors,
+    hydrate_known_people_vectors,
     snapshot_shortlist_immutable,
 )
 from .schema import log_progress, merge_unique_str_list, normalize_label
@@ -47,13 +49,45 @@ class OnlineMergeState:
         embed_model: str,
         known_people: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
-        self.thread_vecs = thread_vecs
+        self.thread_vecs = {k: normalize_vector(v) for k, v in thread_vecs.items()}
         self.thread_summaries = thread_summaries
         self.thread_meta = thread_meta
         self.sys3_model = sys3_model
         self.embed_model = embed_model
         self.person_vec_cache: Dict[str, List[float]] = {}
+        self.thread_sim_cache: Dict[Tuple[str, str], float] = {}
+        self.prenormalized: bool = True
         self.known_people: Dict[str, Dict[str, Any]] = known_people if known_people is not None else {}
+        self._bg_embed_pool: Optional[ThreadPoolExecutor] = None
+        self._bg_embed_futures: List[Future] = []
+
+    def submit_bg_profile_embeds(
+        self,
+        dirty_keys: Set[str],
+        api_key: str,
+        embed_fn: Optional[Callable[..., List[List[float]]]] = None,
+    ) -> None:
+        """Refresh modified profile vectors asynchronously without stalling Stream A."""
+        if not dirty_keys:
+            return
+        if self._bg_embed_pool is None:
+            self._bg_embed_pool = ThreadPoolExecutor(max_workers=2)
+        self._bg_embed_futures = [f for f in self._bg_embed_futures if not f.done()]
+        self._bg_embed_futures.append(
+            self._bg_embed_pool.submit(flush_dirty_profile_vectors, self, set(dirty_keys), api_key, embed_fn)
+        )
+
+    def drain_bg_profile_embeds(self) -> None:
+        """Wait for any in-flight background profile embedding updates and close pool."""
+        for fut in self._bg_embed_futures:
+            try:
+                fut.result()
+            except Exception:
+                pass
+        self._bg_embed_futures.clear()
+        if self._bg_embed_pool is not None:
+            self._bg_embed_pool.shutdown(wait=False)
+            self._bg_embed_pool = None
 
 
 def load_online_merge_state(
@@ -134,6 +168,8 @@ def resolve_thread_people_online(
     embed_fn: Optional[Callable[..., List[List[float]]]] = None,
     sys3_fn: Optional[Callable[..., str]] = None,
     prefetcher: Optional[SpeculativeMergePrefetcher] = None,
+    defer_sys3: bool = False,
+    async_embeds: bool = False,
 ) -> List[Dict[str, Any]]:
     """Run universal ordering, intra-thread/speculative multi-noul merge, System 3 labeling, and batched end-of-thread embeds."""
     tid = item["thread_id"]
@@ -194,22 +230,26 @@ def resolve_thread_people_online(
             })
             continue
 
-        shortlist = find_merge_shortlist(
-            tid, pname, prole, pattrs, known, state.thread_vecs,
-            cur_person_vec=cur_pvec, extra_stopwords=pnorms, thread_meta=state.thread_meta, limit=5,
-        )
-        if nk in known and tid not in (known[nk].get("seen_threads") or []) and all(c[0] != nk for c in shortlist):
-            shortlist = [(nk, known[nk], 99.0)] + shortlist[:4]
+        cached_batch = batch_scores.get(nk)
+        if cached_batch is not None and not claimed_keys_in_thread:
+            shortlist = cached_batch[1]
+        else:
+            shortlist = find_merge_shortlist(
+                tid, pname, prole, pattrs, known, state.thread_vecs,
+                cur_person_vec=cur_pvec, extra_stopwords=pnorms, thread_meta=state.thread_meta, limit=5,
+                thread_sim_cache=state.thread_sim_cache, prenormalized=state.prenormalized,
+            )
+            if nk in known and tid not in (known[nk].get("seen_threads") or []) and all(c[0] != nk for c in shortlist):
+                shortlist = [(nk, known[nk], 99.0)] + shortlist[:4]
 
         merged_key = ""
         cand_scores: List[Tuple[str, float, float]] = []
         if shortlist:
             cur_sig, _ = snapshot_shortlist_immutable(shortlist)
-            cached_batch = batch_scores.get(nk)
             if cached_batch is not None and cached_batch[0] == cur_sig and not (
                 claimed_keys_in_thread and any(c[0] in claimed_keys_in_thread for c in shortlist)
             ):
-                cand_scores = cached_batch[1]
+                cand_scores = cached_batch[2]
             else:
                 cand_scores = evaluate_merge_candidates_multi_noul(
                     item, pname, prole, pattrs, quote, shortlist, state.thread_vecs, state.thread_summaries,
@@ -235,11 +275,18 @@ def resolve_thread_people_online(
                 has_new_attrs = len(kp_m["attributes"]) > prev_attr_cnt
 
                 final_key = top_key
-                if has_new_alias or (has_new_attrs and prev_attr_cnt <= SYS3_EARLY_ATTR_THRESHOLD):
+                if defer_sys3:
+                    if has_new_alias or has_new_attrs:
+                        kp_m["_sys3_polish_needed"] = True
+                        kp_m["_thread_people_labels"] = list(thread_resolved_labels)
+                    if norm_pname != normalize_label(kp_m["name"]):
+                        kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
+                elif has_new_alias or (has_new_attrs and prev_attr_cnt <= SYS3_EARLY_ATTR_THRESHOLD):
                     obs_labels = merge_unique_str_list([kp_m["name"]], (kp_m.get("aliases") or []) + [pname])
                     other_labels = select_top_similar_labels(
                         tid, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"],
                         known, state.thread_vecs, cur_person_vec=cur_pvec, extra_stopwords=pnorms, exclude_key=top_key, limit=10,
+                        thread_sim_cache=state.thread_sim_cache, prenormalized=state.prenormalized,
                     )
                     sys3_lbl = clean_sender_possessive(label_fn(
                         obs_labels, kp_m.get("role", ""), kp_m["attributes"], state.thread_summaries.get(tid, ""),
@@ -290,21 +337,25 @@ def resolve_thread_people_online(
                     }
 
         if not merged_key:
-            existing_names = select_top_similar_labels(
-                tid, pname, prole, pattrs, known, state.thread_vecs,
-                cur_person_vec=cur_pvec, extra_stopwords=pnorms, exclude_key="", limit=10,
-            )
-            if nk in known and known[nk]["name"] not in existing_names:
-                existing_names = [known[nk]["name"]] + existing_names[:9]
-            canon_name = clean_sender_possessive(label_fn(
-                [pname], prole, pattrs, state.thread_summaries.get(tid, ""),
-                api_key, state.sys3_model, forbidden_participants=sorted(pnorms),
-                existing_labels=existing_names, thread_people_labels=thread_resolved_labels,
-            ))
-            if is_chat_participant(canon_name, prole, pnorms):
+            if defer_sys3:
                 canon_name = pname
-            if is_chat_participant(canon_name, prole, pnorms):
-                continue
+            else:
+                existing_names = select_top_similar_labels(
+                    tid, pname, prole, pattrs, known, state.thread_vecs,
+                    cur_person_vec=cur_pvec, extra_stopwords=pnorms, exclude_key="", limit=10,
+                    thread_sim_cache=state.thread_sim_cache, prenormalized=state.prenormalized,
+                )
+                if nk in known and known[nk]["name"] not in existing_names:
+                    existing_names = [known[nk]["name"]] + existing_names[:9]
+                canon_name = clean_sender_possessive(label_fn(
+                    [pname], prole, pattrs, state.thread_summaries.get(tid, ""),
+                    api_key, state.sys3_model, forbidden_participants=sorted(pnorms),
+                    existing_labels=existing_names, thread_people_labels=thread_resolved_labels,
+                ))
+                if is_chat_participant(canon_name, prole, pnorms):
+                    canon_name = pname
+                if is_chat_participant(canon_name, prole, pnorms):
+                    continue
             canon_key = normalize_label(canon_name) or nk
             if canon_key in known:
                 hint = pattrs[0][:24].strip() if pattrs else prole.strip()
@@ -325,6 +376,9 @@ def resolve_thread_people_online(
                 "possible_same_as": [], "first_thread_id": tid, "attributes": list(pattrs),
                 "seen_threads": [tid], "profile_vec": pvec_init, "_ver": 1,
             }
+            if defer_sys3:
+                new_kp["_sys3_polish_needed"] = True
+                new_kp["_thread_people_labels"] = list(thread_resolved_labels)
             if cand_scores:
                 _record_suspected_links(new_kp, cand_scores, known, tid, exclude_key=canon_key)
             known[canon_key] = new_kp
@@ -339,9 +393,12 @@ def resolve_thread_people_online(
                 "_enriched": False,
             })
 
-    # One batched embedding round-trip for all new/modified profiles from this thread
+    # Refresh modified profile vectors (non-blocking when async_embeds=True)
     if dirty_vec_keys:
-        flush_dirty_profile_vectors(state, dirty_vec_keys, api_key, embed_fn=embed_fn)
+        if async_embeds:
+            state.submit_bg_profile_embeds(dirty_vec_keys, api_key, embed_fn=embed_fn)
+        else:
+            flush_dirty_profile_vectors(state, dirty_vec_keys, api_key, embed_fn=embed_fn)
 
     return resolved_records
 
@@ -388,41 +445,6 @@ def preembed_phase2a_extractions(
             embed_fn=embed_fn,
         )
     return len(unique_texts)
-
-
-def hydrate_known_people_vectors(
-    state: OnlineMergeState,
-    api_key: str,
-    embed_fn: Optional[Callable[..., List[List[float]]]] = None,
-) -> int:
-    """Batch-hydrate missing `profile_vec` embeddings for preloaded known_people after resume."""
-    targets: List[Tuple[Dict[str, Any], str]] = []
-    for kp in state.known_people.values():
-        if kp.get("profile_vec"):
-            continue
-        ptxt = format_person_embed_text(
-            str(kp.get("name") or ""),
-            str(kp.get("role") or ""),
-            [str(a).strip() for a in (kp.get("attributes") or []) if str(a).strip()],
-            [str(a).strip() for a in (kp.get("aliases") or []) if str(a).strip()],
-        )
-        if ptxt:
-            targets.append((kp, ptxt))
-    if not targets:
-        return 0
-    vecs = embed_texts_cached(
-        [ptxt for _, ptxt in targets],
-        state.person_vec_cache,
-        api_key,
-        state.embed_model,
-        embed_fn=embed_fn,
-    )
-    hydrated = 0
-    for (kp, _), vec in zip(targets, vecs):
-        if vec:
-            kp["profile_vec"] = vec
-            hydrated += 1
-    return hydrated
 
 
 def finalize_online_merges(

@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from vector_engine import dot_product, fetch_openrouter_embeddings
+from vector_engine import dot_product, fetch_openrouter_embeddings, normalize_vector
 
 from .clients import (
     call_decisions_api,
@@ -150,14 +150,50 @@ def embed_texts_cached(
     endpoint: str = "https://openrouter.ai/api/v1/embeddings",
     embed_fn: Optional[Callable[[List[str], str, str, str], List[List[float]]]] = None,
 ) -> List[List[float]]:
-    """Fetch embeddings for uncached strings via OpenRouter (or injected embed_fn)."""
+    """Fetch embeddings for uncached strings via OpenRouter (or injected embed_fn), pre-normalized."""
     missing = [t for t in dict.fromkeys(texts) if t and t not in cache]
     if missing:
         fn = embed_fn or fetch_openrouter_embeddings
         vecs = fn(missing, embed_model, api_key, endpoint)
         for t, v in zip(missing, vecs):
-            cache[t] = v
+            cache[t] = normalize_vector(v)
     return [cache.get(t, []) for t in texts]
+
+
+def _get_person_bag(kp: Dict[str, Any]) -> Set[str]:
+    """Return cached token_bag for kp, invalidated when _ver or attribute/alias counts change."""
+    k_attrs = kp.get("attributes")
+    if k_attrs is None:
+        k_attrs = [a["text"] for a in (kp.get("attributes_map") or {}).values()]
+    k_aliases = kp.get("aliases") or []
+    sig = (int(kp.get("_ver") or 0), kp.get("name", ""), len(k_attrs), len(k_aliases))
+    if kp.get("_bag_sig") == sig and isinstance(kp.get("_bag"), set):
+        return kp["_bag"]
+    bag = token_bag(" ".join([kp["name"], kp.get("role", ""), *k_attrs, *k_aliases]))
+    kp["_bag_sig"] = sig
+    kp["_bag"] = bag
+    return bag
+
+
+def _thread_sim(
+    tid_a: str,
+    tid_b: str,
+    vec_a: List[float],
+    vec_b: List[float],
+    sim_cache: Optional[Dict[Tuple[str, str], float]],
+    prenormalized: bool,
+) -> float:
+    if tid_a == tid_b:
+        return 1.0
+    if sim_cache is not None:
+        key = (tid_a, tid_b) if tid_a < tid_b else (tid_b, tid_a)
+        cached = sim_cache.get(key)
+        if cached is not None:
+            return cached
+        sim = dot_product(vec_a, vec_b, prenormalized=prenormalized)
+        sim_cache[key] = sim
+        return sim
+    return dot_product(vec_a, vec_b, prenormalized=prenormalized)
 
 
 def find_merge_shortlist(
@@ -171,6 +207,8 @@ def find_merge_shortlist(
     extra_stopwords: Optional[Set[str]] = None,
     thread_meta: Optional[Dict[str, Tuple[int, str]]] = None,
     limit: int = 5,
+    thread_sim_cache: Optional[Dict[Tuple[str, str], float]] = None,
+    prenormalized: bool = False,
 ) -> List[Tuple[str, Dict[str, Any], float]]:
     """Universal shortlist combining entity-profile embeddings, thread vectors, lexical overlap, and temporal proximity."""
     p_norm = normalize_label(p_name)
@@ -179,12 +217,9 @@ def find_merge_shortlist(
 
     scored: List[Tuple[str, Dict[str, Any], float]] = []
     for nk, kp in known_people.items():
-        if nk == p_norm:
+        if nk == p_norm or tid in (kp.get("seen_threads") or []):
             continue
-        k_name = kp["name"]
-        k_role = kp.get("role", "")
-        k_attrs = list(kp.get("attributes") or [a["text"] for a in (kp.get("attributes_map") or {}).values()])
-        k_bag = token_bag(" ".join([k_name, k_role] + k_attrs + kp.get("aliases", [])), extra_stopwords=extra_stopwords)
+        k_bag = _get_person_bag(kp)
 
         score = 0.0
         if p_norm in {normalize_label(a) for a in kp.get("aliases", [])}:
@@ -198,7 +233,7 @@ def find_merge_shortlist(
         prof_sim = 0.0
         k_pvec = kp.get("profile_vec")
         if cur_person_vec and k_pvec:
-            prof_sim = dot_product(cur_person_vec, k_pvec)
+            prof_sim = dot_product(cur_person_vec, k_pvec, prenormalized=prenormalized)
             if prof_sim >= 0.35:
                 score += prof_sim * 10.0
 
@@ -207,7 +242,7 @@ def find_merge_shortlist(
             for stid in kp.get("seen_threads") or []:
                 svec = thread_vecs.get(stid)
                 if svec is not None:
-                    sim = dot_product(cur_vec, svec)
+                    sim = _thread_sim(tid, stid, cur_vec, svec, thread_sim_cache, prenormalized)
                     if sim > max_vec_sim:
                         max_vec_sim = sim
             if max_vec_sim >= 0.45:
@@ -246,6 +281,8 @@ def select_top_similar_labels(
     extra_stopwords: Optional[Set[str]] = None,
     exclude_key: str = "",
     limit: int = 10,
+    thread_sim_cache: Optional[Dict[Tuple[str, str], float]] = None,
+    prenormalized: bool = False,
 ) -> List[str]:
     """Select the top-K theoretically most similar existing labels using entity-profile + thread embeddings."""
     if not known_people:
@@ -259,21 +296,19 @@ def select_top_similar_labels(
         if exclude_key and nk == exclude_key:
             continue
         k_name = kp["name"]
-        k_role = kp.get("role", "")
-        k_attrs = list(kp.get("attributes") or [a["text"] for a in (kp.get("attributes_map") or {}).values()])
-        k_bag = token_bag(" ".join([k_name, k_role] + k_attrs + kp.get("aliases", [])), extra_stopwords=extra_stopwords)
+        k_bag = _get_person_bag(kp)
 
         prof_sim = 0.0
         k_pvec = kp.get("profile_vec")
         if cur_person_vec and k_pvec:
-            prof_sim = dot_product(cur_person_vec, k_pvec)
+            prof_sim = dot_product(cur_person_vec, k_pvec, prenormalized=prenormalized)
 
         max_vec_sim = 0.0
         if cur_vec is not None:
             for stid in kp.get("seen_threads") or []:
                 svec = thread_vecs.get(stid)
                 if svec is not None:
-                    sim = dot_product(cur_vec, svec)
+                    sim = _thread_sim(tid, stid, cur_vec, svec, thread_sim_cache, prenormalized)
                     if sim > max_vec_sim:
                         max_vec_sim = sim
 
@@ -340,7 +375,7 @@ def build_bounded_candidate_dossier(
     return block[:MAX_CAND_CONTEXT_CHARS]
 
 
-def extract_centered_dialogue(context_text: str, msg_id: Any, window: int = 10, max_chars: int = 2400) -> str:
+def extract_centered_dialogue(context_text: str, msg_id: Any, window: int = 18, max_chars: int = 4000) -> str:
     """Return compact context centered around [#msg_id] (preserving thread headers) to cut prompt bloat."""
     raw = str(context_text or "")
     if len(raw) <= max_chars:
@@ -423,7 +458,7 @@ def evaluate_merge_candidates_multi_noul(
         }
 
     cur_dt = str(item.get("start_date") or "")[:10]
-    dlg_slice = extract_centered_dialogue(str(item.get("context") or ""), msg_id, window=10, max_chars=2400)
+    dlg_slice = extract_centered_dialogue(str(item.get("context") or ""), msg_id, window=18, max_chars=4000)
     state_str = (
         "CANDIDATE EXISTING PEOPLE (with verbatim quotes, dates, & up to 3 thread summaries):\n"
         + "\n\n".join(cand_blocks)

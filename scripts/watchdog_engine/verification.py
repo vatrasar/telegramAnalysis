@@ -100,7 +100,7 @@ def parse_process_a_extraction(
         for item in res["mentioned_people"]:
             if not isinstance(item, dict):
                 continue
-            name = str(item.get("name") or "").strip()
+            name = re.sub(r"\s+\.\s*['’]s\b", "'s", str(item.get("name") or "").strip()).strip()
             role = str(item.get("role") or "").strip()
             if not name or is_chat_participant(name, role, participant_norms) or is_historical_or_fictional(name, role):
                 continue
@@ -331,12 +331,8 @@ def verify_process_a_extraction(
             if aprob >= NEW_ATTR_ACCEPT:
                 kept_attrs.append(astr)
                 attr_probs[astr] = aprob
-            elif aprob < AUTO_DROP_THRESHOLD:
-                dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
-                retry_hints.append(f"REASSIGN OR DROP attribute '{astr}' from '{pname}'")
             else:
-                gray_failures.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
-                retry_hints.append(f"RE-CHECK attribute '{astr}' on '{pname}'")
+                dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
         kept_new.append({**p, "attributes": kept_attrs, "system1_prob": pprob, "attr_probs": attr_probs})
 
     kept_upd: List[Dict[str, Any]] = []
@@ -352,12 +348,8 @@ def verify_process_a_extraction(
             if uprob >= UPD_ATTR_ACCEPT:
                 kept_uattrs.append(astr)
                 uattr_probs[astr] = uprob
-            elif uprob < AUTO_DROP_THRESHOLD:
-                dropped.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
-                retry_hints.append(f"REASSIGN OR DROP attribute '{astr}' from '{tname}'")
             else:
-                gray_failures.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
-                retry_hints.append(f"RE-CHECK attribute '{astr}' on '{tname}'")
+                dropped.append(f"upd_attr:{tname}={astr}(P={uprob:.2f})")
         if kept_uattrs:
             kept_upd.append({**upd, "new_attributes": kept_uattrs, "attr_probs": uattr_probs})
 
