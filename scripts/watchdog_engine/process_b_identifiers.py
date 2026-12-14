@@ -316,11 +316,13 @@ def run_process_b_identifiers(
                         )
                     wcur.execute(
                         "INSERT INTO watchdog_identifier_evidence "
-                        "(chat_id, identifier_norm, display_label, thread_id, msg_id, source_stage, audit_status, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, 'process_b', 'pending', ?, ?) "
+                        "(chat_id, identifier_norm, display_label, thread_id, msg_id, source_stage, audit_status, system1_prob, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, 'process_b', 'pending', ?, ?, ?) "
                         "ON CONFLICT(chat_id, identifier_norm, thread_id) DO UPDATE SET "
-                        "msg_id = COALESCE(excluded.msg_id, watchdog_identifier_evidence.msg_id), updated_at = excluded.updated_at;",
-                        (chat_id, inorm, ident["label"], tid, ident.get("msg_id"), now_iso, now_iso),
+                        "msg_id = COALESCE(excluded.msg_id, watchdog_identifier_evidence.msg_id), "
+                        "system1_prob = COALESCE(excluded.system1_prob, watchdog_identifier_evidence.system1_prob), "
+                        "updated_at = excluded.updated_at;",
+                        (chat_id, inorm, ident["label"], tid, ident.get("msg_id"), ident.get("system1_prob"), now_iso, now_iso),
                     )
                 wconn.execute(
                     "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
