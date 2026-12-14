@@ -18,6 +18,7 @@ from .clients import (
 )
 from .escalations import get_pending_escalations
 from .identifier_normalizer import normalize_watchdog_outputs
+from .online_merge import token_bag
 from .preflight_parallel import (
     GATE_THRESHOLD,
     clear_preflight_cache,
@@ -50,21 +51,30 @@ def _screen_candidate_system1(
     decider: Callable[..., Dict[str, Any]],
 ) -> Dict[str, Any]:
     attrs_str = ", ".join(row["attributes"])
+    quotes = row.get("quotes") or []
+    peers = row.get("homonym_peers") or []
+    extra_lines = []
+    if quotes:
+        extra_lines.append(f"- Quotes: {' || '.join(quotes[:2])}")
+    if peers:
+        extra_lines.append(f"- Homonym collision with other chat entities: {', '.join(peers[:3])}")
+    extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
     state = (
         f"CANDIDATE PERSON:\n"
         f"- Name/Label: {row['name']}\n"
         f"- Role: {row['role'] or 'unspecified'}\n"
         f"- Attributes: {attrs_str or 'none'}\n"
-        f"- Seen in {len(row['seen_threads'])} thread(s)"
+        f"- Seen in {len(row['seen_threads'])} thread(s){extra_block}"
     )
     questions = {
         "is_valid_relational_person": {
             "type": "noul",
             "instructions": (
-                "Is this candidate a real personal, familial, romantic, social, medical, or professional "
-                "acquaintance/contact of the chat participants? Answer NO for celebrities, politicians, "
-                "fictional characters, apps, medications, organizations, or one-off anonymous transactional "
-                "bystanders (waiter, courier, uber driver)."
+                "Is this candidate a real non-celebrity human individual (personal, familial, romantic, social, "
+                "medical, or professional acquaintance/contact, OR a specific local person/distinct homonym "
+                "needed for chat disambiguation)? Answer NO ONLY for global celebrities, politicians, "
+                "historical/fictional characters, apps, medications, organizations, or anonymous one-off "
+                "transactional bystanders (waiter, courier, uber driver)."
             ),
         }
     }
@@ -103,7 +113,7 @@ def prepare_staging_from_watchdog(
     pending_staging = {normalize_label(r[0]) for r in cur.fetchall() if r[0]}
 
     cur.execute(
-        "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json "
+        "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, quotes_json "
         "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw' "
         "AND COALESCE(audit_status, 'pending') != 'rejected';",
         (chat_id,),
@@ -111,13 +121,30 @@ def prepare_staging_from_watchdog(
     raw_rows = cur.fetchall()
     conn.close()
 
+    token_owners: Dict[str, Set[str]] = {}
+    for ename in existing_entities:
+        for tok in token_bag(ename):
+            if len(tok) >= 3:
+                token_owners.setdefault(tok, set()).add(ename)
+    for _, name, _, _, _, _, _, _ in raw_rows:
+        for tok in token_bag(str(name or "")):
+            if len(tok) >= 3:
+                token_owners.setdefault(tok, set()).add(str(name or ""))
+
     to_screen: List[Dict[str, Any]] = []
     already_known_ids: List[int] = []
-    for pid, name, nk, role, attrs_raw, first_tid, seen_raw in raw_rows:
+    for pid, name, nk, role, attrs_raw, first_tid, seen_raw, quotes_raw in raw_rows:
         norm_k = nk or normalize_label(name)
         if norm_k in existing_entities or norm_k in pending_staging:
             already_known_ids.append(pid)
             continue
+        peers = sorted({
+            owner
+            for tok in token_bag(str(name or ""))
+            if len(tok) >= 3
+            for owner in token_owners.get(tok, ())
+            if normalize_label(owner) != norm_k
+        })
         to_screen.append({
             "person_id": pid,
             "name": name,
@@ -126,6 +153,8 @@ def prepare_staging_from_watchdog(
             "attributes": load_json_list(attrs_raw),
             "first_thread_id": first_tid or "",
             "seen_threads": load_json_list(seen_raw),
+            "quotes": load_json_list(quotes_raw)[:2],
+            "homonym_peers": peers,
         })
 
     screened: List[Dict[str, Any]] = []
