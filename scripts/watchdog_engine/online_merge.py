@@ -2,12 +2,10 @@
 
 import json
 import re
-import time
-import urllib.error
-import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from common.config import load_config
+from common.http_retry import post_json_with_retry
 from vector_engine import dot_product, fetch_openrouter_embeddings
 
 from .clients import _unwrap_structured_json, call_decisions_api, extract_noul_prob
@@ -418,21 +416,6 @@ def load_system3_and_embed_models() -> Tuple[str, str]:
     return sys3, emb
 
 
-def _post_system3_json(url: str, headers: Dict[str, str], payload: Dict[str, Any], max_retries: int = 3) -> Dict[str, Any]:
-    req_data = json.dumps(payload).encode("utf-8")
-    for attempt in range(max_retries):
-        req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                time.sleep(1.0 * (2 ** attempt))
-                continue
-            raise RuntimeError(f"System 3 HTTP {e.code} Error: {err_msg}")
-    raise RuntimeError("System 3 request exhausted retries.")
-
 def generate_canonical_label_system3(
     names_or_aliases: List[str],
     role: str,
@@ -486,7 +469,9 @@ def generate_canonical_label_system3(
         "response_format": {"type": "json_object"},
         "max_tokens": 50,
     }
-    resp_data = _post_system3_json(url, headers, payload, max_retries=3)
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="System 3 Label", timeout=20, max_retries=3, base_delay=1.0
+    )
     parsed = _unwrap_structured_json(resp_data["choices"][0]["message"]["content"])
     lbl = str(parsed.get("canonical_label") or "").strip()
     if lbl and len(lbl) <= 60:

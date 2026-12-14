@@ -24,7 +24,7 @@ from .online_merge import (
 )
 from .schema import log_progress, merge_unique_str_list, normalize_label
 from .transitive_links import TRANSITIVE_MIN_PROB, propagate_transitive_links
-from .verification import is_chat_participant
+from .verification import is_chat_participant, is_historical_or_fictional, split_flat_descriptors
 
 
 class OnlineMergeState:
@@ -166,7 +166,14 @@ def resolve_thread_people_online(
             if quote and len(kp_m.setdefault("quotes", [])) < 3 and quote not in kp_m["quotes"]:
                 kp_m["quotes"].append(quote)
             thread_resolved_labels.append(kp_m["name"])
-            resolved_records.append({**p, "name": kp_m["name"], "norm_key": nk, "aliases": kp_m.get("aliases", [])})
+            resolved_records.append({
+                **p,
+                "name": kp_m["name"],
+                "norm_key": nk,
+                "aliases": kp_m.get("aliases", []),
+                "_is_new": False,
+                "_enriched": bool(pattrs),
+            })
             continue
 
         shortlist = find_merge_shortlist(
@@ -194,34 +201,54 @@ def resolve_thread_people_online(
                     kp_m["role"] = prole
                 if quote and len(kp_m.setdefault("quotes", [])) < 3 and quote not in kp_m["quotes"]:
                     kp_m["quotes"].append(quote)
-                obs_labels = merge_unique_str_list([kp_m["name"]], (kp_m.get("aliases") or []) + [pname])
-                other_labels = select_top_similar_labels(
-                    tid, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"],
-                    known, state.thread_vecs, cur_person_vec=cur_pvec, extra_stopwords=pnorms, exclude_key=top_key, limit=10,
-                )
-                sys3_lbl = clean_sender_possessive(label_fn(
-                    obs_labels, kp_m.get("role", ""), kp_m["attributes"], state.thread_summaries.get(tid, ""),
-                    api_key, state.sys3_model, forbidden_participants=sorted(pnorms),
-                    existing_labels=other_labels, thread_people_labels=thread_resolved_labels,
-                ))
-                if is_chat_participant(sys3_lbl, kp_m.get("role", ""), pnorms):
-                    sys3_lbl = kp_m["name"]
-                sys3_key = normalize_label(sys3_lbl)
+                norm_pname = normalize_label(pname)
+                existing_alias_norms = {
+                    normalize_label(kp_m["name"]),
+                    *(normalize_label(a) for a in (kp_m.get("aliases") or [])),
+                }
+                has_new_alias = bool(norm_pname and norm_pname not in existing_alias_norms)
+                has_new_attrs = len(kp_m["attributes"]) > prev_attr_cnt
+
                 final_key = top_key
-                if sys3_key and sys3_lbl != kp_m["name"] and (sys3_key == top_key or sys3_key not in known):
-                    kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [kp_m["name"]])
-                    kp_m["name"] = sys3_lbl
-                    if sys3_key != top_key:
-                        del known[top_key]
-                        known[sys3_key] = kp_m
-                        final_key = sys3_key
-                elif normalize_label(pname) != normalize_label(kp_m["name"]):
+                if has_new_alias or has_new_attrs:
+                    obs_labels = merge_unique_str_list([kp_m["name"]], (kp_m.get("aliases") or []) + [pname])
+                    other_labels = select_top_similar_labels(
+                        tid, kp_m["name"], kp_m.get("role", ""), kp_m["attributes"],
+                        known, state.thread_vecs, cur_person_vec=cur_pvec, extra_stopwords=pnorms, exclude_key=top_key, limit=10,
+                    )
+                    sys3_lbl = clean_sender_possessive(label_fn(
+                        obs_labels, kp_m.get("role", ""), kp_m["attributes"], state.thread_summaries.get(tid, ""),
+                        api_key, state.sys3_model, forbidden_participants=sorted(pnorms),
+                        existing_labels=other_labels, thread_people_labels=thread_resolved_labels,
+                    ))
+                    if is_chat_participant(sys3_lbl, kp_m.get("role", ""), pnorms):
+                        sys3_lbl = kp_m["name"]
+                    sys3_key = normalize_label(sys3_lbl)
+                    if sys3_key and sys3_lbl != kp_m["name"] and (sys3_key == top_key or sys3_key not in known):
+                        kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [kp_m["name"]])
+                        kp_m["name"] = sys3_lbl
+                        if sys3_key != top_key:
+                            del known[top_key]
+                            known[sys3_key] = kp_m
+                            final_key = sys3_key
+                    elif norm_pname != normalize_label(kp_m["name"]):
+                        kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
+                elif norm_pname != normalize_label(kp_m["name"]):
                     kp_m["aliases"] = merge_unique_str_list(kp_m.get("aliases") or [], [pname])
+
                 ptxt_m = format_person_embed_text(kp_m["name"], kp_m.get("role", ""), kp_m["attributes"], kp_m.get("aliases", []))
                 kp_m["profile_vec"] = embed_texts_cached([ptxt_m], state.person_vec_cache, api_key, state.embed_model, embed_fn=embed_fn)[0]
                 merged_key = final_key
                 thread_resolved_labels.append(kp_m["name"])
-                resolved_records.append({**p, "name": kp_m["name"], "norm_key": final_key, "aliases": kp_m.get("aliases", []), "old_norm_key": top_key})
+                resolved_records.append({
+                    **p,
+                    "name": kp_m["name"],
+                    "norm_key": final_key,
+                    "aliases": kp_m.get("aliases", []),
+                    "old_norm_key": top_key,
+                    "_is_new": False,
+                    "_enriched": bool(has_new_alias or has_new_attrs),
+                })
 
                 if len(kp_m["attributes"]) > prev_attr_cnt or len(kp_m.get("quotes") or []) > prev_q_cnt:
                     existing_links = {normalize_label(x.get("name", "")) for x in (kp_m.get("possible_same_as") or [])}
@@ -277,9 +304,57 @@ def resolve_thread_people_online(
                 _record_suspected_links(new_kp, cand_scores, known, tid, exclude_key=canon_key)
             known[canon_key] = new_kp
             thread_resolved_labels.append(canon_name)
-            resolved_records.append({**p, "name": canon_name, "norm_key": canon_key, "aliases": init_aliases})
+            resolved_records.append({
+                **p,
+                "name": canon_name,
+                "norm_key": canon_key,
+                "aliases": init_aliases,
+                "_is_new": True,
+                "_enriched": False,
+            })
 
     return resolved_records
+
+
+def preembed_phase2a_extractions(
+    state: OnlineMergeState,
+    raw_extractions: Dict[str, Dict[str, Any]],
+    participant_norms: Set[str],
+    api_key: str,
+    embed_fn: Optional[Callable[..., List[List[float]]]] = None,
+    batch_size: int = 128,
+) -> int:
+    """Batch-embed all Phase 2A extracted mentions upfront to avoid per-thread embedding roundtrips."""
+    texts: List[str] = []
+    for res in raw_extractions.values():
+        if not isinstance(res, dict):
+            continue
+        items = res.get("mentioned_people") if isinstance(res.get("mentioned_people"), list) else (res.get("new_people") or [])
+        for p in items:
+            if not isinstance(p, dict):
+                continue
+            pname = clean_sender_possessive(str(p.get("name") or "").strip())
+            prole = str(p.get("role") or "").strip()
+            if not pname or is_chat_participant(pname, prole, participant_norms) or is_historical_or_fictional(pname, prole):
+                continue
+            raw_desc = p.get("descriptors") if "descriptors" in p else p.get("attributes")
+            pattrs = split_flat_descriptors(raw_desc)
+            ptxt = format_person_embed_text(pname, prole, pattrs)
+            if ptxt and ptxt not in state.person_vec_cache:
+                texts.append(ptxt)
+    unique_texts = list(dict.fromkeys(texts))
+    if not unique_texts:
+        return 0
+    step = max(1, int(batch_size))
+    for idx in range(0, len(unique_texts), step):
+        embed_texts_cached(
+            unique_texts[idx : idx + step],
+            state.person_vec_cache,
+            api_key,
+            state.embed_model,
+            embed_fn=embed_fn,
+        )
+    return len(unique_texts)
 
 
 def hydrate_known_people_vectors(

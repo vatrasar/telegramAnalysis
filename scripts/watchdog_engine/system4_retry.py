@@ -1,12 +1,9 @@
 """System 4 (minimal-reasoning Flash LLM) Retry #2 client for local Watchdog extraction repair."""
 
-import json
-import time
-import urllib.error
-import urllib.request
 from typing import Any, Dict
 
 from common.config import load_config
+from common.http_retry import post_json_with_retry
 
 from .clients import _unwrap_structured_json
 
@@ -60,17 +57,7 @@ def call_system4_retry(
         "response_format": {"type": "json_object"},
         "max_tokens": 2000,
     }
-    req_data = json.dumps(payload).encode("utf-8")
-    for attempt in range(max_retries):
-        req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-                return _unwrap_structured_json(resp_data["choices"][0]["message"]["content"])
-        except urllib.error.HTTPError as e:
-            err_msg = e.read().decode("utf-8", errors="ignore")
-            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                time.sleep(1.5 * (2 ** attempt))
-                continue
-            raise RuntimeError(f"System 4 Retry HTTP {e.code} Error: {err_msg}")
-    raise RuntimeError("System 4 Retry exhausted retries.")
+    resp_data = post_json_with_retry(
+        url, headers, payload, api_label="System 4 Retry", timeout=timeout, max_retries=max_retries, base_delay=1.5
+    )
+    return _unwrap_structured_json(resp_data["choices"][0]["message"]["content"])

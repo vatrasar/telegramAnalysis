@@ -1,14 +1,11 @@
-"""Process A: Chronological Extraction Watchdog for third-party people and attributes."""
+"""Process A: Parallel Phase-1/2A preflight + Chronological Stream A with System-4 Retry & online merge."""
 
-import json
-import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from query_engine.entities import ensure_entities_tables
-
-from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
+from .clients import call_decisions_api, call_extraction_schema
 from .escalations import queue_watchdog_escalation
 from .online_merge import clean_sender_possessive, order_thread_people_universally
 from .online_merge_runner import (
@@ -16,13 +13,24 @@ from .online_merge_runner import (
     finalize_online_merges,
     hydrate_known_people_vectors,
     load_online_merge_state,
+    preembed_phase2a_extractions,
     resolve_thread_people_online,
 )
-from .people_store import record_attr_evidence, upsert_extracted_person
+from .people_store import (
+    format_known_people_block,
+    load_initial_known_people,
+    record_attr_evidence,
+    upsert_extracted_person,
+)
+from .preflight_parallel import (
+    GATE_THRESHOLD,
+    load_chat_global_participant_norms,
+    run_phase1_async_gate,
+    run_phase2a_parallel_extract,
+)
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
-    load_json_list,
     load_thread_messages,
     load_thread_with_chain_context,
     log_progress,
@@ -38,15 +46,25 @@ from .verification import (
     verify_process_a_extraction,
 )
 
+# Backward-compatible aliases for tests importing these helpers from process_a_people
+_load_initial_known_people = load_initial_known_people
+_format_known_people_block = format_known_people_block
+
 PROCESS_A_SYSTEM_PROMPT = (
-    "Extract every unique third-party human individual mentioned in THREAD DIALOGUE (NOT the two chat participants).\n"
-    "Return ONE consolidated entry per person in `mentioned_people` with:\n"
-    "- `name`: primary name or relational label (e.g. 'Szymon\\'s mom', 'Baran', 'third sister', 'US guy')\n"
-    "- `role`: concise relationship/role to the speakers\n"
-    "- `descriptors`: semicolon-separated adjectives, titles, nationality, profession, age, location, or traits explicitly stated about them (empty string '' if none)\n"
-    "- `msg_id`: integer message ID from `[#ID | ...]` where they or the trait are mentioned (or 0 if unsure)\n"
-    "STRICT EXCLUSIONS: Do NOT extract the two chat participants, bare pronouns (he/she/her), celebrities, politicians, fictional characters, "
-    "medications, apps, companies, or one-off anonymous transactional bystanders (waiter, courier, uber driver).\n"
+    "Extract all third-party human individuals mentioned in this dialogue, along with their role, "
+    "semicolon-separated durable biographical/relational/behavioral traits (`descriptors`), and integer [#msg_id].\n"
+    "Rules:\n"
+    "1. STRICTLY EXCLUDE the chat participants themselves (message senders), bare pronouns, "
+    "historical/legendary/fictional figures, celebrities/politicians, medications, apps, companies, "
+    "one-off anonymous transactional bystanders (waiter, courier), and passive adjectives.\n"
+    "2. OWNER ANCHORING: For ANY relational/role-based person without a proper name "
+    "(ex, parent, sibling, friend, colleague, boss, doctor, suitor, etc.), ALWAYS attach the owner "
+    "from the message sender prefix or context (e.g. '<Sender>'s ex', '<Sender>'s mom', '<Sender>'s colleague'), "
+    "NEVER bare 'ex' or 'mom'.\n"
+    "3. ATTRIBUTES: Extract ONLY durable/meaningful facts actually stated. FORBID ephemeral messenger states "
+    "(typing, hasn't replied, made a status), meta-comments (mentioned by, talked with, detected correctly), "
+    "and NEVER turn hypotheticals/speculation ('could be', 'might') into stated facts.\n"
+    'If none are mentioned, return {"mentioned_people": []}.\n'
     "Respond strictly matching the JSON schema."
 )
 
@@ -59,11 +77,11 @@ PROCESS_A_SCHEMA: Dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Person name or relational label (e.g. Szymon's mom, Baran, third sister, US guy)"},
-                    "role": {"type": "string", "description": "Concise relationship/role (e.g. Szymon's mother, friend, sibling)"},
+                    "name": {"type": "string", "description": "Person name or owner-anchored relational label (e.g. <Sender>'s mom, Alex, third sister, US guy)"},
+                    "role": {"type": "string", "description": "Concise relationship/role (e.g. mother, friend, sibling, colleague)"},
                     "descriptors": {
                         "type": "string",
-                        "description": "Semicolon-separated adjectives, titles, nationality, profession, age, location, or traits explicitly stated about this person (or empty string if none)",
+                        "description": "Semicolon-separated durable adjectives, titles, nationality, profession, age, location, or traits explicitly stated about this person (or empty string if none)",
                     },
                     "msg_id": {"type": "integer", "description": "First integer message ID from [#ID] where this person or trait is mentioned (or 0 if unsure)"},
                 },
@@ -75,118 +93,6 @@ PROCESS_A_SCHEMA: Dict[str, Any] = {
     "required": ["mentioned_people"],
     "additionalProperties": False,
 }
-
-
-def _load_json_dict_list(raw: Any) -> List[Dict[str, Any]]:
-    if not raw:
-        return []
-    try:
-        data = json.loads(raw)
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict)]
-    except Exception:
-        pass
-    return []
-
-
-def _merge_possible_links(
-    existing: List[Dict[str, Any]],
-    additions: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    out = list(existing)
-    seen = {normalize_label(str(x.get("name") or "")) for x in out if x.get("name")}
-    for item in additions:
-        nk = normalize_label(str(item.get("name") or ""))
-        if nk and nk not in seen:
-            seen.add(nk)
-            out.append(item)
-    return out
-
-
-def _load_initial_known_people(conn: sqlite3.Connection, chat_id: str) -> Dict[str, Dict[str, Any]]:
-    """Seed chronological registry from existing chat_entities and watchdog_extracted_people."""
-    known: Dict[str, Dict[str, Any]] = {}
-    cur = conn.cursor()
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
-    if cur.fetchone()[0] > 0:
-        ensure_entities_tables(conn)
-        cur.execute("PRAGMA table_info(chat_entities);")
-        cols = {c[1] for c in cur.fetchall()}
-        labels_sel = "COALESCE(source_labels, '')" if "source_labels" in cols else "''"
-        desc_sel = "COALESCE(associated_descriptors, '')" if "associated_descriptors" in cols else "''"
-        conf_clause = " AND LOWER(COALESCE(confidence, '')) != 'rejected'" if "confidence" in cols else ""
-        cur.execute(
-            f"SELECT name_or_alias, verified_role, {desc_sel}, {labels_sel} "
-            f"FROM chat_entities WHERE chat_id = ?{conf_clause};",
-            (chat_id,),
-        )
-        for name, role, desc, labels in cur.fetchall():
-            nk = normalize_label(name)
-            if not nk:
-                continue
-            attrs = [x.strip() for x in str(labels or "").split(",") if x.strip()]
-            known[nk] = {
-                "name": name,
-                "role": role or "",
-                "attributes": attrs,
-                "desc": desc or "",
-                "aliases": [],
-                "seen_threads": [],
-                "first_thread_id": "",
-                "quotes": [],
-                "possible_same_as": [],
-            }
-
-    cur.execute(
-        "SELECT name_or_alias, norm_key, role, attributes_json, first_thread_id, "
-        "seen_threads_json, aliases_json, possible_same_as_json, quotes_json "
-        "FROM watchdog_extracted_people WHERE chat_id = ? AND status != 'filtered_noise';",
-        (chat_id,),
-    )
-    for name, nk, role, attrs_raw, first_tid, seen_raw, aliases_raw, links_raw, quotes_raw in cur.fetchall():
-        key = nk or normalize_label(name)
-        if not key:
-            continue
-        attrs = load_json_list(attrs_raw)
-        seen_tids = load_json_list(seen_raw)
-        aliases = load_json_list(aliases_raw)
-        links = _load_json_dict_list(links_raw)
-        quotes = load_json_list(quotes_raw)[:3]
-        if key in known:
-            known[key]["attributes"] = merge_unique_str_list(known[key]["attributes"], attrs)
-            known[key]["seen_threads"] = merge_unique_str_list(known[key]["seen_threads"], seen_tids)
-            known[key]["aliases"] = merge_unique_str_list(known[key]["aliases"], aliases)
-            known[key]["quotes"] = merge_unique_str_list(known[key]["quotes"], quotes)[:3]
-            known[key]["possible_same_as"] = _merge_possible_links(known[key]["possible_same_as"], links)
-            if not known[key]["first_thread_id"] and first_tid:
-                known[key]["first_thread_id"] = str(first_tid)
-            if not known[key]["role"] and role:
-                known[key]["role"] = role
-        else:
-            known[key] = {
-                "name": name,
-                "role": role or "",
-                "attributes": attrs,
-                "desc": "",
-                "aliases": aliases,
-                "seen_threads": seen_tids,
-                "first_thread_id": str(first_tid or ""),
-                "quotes": quotes,
-                "possible_same_as": links,
-            }
-    return known
-
-
-def _format_known_people_block(known: Dict[str, Dict[str, Any]], max_items: int = 200) -> str:
-    if not known:
-        return "(None yet)"
-    lines: List[str] = []
-    for item in list(known.values())[:max_items]:
-        attrs = ", ".join(item.get("attributes") or [])
-        role = item.get("role") or "unspecified"
-        extra = f"; attributes: {attrs}" if attrs else ""
-        lines.append(f"- {item['name']} (role: {role}{extra})")
-    return "\n".join(lines)
 
 
 def run_process_a_chronological(
@@ -205,8 +111,11 @@ def run_process_a_chronological(
     online_merge: Optional[bool] = None,
     embed_fn: Optional[Callable[..., List[List[float]]]] = None,
     sys3_fn: Optional[Callable[..., str]] = None,
+    concurrency: int = 10,
+    prefetched_gate: Optional[Dict[str, Dict[str, float]]] = None,
+    prefetched_extractions: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Run chronological Process A across 100% of threads with System-1 verification, System-4 Retry, & online merge."""
+    """Run parallel Phase-1/2A preflight + chronological Stream A with System-1 verification & online merge."""
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     use_sys4 = retry_fn is not None or extract_fn is None
@@ -218,30 +127,20 @@ def run_process_a_chronological(
     with lock:
         conn = connect_wal(db_path)
         ensure_watchdog_v2_tables(conn)
-        known = _load_initial_known_people(conn, chat_id)
+        known = load_initial_known_people(conn, chat_id)
         if use_online:
             om_state = load_online_merge_state(conn, chat_id)
             om_state.known_people = known
             hydrate_known_people_vectors(om_state, api_key, embed_fn=embed_fn)
         cur = conn.cursor()
-        extra_part_norms: Set[str] = set()
-        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chat_entities';")
-        if cur.fetchone()[0] > 0:
-            cur.execute("PRAGMA table_info(chat_entities);")
-            ce_cols = {c[1] for c in cur.fetchall()}
-            if "social_circle" in ce_cols:
-                for (pn,) in cur.execute(
-                    "SELECT name_or_alias FROM chat_entities WHERE chat_id = ? AND social_circle = 'participant';",
-                    (chat_id,),
-                ).fetchall():
-                    extra_part_norms |= extract_participant_norms(str(pn or ""))
         cur.execute(
-            "SELECT thread_id, anchor_message_id, participants FROM threads WHERE chat_id = ? "
+            "SELECT thread_id, anchor_message_id, start_date, participants FROM threads WHERE chat_id = ? "
             "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
             (chat_id,),
         )
         all_threads = cur.fetchall()
-        done_tids = set()
+        global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_threads)
+        done_tids: Set[str] = set()
         if not force:
             cur.execute(
                 "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_a_done = 1;",
@@ -249,28 +148,75 @@ def run_process_a_chronological(
             )
             done_tids = {r[0] for r in cur.fetchall()}
         thread_contexts: List[Dict[str, Any]] = []
-        for tid, anchor_id, participants in all_threads:
+        for tid, anchor_id, start_date, participants in all_threads:
             if tid in done_tids:
                 continue
             thread_contexts.append({
                 "thread_id": tid,
                 "anchor_id": anchor_id,
-                "participant_norms": extract_participant_norms(str(participants or "")) | extra_part_norms,
+                "start_date": str(start_date or ""),
+                "participant_norms": extract_participant_norms(str(participants or "")) | global_part_norms,
                 "context": load_thread_with_chain_context(conn, tid),
                 "messages": load_thread_messages(conn, chat_id, tid),
             })
         conn.close()
 
+    total_todo = len(thread_contexts)
+    gate_s = 0.0
+    extract_s = 0.0
+    if prefetched_gate is not None:
+        gate_map = prefetched_gate
+    else:
+        gate_map, gate_s = run_phase1_async_gate(
+            thread_contexts, api_key, triage_model, decider, concurrency=max(12, int(concurrency))
+        )
+
+    hit_contexts = [
+        it for it in thread_contexts if float((gate_map.get(it["thread_id"]) or {}).get("p_person", 0.0)) >= GATE_THRESHOLD
+    ]
+    if prefetched_extractions is not None:
+        raw_extractions = prefetched_extractions
+    else:
+        raw_extractions, extract_s = run_phase2a_parallel_extract(
+            hit_contexts,
+            api_key,
+            extraction_model,
+            extractor,
+            PROCESS_A_SYSTEM_PROMPT,
+            PROCESS_A_SCHEMA,
+            concurrency=max(1, int(concurrency)),
+        )
+
+    if use_online and om_state is not None and raw_extractions:
+        preembed_phase2a_extractions(om_state, raw_extractions, global_part_norms, api_key, embed_fn=embed_fn)
+
+    t_stream0 = time.perf_counter()
     scanned = 0
-    extracted_calls = 0
+    extracted_calls = len(hit_contexts) if prefetched_extractions is None else sum(
+        1 for it in hit_contexts if it["thread_id"] in raw_extractions
+    )
     new_people_count = 0
     attr_updates_count = 0
     retries_triggered = 0
     auto_pruned_count = 0
     escalations_queued = 0
     paused_for_escalation = False
-    total_todo = len(thread_contexts)
-    log_progress(f"[Watchdog A] Starting chronological scan: {total_todo} thread(s) to scan ({len(done_tids)} cached)...")
+    log_progress(
+        f"[Watchdog A] Starting chronological Stream A: {total_todo} thread(s) ({len(hit_contexts)} hits, {len(done_tids)} cached)..."
+    )
+
+    skipped_batch: List[str] = []
+
+    def _flush_skipped(conn_w: Any, ts_iso: str) -> None:
+        if not skipped_batch:
+            return
+        conn_w.executemany(
+            "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
+            "VALUES (?, ?, 1, 0, ?) "
+            "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, updated_at = excluded.updated_at;",
+            [(chat_id, stid, ts_iso) for stid in skipped_batch],
+        )
+        skipped_batch.clear()
 
     for idx, item in enumerate(thread_contexts, 1):
         if stop_event is not None and stop_event.is_set():
@@ -278,42 +224,43 @@ def run_process_a_chronological(
             break
         tid = item["thread_id"]
         tmsgs = item["messages"]
-        known_block = _format_known_people_block(known)
-        state = f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
-        questions = {
-            "has_new_person": {
-                "type": "noul",
-                "instructions": (
-                    "Does this dialogue mention any third-party human individual (acquaintance, relative, friend, "
-                    "romantic figure, boss, doctor, etc. — NOT the two chat participants, celebrities, or one-off "
-                    "service bystanders) who is NOT yet listed in KNOWN PEOPLE SO FAR?"
-                ),
-            },
-            "has_new_attribute_for_known": {
-                "type": "noul",
-                "instructions": (
-                    "Does this dialogue UNAMBIGUOUSLY assign a new descriptive adjective, title, nationality, "
-                    "profession, or location to a specific person already in KNOWN PEOPLE SO FAR?"
-                ),
-            },
-        }
-        answers = decider(state, questions, api_key, triage_model, title="Watchdog Process-A")
-        p_new = extract_noul_prob(answers.get("has_new_person"))
-        p_attr = extract_noul_prob(answers.get("has_new_attribute_for_known"))
-
+        gscores = gate_map.get(tid) or {}
+        p_new = float(gscores.get("p_person", 0.0))
+        p_attr = 0.0
         now_iso = datetime.now(timezone.utc).isoformat()
-        parsed_new: List[Dict[str, Any]] = []
-        parsed_upd: List[Dict[str, Any]] = []
-        escalated_this_thread = False
 
-        if p_new >= 0.50 or p_attr >= 0.65:
+        if p_new < GATE_THRESHOLD:
+            skipped_batch.append(tid)
+            scanned += 1
+            if idx % 25 == 0 or idx == total_todo:
+                with lock:
+                    wconn = connect_wal(db_path)
+                    _flush_skipped(wconn, now_iso)
+                    wconn.commit()
+                    wconn.close()
+                log_progress(
+                    f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
+                    f"extract_calls={extracted_calls} | known={len(known)}"
+                )
+            continue
+
+        res1 = raw_extractions.get(tid)
+        if res1 is None:
             extracted_calls += 1
             res1 = extractor(
                 item["context"], PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
             )
-            parsed_new, parsed_upd = parse_process_a_extraction(res1, known, item["participant_norms"])
+
+        known_block = format_known_people_block(known)
+        verify_state = f"THREAD DIALOGUE:\n{item['context']}" if use_online else f"KNOWN PEOPLE SO FAR:\n{known_block}\n\n{item['context']}"
+        parsed_new, parsed_upd = parse_process_a_extraction(
+            res1, known, item["participant_norms"], split_known=(not use_online)
+        )
+        escalated_this_thread = False
+
+        if parsed_new or parsed_upd or p_new >= 0.65:
             v1 = verify_process_a_extraction(
-                state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+                verify_state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
             )
             if v1["passed"]:
                 parsed_new = v1["kept_new"]
@@ -324,7 +271,12 @@ def run_process_a_chronological(
             else:
                 retries_triggered += 1
                 extracted_calls += 1
-                retry_ctx = build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
+                clean_hints = v1.get("retry_hints") or None
+                retry_ctx = (
+                    build_retry_state(item["context"], clean_hints=clean_hints)
+                    if (use_sys4 and clean_hints)
+                    else build_retry_state(item["context"], res1, [*v1["failures"], *v1["dropped"]])
+                )
                 if retry_fn is not None:
                     res2 = retry_fn(retry_ctx, api_key, sys4_model)
                 elif use_sys4:
@@ -333,9 +285,11 @@ def run_process_a_chronological(
                     res2 = extractor(
                         retry_ctx, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, "watchdog_process_a_people", api_key, extraction_model
                     )
-                parsed_new, parsed_upd = parse_process_a_extraction(res2, known, item["participant_norms"])
+                parsed_new, parsed_upd = parse_process_a_extraction(
+                    res2, known, item["participant_norms"], split_known=(not use_online)
+                )
                 v2 = verify_process_a_extraction(
-                    state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
+                    verify_state, p_new, p_attr, parsed_new, parsed_upd, set(known.keys()), api_key, triage_model, decider
                 )
                 if v2["passed"]:
                     parsed_new = v2["kept_new"]
@@ -349,12 +303,13 @@ def run_process_a_chronological(
                     fail_notes = [*v2["failures"], *v2["dropped"]]
                     with lock:
                         wconn = connect_wal(db_path)
+                        _flush_skipped(wconn, now_iso)
                         esc_id = queue_watchdog_escalation(
                             wconn,
                             chat_id,
                             "A",
                             tid,
-                            {"has_new_person": round(p_new, 4), "has_new_attribute_for_known": round(p_attr, 4)},
+                            {"has_person_or_attr": round(p_new, 4)},
                             known_block,
                             res1,
                             res2,
@@ -384,6 +339,7 @@ def run_process_a_chronological(
 
         with lock:
             wconn = connect_wal(db_path)
+            _flush_skipped(wconn, now_iso)
             for p in ordered_new:
                 pname = clean_sender_possessive(str(p.get("name") or "").strip())
                 prole = str(p.get("role") or "").strip()
@@ -413,9 +369,13 @@ def run_process_a_chronological(
                         wconn, chat_id, nk, attr, tid, amid, now_iso,
                         system1_prob=attr_probs.get(attr),
                     )
+                is_new_person = bool(p["_is_new"]) if "_is_new" in p else (nk not in known)
+                if is_new_person:
+                    new_people_count += 1
+                elif p.get("_enriched"):
+                    attr_updates_count += 1
                 if nk not in known:
                     known[nk] = {"name": pname, "role": prole, "attributes": pattrs, "desc": ""}
-                    new_people_count += 1
                 else:
                     known[nk]["attributes"] = merge_unique_str_list(known[nk]["attributes"], pattrs)
 
@@ -445,19 +405,26 @@ def run_process_a_chronological(
             wconn.commit()
             wconn.close()
         scanned += 1
-        if parsed_new or parsed_upd:
+        if ordered_new or parsed_upd:
             names_prev = ", ".join(
-                [*(str(p.get("name") or "") for p in parsed_new), *(str(u.get("target_name") or "") for u in parsed_upd)]
+                [*(str(p.get("name") or "") for p in ordered_new), *(str(u.get("target_name") or "") for u in parsed_upd)]
             )[:80]
             log_progress(
-                f"[Watchdog A {idx}/{total_todo}] {tid} | p_new={p_new:.2f} p_attr={p_attr:.2f} "
-                f"-> +{len(parsed_new)} people, +{len(parsed_upd)} attrs ({names_prev}) | known={len(known)}"
+                f"[Watchdog A {idx}/{total_todo}] {tid} | p_gate={p_new:.2f} "
+                f"-> +{len(ordered_new)} mentions, +{len(parsed_upd)} attrs ({names_prev}) | known={len(known)}"
             )
         elif idx % 25 == 0 or idx == total_todo:
             log_progress(
                 f"[Watchdog A {idx}/{total_todo}] scanned={scanned}/{total_todo} | "
                 f"extract_calls={extracted_calls} | known={len(known)}"
             )
+
+    if skipped_batch:
+        with lock:
+            wconn = connect_wal(db_path)
+            _flush_skipped(wconn, datetime.now(timezone.utc).isoformat())
+            wconn.commit()
+            wconn.close()
 
     if use_online and om_state is not None:
         with lock:
@@ -466,10 +433,12 @@ def run_process_a_chronological(
             wconn.commit()
             wconn.close()
 
+    stream_a_s = time.perf_counter() - t_stream0
     log_progress(
         f"[Watchdog A] {'Paused for escalation' if paused_for_escalation else 'Done'}: "
         f"scanned={scanned}, extract_calls={extracted_calls}, retries={retries_triggered}, "
-        f"escalations={escalations_queued}, new_people={new_people_count}, attr_updates={attr_updates_count}, known_total={len(known)}"
+        f"escalations={escalations_queued}, new_people={new_people_count}, attr_updates={attr_updates_count}, "
+        f"known_total={len(known)} | stream_a={stream_a_s:.2f}s"
     )
     return {
         "threads_scanned": scanned,
@@ -482,4 +451,7 @@ def run_process_a_chronological(
         "new_people_discovered": new_people_count,
         "attribute_updates": attr_updates_count,
         "known_people_total": len(known),
+        "phase1_gate_s": round(gate_s, 3),
+        "phase2a_extract_s": round(extract_s, 3),
+        "stream_a_s": round(stream_a_s, 3),
     }

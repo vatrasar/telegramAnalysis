@@ -2,12 +2,14 @@
 
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from .clients import call_decisions_api, call_extraction_schema, extract_noul_prob
 from .escalations import queue_watchdog_escalation
+from .preflight_parallel import GATE_THRESHOLD, load_chat_global_participant_norms
 from .schema import (
     connect_wal,
     ensure_watchdog_v2_tables,
@@ -99,29 +101,33 @@ def _scan_single_thread_b(
     extractor: Callable[..., Dict[str, Any]],
     pause_on_escalation: bool = False,
     stop_event: Optional[threading.Event] = None,
+    prefetched_prob: Optional[float] = None,
 ) -> Dict[str, Any]:
     if stop_event is not None and stop_event.is_set():
         return {"thread_id": tid, "skipped_due_to_stop": True, "called_extract": 0, "identifiers": []}
 
-    questions = {
-        "has_standalone_identifier": {
-            "type": "noul",
-            "instructions": (
-                "In this dialogue, is any third-party human referred to using a standalone descriptive label, "
-                "title, profession, nationality/demographic shorthand, or relational nickname as their identifier "
-                "(e.g. 'US guy', 'boss', 'szef', 'doctor', 'Indian guy', 'my ex') rather than solely by a unique proper name? "
-                "Ignore passive adjectives describing someone already identified by another phrase."
-            ),
+    if prefetched_prob is not None:
+        prob = float(prefetched_prob)
+    else:
+        questions = {
+            "has_standalone_identifier": {
+                "type": "noul",
+                "instructions": (
+                    "In this dialogue, is any third-party human referred to using a standalone descriptive label, "
+                    "title, profession, nationality/demographic shorthand, or relational nickname as their identifier "
+                    "(e.g. 'US guy', 'boss', 'szef', 'doctor', 'Indian guy', 'my ex') rather than solely by a unique proper name? "
+                    "Ignore passive adjectives describing someone already identified by another phrase."
+                ),
+            }
         }
-    }
-    answers = decider(context, questions, api_key, triage_model, title="Watchdog Process-B")
-    prob = extract_noul_prob(answers.get("has_standalone_identifier"))
+        answers = decider(context, questions, api_key, triage_model, title="Watchdog Process-B")
+        prob = extract_noul_prob(answers.get("has_standalone_identifier"))
     extracted: List[Dict[str, Any]] = []
     extract_calls = 0
     retries = 0
     dropped_items: List[str] = []
 
-    if prob >= 0.50:
+    if prob >= GATE_THRESHOLD:
         extract_calls += 1
         res1 = extractor(
             context, PROCESS_B_SYSTEM_PROMPT, PROCESS_B_SCHEMA, "watchdog_process_b_identifiers", api_key, extraction_model
@@ -178,14 +184,16 @@ def run_process_b_identifiers(
     triage_model: str,
     extraction_model: str,
     force: bool = False,
-    concurrency: int = 4,
+    concurrency: int = 6,
     pause_on_escalation: bool = False,
     stop_event: Optional[threading.Event] = None,
     db_lock: Optional[threading.Lock] = None,
     decisions_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     extract_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    prefetched_gate: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> Dict[str, Any]:
     """Run parallel Process B across 100% of threads with System-1 verification & escalation."""
+    t0 = time.perf_counter()
     decider = decisions_fn or call_decisions_api
     extractor = extract_fn or call_extraction_schema
     lock = db_lock or threading.Lock()
@@ -200,6 +208,7 @@ def run_process_b_identifiers(
             (chat_id,),
         )
         all_tids = cur.fetchall()
+        global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_tids)
         done_tids = set()
         if not force:
             cur.execute(
@@ -208,7 +217,12 @@ def run_process_b_identifiers(
             )
             done_tids = {r[0] for r in cur.fetchall()}
         work_items = [
-            (tid, load_thread_with_chain_context(conn, tid), load_thread_messages(conn, chat_id, tid), extract_participant_norms(str(parts or "")))
+            (
+                tid,
+                load_thread_with_chain_context(conn, tid),
+                load_thread_messages(conn, chat_id, tid),
+                extract_participant_norms(str(parts or "")) | global_part_norms,
+            )
             for tid, parts in all_tids
             if tid not in done_tids
         ]
@@ -242,6 +256,7 @@ def run_process_b_identifiers(
                 extractor,
                 pause_on_escalation,
                 stop_event,
+                (prefetched_gate[tid]["p_ident"] if prefetched_gate and tid in prefetched_gate else None),
             ): tid
             for tid, ctx, tmsgs, p_norms in work_items
         }
@@ -346,10 +361,11 @@ def run_process_b_identifiers(
                     f"extract_calls={extraction_calls} | unique_identifiers={len(unique_norms_seen)}"
                 )
 
+    elapsed_s = time.perf_counter() - t0
     log_progress(
         f"[Watchdog B] {'Paused for escalation' if paused_for_escalation else 'Done'}: "
         f"scanned={scanned}, extract_calls={extraction_calls}, retries={retries_triggered}, "
-        f"escalations={escalations_queued}, unique_identifiers={len(unique_norms_seen)}"
+        f"escalations={escalations_queued}, unique_identifiers={len(unique_norms_seen)} ({elapsed_s:.2f}s)"
     )
     return {
         "threads_scanned": scanned,
@@ -360,4 +376,5 @@ def run_process_b_identifiers(
         "escalations_queued": escalations_queued,
         "paused_for_escalation": paused_for_escalation,
         "identifiers_touched": len(unique_norms_seen),
+        "elapsed_s": round(elapsed_s, 3),
     }

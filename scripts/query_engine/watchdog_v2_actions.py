@@ -130,7 +130,7 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
             chat_id=resolved_chat_id,
             api_key=api_key,
             triage_model=triage_model,
-            concurrency=int(getattr(args, "concurrency", 4) or 4),
+            concurrency=int(getattr(args, "concurrency", 10) or 10),
         )
         if getattr(args, "json", False):
             print(json.dumps({"chat_id": resolved_chat_id, "staging": st}, indent=2, ensure_ascii=False))
@@ -146,7 +146,7 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
             db_path=args.db,
             chat_id=resolved_chat_id,
             force=bool(getattr(args, "force_full", False)),
-            concurrency=int(getattr(args, "concurrency", 4) or 4),
+            concurrency=int(getattr(args, "concurrency", 10) or 10),
             pause_on_escalation=bool(getattr(args, "pause_on_escalation", False)),
             defer_staging=bool(getattr(args, "defer_staging", False)),
         )
@@ -181,7 +181,7 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
             db_path=args.db,
             chat_id=resolved_chat_id,
             force=bool(getattr(args, "force_full", False)),
-            concurrency=int(getattr(args, "concurrency", 4) or 4),
+            concurrency=int(getattr(args, "concurrency", 10) or 10),
         )
         if getattr(args, "json", False):
             print(json.dumps(res, indent=2, ensure_ascii=False))
