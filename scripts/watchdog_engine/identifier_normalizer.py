@@ -33,7 +33,7 @@ def canonicalize_labels_batch(
     labels: List[str],
     api_key: str,
     model: str,
-    batch_size: int = 80,
+    batch_size: int = 40,
     normalize_fn: Optional[Callable[[List[str], str, str, str], Dict[str, str]]] = None,
 ) -> Dict[str, str]:
     """Map raw surface labels to canonical base forms in minimal batched LLM calls."""

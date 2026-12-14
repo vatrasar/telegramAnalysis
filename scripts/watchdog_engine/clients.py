@@ -212,13 +212,24 @@ def call_normalization_llm(
         "temperature": 0.0,
         "reasoning": {"enabled": get_normalization_reasoning()},
         "response_format": {"type": "json_object"},
-        "max_tokens": 1200,
+        "max_tokens": 4096,
     }
-    resp_data = post_json_with_retry(
-        url, headers, payload, api_label="OpenRouter Normalization API", timeout=timeout, max_retries=max_retries
-    )
-    content = resp_data["choices"][0]["message"]["content"]
-    parsed = _unwrap_structured_json(content)
+    from .schema import log_progress
+
+    parsed: Dict[str, Any] = {}
+    for parse_try in range(2):
+        resp_data = post_json_with_retry(
+            url, headers, payload, api_label="OpenRouter Normalization API", timeout=timeout, max_retries=max_retries
+        )
+        content = resp_data["choices"][0]["message"]["content"]
+        try:
+            parsed = _unwrap_structured_json(content)
+            break
+        except json.JSONDecodeError as exc:
+            log_progress(
+                f"[Watchdog Norm] Malformed/truncated JSON from {model} on {len(labels)} labels (try {parse_try + 1}/2): {exc}"
+            )
+            parsed = {}
     raw_map = parsed.get("canonical_map") if isinstance(parsed.get("canonical_map"), dict) else parsed
     out: Dict[str, str] = {}
     if isinstance(raw_map, dict):
