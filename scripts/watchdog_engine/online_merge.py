@@ -16,10 +16,10 @@ from .schema import normalize_label
 from .transitive_links import MERGE_SAFEGUARD_GRAY, TRANSITIVE_MIN_PROB, propagate_transitive_links
 
 MERGE_SAFEGUARD_ACCEPT = 0.85
-MERGE_MIN_EVIDENCE_FLOOR = 0.20
-MERGE_HIGH_PLAUSIBLE_FLOOR = 0.12
+MERGE_MIN_EVIDENCE_FLOOR = 0.45
+MERGE_HIGH_PLAUSIBLE_FLOOR = 0.35
 MAX_CAND_SUMMARIES = 3
-MAX_CAND_CONTEXT_CHARS = 1200
+MAX_CAND_CONTEXT_CHARS = 1400
 
 _STOPWORDS: Set[str] = {
     "with", "from", "that", "this", "have", "been", "were", "they", "their", "about", "into", "very", "just",
@@ -332,8 +332,9 @@ def build_bounded_candidate_dossier(
     thread_summaries: Dict[str, str],
     thread_meta: Optional[Dict[str, Tuple[int, str]]] = None,
 ) -> str:
-    """Build strictly bounded context packet (<=1200 chars): quotes + max 3 vector-selected summaries + temporal span."""
-    k_attrs = list(kp.get("attributes") or [a["text"] for a in (kp.get("attributes_map") or {}).values()])[:6]
+    """Build strictly bounded context packet (<=1400 chars): earliest+latest traits, quotes, summaries, temporal span."""
+    all_attrs = list(kp.get("attributes") or [a["text"] for a in (kp.get("attributes_map") or {}).values()])
+    k_attrs = all_attrs if len(all_attrs) <= 12 else (all_attrs[:6] + all_attrs[-6:])
     aliases = kp.get("aliases", [])
     quotes = kp.get("quotes", [])[:2]
     seen = kp.get("seen_threads") or []
