@@ -3,18 +3,46 @@
 import heapq
 from typing import Any, Dict, List, Tuple
 
+from vector_engine import dot_product
+
 from .schema import normalize_label
 
-MERGE_SAFEGUARD_GRAY = 0.65
-TRANSITIVE_MIN_PROB = 0.70
+MERGE_SAFEGUARD_GRAY = 0.72
+TRANSITIVE_MIN_PROB = 0.80
+MAX_TRANSITIVE_HOPS = 2
+HUB_DEGREE_GUARD = 4
+MIN_BRIDGE_PROFILE_SIM = 0.55
+
+
+def _allows_transitive_bridge(
+    u: str,
+    cur: str,
+    nxt: str,
+    known_people: Dict[str, Dict[str, Any]],
+    direct_edges: Dict[str, Dict[str, Dict[str, Any]]],
+    min_bridge_sim: float,
+) -> bool:
+    """Block 2-hop bridging through busy/generic hubs when endpoints have dissimilar profile vectors."""
+    if cur == u:
+        return True
+    u_vec = known_people.get(u, {}).get("profile_vec")
+    n_vec = known_people.get(nxt, {}).get("profile_vec")
+    if not u_vec or not n_vec:
+        return True
+    sim = dot_product(u_vec, n_vec)
+    if len(direct_edges.get(cur) or {}) >= HUB_DEGREE_GUARD:
+        return sim >= min_bridge_sim
+    return sim >= (min_bridge_sim - 0.12)
 
 
 def propagate_transitive_links(
     known_people: Dict[str, Dict[str, Any]],
     min_path_prob: float = MERGE_SAFEGUARD_GRAY,
     min_transitive_prob: float = TRANSITIVE_MIN_PROB,
+    max_hops: int = MAX_TRANSITIVE_HOPS,
+    min_bridge_sim: float = MIN_BRIDGE_PROFILE_SIM,
 ) -> int:
-    """Resolve aliases and propagate transitive possible_same_as links using max-product path confidence."""
+    """Resolve aliases and propagate bounded-hop, non-contradictory transitive possible_same_as links."""
     alias_to_key: Dict[str, str] = {}
     for k, kp in known_people.items():
         alias_to_key[k] = k
@@ -50,22 +78,27 @@ def propagate_transitive_links(
                     }
 
     added_transitive = 0
+    hop_limit = max(1, int(max_hops))
     for u in known_people:
         best: Dict[str, Tuple[float, str]] = {u: (1.0, "")}
-        heap: List[Tuple[float, str]] = [(-1.0, u)]
+        heap: List[Tuple[float, int, str]] = [(-1.0, 0, u)]
         while heap:
-            neg_p, cur = heapq.heappop(heap)
+            neg_p, hops, cur = heapq.heappop(heap)
             cur_p = -neg_p
             if cur_p < best.get(cur, (0.0, ""))[0] - 1e-12:
                 continue
+            if hops >= hop_limit:
+                continue
             for nxt, edge in direct_edges[cur].items():
                 if edge["safeguard_prob"] < min_transitive_prob:
+                    continue
+                if not _allows_transitive_bridge(u, cur, nxt, known_people, direct_edges, min_bridge_sim):
                     continue
                 nxt_p = cur_p * edge["safeguard_prob"]
                 if nxt_p >= min_transitive_prob and nxt_p > best.get(nxt, (0.0, ""))[0] + 1e-12:
                     via = known_people[cur]["name"] if cur != u else ""
                     best[nxt] = (nxt_p, via)
-                    heapq.heappush(heap, (-nxt_p, nxt))
+                    heapq.heappush(heap, (-nxt_p, hops + 1, nxt))
 
         final_links: List[Dict[str, Any]] = list(direct_edges[u].values())
         for v, (path_p, via) in best.items():

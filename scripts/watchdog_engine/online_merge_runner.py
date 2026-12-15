@@ -129,7 +129,7 @@ def load_online_merge_state(
 def _passes_link_floor(s_prob: float, p_prob: float) -> bool:
     return (
         s_prob >= MERGE_SAFEGUARD_GRAY
-        or (p_prob >= MERGE_SAFEGUARD_GRAY and s_prob >= MERGE_MIN_EVIDENCE_FLOOR)
+        or (p_prob >= 0.70 and s_prob >= MERGE_MIN_EVIDENCE_FLOOR)
         or (p_prob >= 0.90 and s_prob >= MERGE_HIGH_PLAUSIBLE_FLOOR)
     )
 
