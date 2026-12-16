@@ -99,12 +99,33 @@ def _upsert_direct_link(kp: Dict[str, Any], target_name: str, prob: float, tid: 
             if prob > float(lnk.get("safeguard_prob") or 0.0):
                 lnk["safeguard_prob"] = round(prob, 4)
             return
-    links.append({
-        "name": target_name,
-        "safeguard_prob": round(prob, 4),
-        "choice_prob": round(prob, 4),
-        "thread_id": tid,
-    })
+    links.append({"name": target_name, "safeguard_prob": round(prob, 4), "choice_prob": round(prob, 4), "thread_id": tid})
+
+
+def _can_evaluate_pair(kp_a: Dict[str, Any], kp_b: Dict[str, Any]) -> bool:
+    """Allow non-co-occurring pairs, or co-occurring pairs sharing a label/alias or >=0.80 direct link."""
+    if not is_hard_cooccurring(kp_a, kp_b):
+        return True
+    la = {normalize_label(kp_a.get("name", "")), *(normalize_label(a) for a in (kp_a.get("aliases") or []))} - {""}
+    lb = {normalize_label(kp_b.get("name", "")), *(normalize_label(a) for a in (kp_b.get("aliases") or []))} - {""}
+    if la & lb:
+        return True
+    return any(
+        not lnk.get("transitive") and float(lnk.get("safeguard_prob") or 0.0) >= 0.80
+        and normalize_label(str(lnk.get("name") or "")) in tgt
+        for src, tgt in ((kp_a, lb), (kp_b, la)) for lnk in (src.get("possible_same_as") or [])
+    )
+
+
+def _build_alias_map(known: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for k, kp in known.items():
+        out[k] = k
+        for lbl in [kp.get("name", ""), *(kp.get("aliases") or [])]:
+            nl = normalize_label(lbl)
+            if nl and nl not in out:
+                out[nl] = k
+    return out
 
 
 def collect_consolidation_pairs(
@@ -113,16 +134,7 @@ def collect_consolidation_pairs(
 ) -> List[Tuple[str, str]]:
     """Collect unique non-co-occurring pairs from existing possible_same_as links and _recheck_needed entities."""
     known = state.known_people
-    alias_to_key: Dict[str, str] = {}
-    for k, kp in known.items():
-        alias_to_key[k] = k
-        nk = normalize_label(kp.get("name", ""))
-        if nk:
-            alias_to_key[nk] = k
-        for al in kp.get("aliases") or []:
-            na = normalize_label(al)
-            if na and na not in alias_to_key:
-                alias_to_key[na] = k
+    alias_to_key = _build_alias_map(known)
 
     pairs: Set[Tuple[str, str]] = set()
 
@@ -131,7 +143,7 @@ def collect_consolidation_pairs(
             if lnk.get("transitive"):
                 continue
             v = alias_to_key.get(normalize_label(str(lnk.get("name") or "")), "")
-            if v and v != u and v in known and not is_hard_cooccurring(known[u], known[v]):
+            if v and v != u and v in known and _can_evaluate_pair(known[u], known[v]):
                 pairs.add((u, v) if u < v else (v, u))
 
     for nk, kp in sorted(known.items()):
@@ -149,7 +161,7 @@ def collect_consolidation_pairs(
             prenormalized=bool(getattr(state, "prenormalized", False)),
         )
         for cand_k, _, _ in sl:
-            if cand_k != nk and cand_k in known and not is_hard_cooccurring(known[nk], known[cand_k]):
+            if cand_k != nk and cand_k in known and _can_evaluate_pair(known[nk], known[cand_k]):
                 pairs.add((nk, cand_k) if nk < cand_k else (cand_k, nk))
 
     # Also pair non-co-occurring entities that share an exact name/alias key or high profile-vector similarity
@@ -164,12 +176,11 @@ def collect_consolidation_pairs(
         vec_hits: List[Tuple[float, str]] = []
         for j in range(i + 1, len(keys_list)):
             v = keys_list[j]
-            if is_hard_cooccurring(known[u], known[v]):
-                continue
-            v_labels = {normalize_label(known[v].get("name", "")), *(normalize_label(a) for a in (known[v].get("aliases") or []))}
-            v_labels.discard("")
+            v_labels = {normalize_label(known[v].get("name", "")), *(normalize_label(a) for a in (known[v].get("aliases") or []))} - {""}
             if u_labels & v_labels:
                 pairs.add((u, v))
+                continue
+            if not _can_evaluate_pair(known[u], known[v]):
                 continue
             v_vec = known[v].get("profile_vec")
             if u_vec and v_vec:
@@ -284,7 +295,7 @@ def run_post_stream_consolidation(
         if ra == rb or ra not in known or rb not in known:
             return
         ck_ab = (ra, rb) if ra < rb else (rb, ra)
-        if ck_ab in cannot_link or is_hard_cooccurring(known[ra], known[rb]):
+        if ck_ab in cannot_link or not _can_evaluate_pair(known[ra], known[rb]):
             return
         if _is_contested_pair(ra, rb, same_p=same_p):
             comb = round(max(same_p, (same_p + overlap_p) / 2.0), 4)
@@ -293,7 +304,7 @@ def run_post_stream_consolidation(
             _upsert_direct_link(known[rb], known[ra]["name"], comb, tid_ref)
             log_progress(f"  [Consolidate Contested->Link] {ra} <-> {rb} (held separate due to incompatible match)")
             return
-        kept = merge_recheck_pair(known, ra, rb, merges_out)
+        kept = merge_recheck_pair(known, ra, rb, merges_out, allow_cooccurring=True)
         if kept:
             other = rb if kept == ra else ra
             redirect[other] = kept
@@ -313,7 +324,7 @@ def run_post_stream_consolidation(
                 pruned_calls += 1
                 continue
             ck = (ru, rv) if ru < rv else (rv, ru)
-            if ck in cannot_link or ck in evaluated_pairs or is_hard_cooccurring(known[ru], known[rv]):
+            if ck in cannot_link or ck in evaluated_pairs or not _can_evaluate_pair(known[ru], known[rv]):
                 pruned_calls += 1
                 continue
             if ck in seen_ck:
@@ -438,16 +449,7 @@ def veto_transitive_contradictions(
     """Audit newly propagated transitive links with Weak System 1 (has_contradiction) and veto contradictions."""
     if not api_key or not fast_model:
         return 0
-    alias_to_key: Dict[str, str] = {}
-    for k, kp in known_people.items():
-        alias_to_key[k] = k
-        nk = normalize_label(kp.get("name", ""))
-        if nk:
-            alias_to_key[nk] = k
-        for al in kp.get("aliases") or []:
-            na = normalize_label(al)
-            if na and na not in alias_to_key:
-                alias_to_key[na] = k
+    alias_to_key = _build_alias_map(known_people)
 
     trans_pairs: Set[Tuple[str, str]] = set()
     for u, kp in known_people.items():
