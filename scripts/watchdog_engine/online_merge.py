@@ -166,10 +166,11 @@ def _get_person_bag(kp: Dict[str, Any]) -> Set[str]:
     if k_attrs is None:
         k_attrs = [a["text"] for a in (kp.get("attributes_map") or {}).values()]
     k_aliases = kp.get("aliases") or []
-    sig = (int(kp.get("_ver") or 0), kp.get("name", ""), len(k_attrs), len(k_aliases))
+    desc = str(kp.get("desc") or "").strip()
+    sig = (int(kp.get("_ver") or 0), kp.get("name", ""), len(k_attrs), len(k_aliases), len(desc))
     if kp.get("_bag_sig") == sig and isinstance(kp.get("_bag"), set):
         return kp["_bag"]
-    bag = token_bag(" ".join([kp["name"], kp.get("role", ""), *k_attrs, *k_aliases]))
+    bag = token_bag(" ".join([kp["name"], kp.get("role", ""), desc, *k_attrs, *k_aliases]))
     kp["_bag_sig"] = sig
     kp["_bag"] = bag
     return bag
@@ -334,6 +335,9 @@ def build_bounded_candidate_dossier(
 ) -> str:
     """Build strictly bounded context packet (<=1400 chars): earliest+latest traits, quotes, summaries, temporal span."""
     all_attrs = list(kp.get("attributes") or [a["text"] for a in (kp.get("attributes_map") or {}).values()])
+    desc = str(kp.get("desc") or "").strip()
+    if desc and desc not in all_attrs:
+        all_attrs = [desc, *all_attrs]
     k_attrs = all_attrs if len(all_attrs) <= 12 else (all_attrs[:6] + all_attrs[-6:])
     aliases = kp.get("aliases", [])
     quotes = kp.get("quotes", [])[:2]

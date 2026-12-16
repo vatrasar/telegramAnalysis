@@ -5,6 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .online_merge import (
+    MERGE_SAFEGUARD_ACCEPT,
     clean_sender_possessive,
     embed_texts_cached,
     evaluate_merge_candidates_multi_noul,
@@ -15,6 +16,7 @@ from .online_merge import (
     order_thread_people_universally,
     select_top_similar_labels,
 )
+from .people_store import apply_recheck_results
 from .schema import log_progress, merge_unique_str_list, normalize_label
 from .verification import is_chat_participant
 
@@ -37,6 +39,7 @@ def snapshot_shortlist_immutable(
         kp_copy = {
             "name": kp.get("name", ""),
             "role": kp.get("role", ""),
+            "desc": kp.get("desc", ""),
             "aliases": list(kp.get("aliases") or []),
             "attributes": list(kp.get("attributes") or []),
             "quotes": list(kp.get("quotes") or []),
@@ -430,14 +433,10 @@ def run_post_stream_recheck_parallel(
         for nk, tid, args in work:
             scored_map[nk] = (tid, evaluate_merge_candidates_multi_noul(*args))
 
-    # Apply links in deterministic sorted key order
-    for nk in sorted(scored_map.keys()):
-        tid, scores = scored_map[nk]
-        if record_links_fn is not None and nk in known:
-            record_links_fn(known[nk], scores, known, tid, exclude_key=nk)
+    merged_cnt = apply_recheck_results(state, scored_map, record_links_fn, MERGE_SAFEGUARD_ACCEPT)
 
     log_progress(
-        f"[Watchdog A] Post-stream parallel re-check: {len(work)} entity(ies) in {time.perf_counter() - t0:.2f}s (c={workers})"
+        f"[Watchdog A] Post-stream parallel re-check: {len(work)} entity(ies), merged={merged_cnt} in {time.perf_counter() - t0:.2f}s (c={workers})"
     )
     return len(work)
 
@@ -452,10 +451,14 @@ def hydrate_known_people_vectors(
     for kp in state.known_people.values():
         if kp.get("profile_vec"):
             continue
+        attrs_list = [str(a).strip() for a in (kp.get("attributes") or []) if str(a).strip()]
+        desc_txt = str(kp.get("desc") or "").strip()
+        if desc_txt and desc_txt not in attrs_list:
+            attrs_list = [desc_txt, *attrs_list]
         ptxt = format_person_embed_text(
             str(kp.get("name") or ""),
             str(kp.get("role") or ""),
-            [str(a).strip() for a in (kp.get("attributes") or []) if str(a).strip()],
+            attrs_list,
             [str(a).strip() for a in (kp.get("aliases") or []) if str(a).strip()],
         )
         if ptxt:
