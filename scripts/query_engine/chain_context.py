@@ -63,9 +63,10 @@ def get_chain_context(conn: sqlite3.Connection, thread_id: str) -> Dict[str, Any
 
     summary_short: Optional[str] = None
     summary_map: Optional[str] = None
-    if is_multi:
-        cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_chain_summaries';")
-        if cur.fetchone()[0] > 0:
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_chain_summaries';")
+    has_chain_tbl = cur.fetchone()[0] > 0
+    if has_chain_tbl:
+        if is_multi:
             cur.execute(
                 "SELECT summary_short, summary_map FROM thread_chain_summaries WHERE root_thread_id = ?;",
                 (root_tid,),
@@ -74,6 +75,33 @@ def get_chain_context(conn: sqlite3.Connection, thread_id: str) -> Dict[str, Any
             if srow:
                 summary_short = srow[0] or None
                 summary_map = srow[1] or None
+        if summary_short is None and summary_map is None:
+            # Pruned/partial test DBs may drop root or sibling parts from `threads`;
+            # recover full chain metadata from `thread_chain_summaries` if present.
+            cur.execute("PRAGMA table_info(thread_chain_summaries);")
+            cs_cols = {c[1] for c in cur.fetchall()}
+            if {"root_thread_id", "part_count", "part_ids_json", "summary_short", "summary_map"}.issubset(cs_cols):
+                cur.execute(
+                    "SELECT root_thread_id, part_count, part_ids_json, summary_short, summary_map "
+                    "FROM thread_chain_summaries "
+                    "WHERE root_thread_id = ? OR part_ids_json LIKE ? LIMIT 1;",
+                    (thread_id, f'%"{thread_id}"%'),
+                )
+                crow = cur.fetchone()
+                if crow:
+                    import json
+                    try:
+                        loaded_ids = json.loads(crow[2] or "[]")
+                    except Exception:
+                        loaded_ids = []
+                    if isinstance(loaded_ids, list) and thread_id in loaded_ids and len(loaded_ids) > 1:
+                        root_tid = str(crow[0] or root_tid)
+                        part_ids = [str(x) for x in loaded_ids]
+                        part_count = int(crow[1] or len(part_ids))
+                        is_multi = part_count > 1
+                        part_index = part_ids.index(thread_id) + 1
+                        summary_short = crow[3] or None
+                        summary_map = crow[4] or None
 
     return {
         "root_thread_id": root_tid,

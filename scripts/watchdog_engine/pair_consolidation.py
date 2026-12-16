@@ -61,7 +61,7 @@ def evaluate_pair_atomic_noul(
             "type": "noul",
             "instructions": (
                 "Is there ANY concrete biographical or relational contradiction between ENTITY_A and ENTITY_B "
-                "(e.g. different real name, different city/country/nationality, profession, marital status, "
+                "(e.g. two incompatible proper names, different city/country/nationality, profession, marital status, "
                 "different participant's circle, or explicitly contrasted as two distinct people)?"
             ),
         },
@@ -192,7 +192,7 @@ def run_post_stream_consolidation(
     global_pnorms: Optional[Set[str]] = None,
     accept_threshold: float = PAIR_MERGE_SAME_ACCEPT,
 ) -> int:
-    """Run parallel 1-on-1 atomic audits on candidate pairs: veto contradictions, merge matches, update links."""
+    """Run wave-based 1-on-1 atomic audits with Union-Find + cannot-link pruning."""
     pairs = collect_consolidation_pairs(state, global_pnorms or set())
     if not pairs:
         return 0
@@ -211,31 +211,37 @@ def run_post_stream_consolidation(
             "first_thread_id": kp.get("first_thread_id", ""),
         }
 
-    work = [(u, v, _snapshot(known[u]), _snapshot(known[v])) for u, v in pairs]
-    results: Dict[Tuple[str, str], Tuple[float, float, float]] = {}
-    workers = min(max(1, int(concurrency)), len(work))
-    if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {
-                pool.submit(
-                    evaluate_pair_atomic_noul,
-                    ka, kb, state.thread_vecs, state.thread_summaries, state.thread_meta,
-                    api_key, triage_model, decider_fn,
-                ): (u, v)
-                for u, v, ka, kb in work
-            }
-            for fut in as_completed(futs):
-                results[futs[fut]] = fut.result()
-    else:
-        for u, v, ka, kb in work:
-            results[(u, v)] = evaluate_pair_atomic_noul(
-                ka, kb, state.thread_vecs, state.thread_summaries, state.thread_meta,
-                api_key, triage_model, decider_fn,
-            )
+    from vector_engine import dot_product
 
+    prenorm = bool(getattr(state, "prenormalized", False))
+    label_cache: Dict[str, Set[str]] = {
+        k: ({normalize_label(kp.get("name", "")), *(normalize_label(a) for a in (kp.get("aliases") or []))} - {""})
+        for k, kp in known.items()
+    }
+
+    def _pair_priority(pair: Tuple[str, str]) -> float:
+        u, v = pair
+        if u not in known or v not in known:
+            return 0.0
+        sc = 0.0
+        if label_cache.get(u, set()) & label_cache.get(v, set()):
+            sc += 2.0
+        va, vb = known[u].get("profile_vec"), known[v].get("profile_vec")
+        if va and vb:
+            sc += dot_product(va, vb, prenormalized=prenorm)
+        return sc
+
+    remaining: List[Tuple[str, str]] = sorted(pairs, key=_pair_priority, reverse=True)
     redirect: Dict[str, str] = {}
     merges_out: List[Tuple[str, str, str]] = []
+    cannot_link: Set[Tuple[str, str]] = set()
+    evaluated_pairs: Set[Tuple[str, str]] = set()
+    positive_matches: Dict[str, Set[str]] = {}
+    deferred_merges: List[Tuple[str, str, float, float, float]] = []
     vetoes = 0
+    evaluated_calls = 0
+    pruned_calls = 0
+    workers = max(1, int(concurrency))
 
     def _resolve(k: str) -> str:
         cur = redirect.get(k, k)
@@ -243,41 +249,241 @@ def run_post_stream_consolidation(
             cur = redirect[cur]
         return cur
 
-    for u, v in pairs:
-        same_p, contra_p, overlap_p = results[(u, v)]
-        ru, rv = _resolve(u), _resolve(v)
-        if ru == rv or ru not in known or rv not in known:
-            continue
-        if ru != u or rv != v:
-            # Never blindly chain-merge two already-merged clusters using a stale intermediate pair score
-            direct_pair = (ru, rv) if ru < rv else (rv, ru)
-            d_scores = results.get(direct_pair)
-            if not d_scores:
-                continue
-            same_p, contra_p, overlap_p = d_scores
-        if contra_p >= CONTRA_VETO_FLOOR:
-            _remove_direct_link(known[ru], normalize_label(known[rv]["name"]))
-            _remove_direct_link(known[rv], normalize_label(known[ru]["name"]))
-            vetoes += 1
-            continue
-        if same_p >= accept_threshold or (same_p >= PAIR_MERGE_COMBO_SAME and overlap_p >= PAIR_MERGE_COMBO_OVERLAP):
-            kept = merge_recheck_pair(known, ru, rv, merges_out)
-            if kept:
-                redirect[rv if kept == ru else ru] = kept
-                log_progress(f"  [Consolidate Merge] {ru} + {rv} (same={same_p:.2f}, contra={contra_p:.2f}, ov={overlap_p:.2f})")
-            continue
-        if same_p >= PAIR_LINK_SAME_FLOOR and overlap_p >= PAIR_LINK_OVERLAP_FLOOR:
+    def _remap_pair_set(pset: Set[Tuple[str, str]], old_k: str, kept_k: str) -> Set[Tuple[str, str]]:
+        out: Set[Tuple[str, str]] = set()
+        for a, b in pset:
+            na = kept_k if a == old_k else a
+            nb = kept_k if b == old_k else b
+            if na != nb:
+                out.add((na, nb) if na < nb else (nb, na))
+        return out
+
+    def _is_contested_pair(a: str, b: str) -> bool:
+        """True if a or b has another positive match w that is incompatible with the other side."""
+        for w in positive_matches.get(a, set()):
+            rw = _resolve(w)
+            if rw not in (a, b) and rw in known:
+                ck_wb = (rw, b) if rw < b else (b, rw)
+                if ck_wb in cannot_link or is_hard_cooccurring(known[rw], known[b]):
+                    return True
+        for w in positive_matches.get(b, set()):
+            rw = _resolve(w)
+            if rw not in (a, b) and rw in known:
+                ck_wa = (rw, a) if rw < a else (a, rw)
+                if ck_wa in cannot_link or is_hard_cooccurring(known[rw], known[a]):
+                    return True
+        return False
+
+    def _apply_merge_or_link(a: str, b: str, same_p: float, contra_p: float, overlap_p: float) -> None:
+        nonlocal cannot_link, evaluated_pairs
+        ra, rb = _resolve(a), _resolve(b)
+        if ra == rb or ra not in known or rb not in known:
+            return
+        ck_ab = (ra, rb) if ra < rb else (rb, ra)
+        if ck_ab in cannot_link or is_hard_cooccurring(known[ra], known[rb]):
+            return
+        if _is_contested_pair(ra, rb):
             comb = round(max(same_p, (same_p + overlap_p) / 2.0), 4)
-            tid_ref = (known[ru].get("seen_threads") or [""])[-1]
-            _upsert_direct_link(known[ru], known[rv]["name"], comb, tid_ref)
-            _upsert_direct_link(known[rv], known[ru]["name"], comb, tid_ref)
+            tid_ref = (known[ra].get("seen_threads") or [""])[-1]
+            _upsert_direct_link(known[ra], known[rb]["name"], comb, tid_ref)
+            _upsert_direct_link(known[rb], known[ra]["name"], comb, tid_ref)
+            log_progress(f"  [Consolidate Contested->Link] {ra} <-> {rb} (held separate due to incompatible match)")
+            return
+        kept = merge_recheck_pair(known, ra, rb, merges_out)
+        if kept:
+            other = rb if kept == ra else ra
+            redirect[other] = kept
+            cannot_link = _remap_pair_set(cannot_link, other, kept)
+            evaluated_pairs = _remap_pair_set(evaluated_pairs, other, kept)
+            pos_other = positive_matches.pop(other, set())
+            positive_matches.setdefault(kept, set()).update(pos_other)
+            log_progress(f"  [Consolidate Merge] {ra} + {rb} (same={same_p:.2f}, contra={contra_p:.2f}, ov={overlap_p:.2f})")
+
+    while remaining:
+        active_edges: List[Tuple[str, str, Tuple[str, str]]] = []
+        seen_ck: Set[Tuple[str, str]] = set()
+        for u, v in remaining:
+            ru, rv = _resolve(u), _resolve(v)
+            if ru == rv or ru not in known or rv not in known:
+                pruned_calls += 1
+                continue
+            ck = (ru, rv) if ru < rv else (rv, ru)
+            if ck in cannot_link or ck in evaluated_pairs or is_hard_cooccurring(known[ru], known[rv]):
+                pruned_calls += 1
+                continue
+            if ck in seen_ck:
+                pruned_calls += 1
+                continue
+            seen_ck.add(ck)
+            active_edges.append((ru, rv, ck))
+
+        if not active_edges:
+            break
+
+        # Pick vertex-disjoint edges first (safe parallel merges), then fill up to concurrency
+        wave: List[Tuple[str, str, Tuple[str, str]]] = []
+        wave_nodes: Set[str] = set()
+        leftover: List[Tuple[str, str, Tuple[str, str]]] = []
+        for edge in active_edges:
+            ru, rv, ck = edge
+            if len(wave) < workers and ru not in wave_nodes and rv not in wave_nodes:
+                wave.append(edge)
+                wave_nodes.add(ru)
+                wave_nodes.add(rv)
+            else:
+                leftover.append(edge)
+        for edge in leftover:
+            if len(wave) >= workers:
+                break
+            wave.append(edge)
+
+        wave_ck = {ck for _, _, ck in wave}
+        remaining = [
+            (u, v) for (u, v) in remaining
+            if ((_resolve(u), _resolve(v)) if _resolve(u) < _resolve(v) else (_resolve(v), _resolve(u))) not in wave_ck
+        ]
+
+        work = [(ru, rv, ck, _snapshot(known[ru]), _snapshot(known[rv])) for ru, rv, ck in wave]
+        wave_results: Dict[Tuple[str, str], Tuple[float, float, float]] = {}
+        w_workers = min(workers, len(work))
+        if w_workers > 1:
+            with ThreadPoolExecutor(max_workers=w_workers) as pool:
+                futs = {
+                    pool.submit(
+                        evaluate_pair_atomic_noul,
+                        ka, kb, state.thread_vecs, state.thread_summaries, state.thread_meta,
+                        api_key, triage_model, decider_fn,
+                    ): ck
+                    for _, _, ck, ka, kb in work
+                }
+                for fut in as_completed(futs):
+                    wave_results[futs[fut]] = fut.result()
+        else:
+            for _, _, ck, ka, kb in work:
+                wave_results[ck] = evaluate_pair_atomic_noul(
+                    ka, kb, state.thread_vecs, state.thread_summaries, state.thread_meta,
+                    api_key, triage_model, decider_fn,
+                )
+        evaluated_calls += len(work)
+
+        for ru, rv, ck in wave:
+            same_p, contra_p, overlap_p = wave_results[ck]
+            ru2, rv2 = _resolve(ru), _resolve(rv)
+            if ru2 == rv2 or ru2 not in known or rv2 not in known:
+                continue
+            if ru2 != ru or rv2 != rv:
+                # Re-queue resolved cluster pair for clean evaluation rather than using stale snapshot
+                remaining.insert(0, (ru2, rv2))
+                continue
+            evaluated_pairs.add(ck)
+            if contra_p >= CONTRA_VETO_FLOOR:
+                _remove_direct_link(known[ru2], normalize_label(known[rv2]["name"]))
+                _remove_direct_link(known[rv2], normalize_label(known[ru2]["name"]))
+                cannot_link.add(ck)
+                vetoes += 1
+                continue
+            is_merge_hit = (
+                same_p >= accept_threshold
+                or (same_p >= PAIR_MERGE_COMBO_SAME and overlap_p >= PAIR_MERGE_COMBO_OVERLAP)
+            )
+            if is_merge_hit:
+                positive_matches.setdefault(ru2, set()).add(rv2)
+                positive_matches.setdefault(rv2, set()).add(ru2)
+                has_strong_pending = any(
+                    _resolve(x) in (ru2, rv2) and _resolve(y) not in (ru2, rv2)
+                    and _pair_priority((_resolve(x), _resolve(y))) >= 0.82
+                    for a, b in remaining
+                    for x, y in ((a, b), (b, a))
+                )
+                if has_strong_pending:
+                    deferred_merges.append((ru2, rv2, same_p, contra_p, overlap_p))
+                else:
+                    _apply_merge_or_link(ru2, rv2, same_p, contra_p, overlap_p)
+                continue
+            if same_p >= PAIR_LINK_SAME_FLOOR and overlap_p >= PAIR_LINK_OVERLAP_FLOOR:
+                comb = round(max(same_p, (same_p + overlap_p) / 2.0), 4)
+                tid_ref = (known[ru2].get("seen_threads") or [""])[-1]
+                _upsert_direct_link(known[ru2], known[rv2]["name"], comb, tid_ref)
+                _upsert_direct_link(known[rv2], known[ru2]["name"], comb, tid_ref)
+
+    for a, b, sp, cp, op in deferred_merges:
+        _apply_merge_or_link(a, b, sp, cp, op)
 
     if merges_out:
         existing_m = getattr(state, "post_stream_merges", None) or []
         setattr(state, "post_stream_merges", [*existing_m, *merges_out])
 
     log_progress(
-        f"[Watchdog A] Post-stream 1-on-1 consolidation: {len(work)} pair(s), "
-        f"merged={len(merges_out)}, vetoed={vetoes} in {time.perf_counter() - t0:.2f}s (c={workers})"
+        f"[Watchdog A] Post-stream 1-on-1 consolidation: {evaluated_calls}/{len(pairs)} pair(s) "
+        f"(pruned={pruned_calls}), merged={len(merges_out)}, vetoed={vetoes} in {time.perf_counter() - t0:.2f}s (c={workers})"
     )
-    return len(work)
+    return evaluated_calls
+
+
+def veto_transitive_contradictions(
+    known_people: Dict[str, Dict[str, Any]],
+    thread_vecs: Dict[str, List[float]],
+    thread_summaries: Dict[str, str],
+    thread_meta: Optional[Dict[str, Tuple[int, str]]],
+    api_key: str,
+    fast_model: str,
+    decider_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    concurrency: int = 8,
+) -> int:
+    """Audit newly propagated transitive links with Weak System 1 (has_contradiction) and veto contradictions."""
+    if not api_key or not fast_model:
+        return 0
+    alias_to_key: Dict[str, str] = {}
+    for k, kp in known_people.items():
+        alias_to_key[k] = k
+        nk = normalize_label(kp.get("name", ""))
+        if nk:
+            alias_to_key[nk] = k
+        for al in kp.get("aliases") or []:
+            na = normalize_label(al)
+            if na and na not in alias_to_key:
+                alias_to_key[na] = k
+
+    trans_pairs: Set[Tuple[str, str]] = set()
+    for u, kp in known_people.items():
+        for lnk in kp.get("possible_same_as") or []:
+            if not lnk.get("transitive"):
+                continue
+            v = alias_to_key.get(normalize_label(str(lnk.get("name") or "")), "")
+            if v and v != u and v in known_people:
+                trans_pairs.add((u, v) if u < v else (v, u))
+    if not trans_pairs:
+        return 0
+
+    pairs_list = sorted(trans_pairs)
+    decider = decider_fn or call_decisions_api
+
+    def _check_contra(uv: Tuple[str, str]) -> Tuple[Tuple[str, str], float]:
+        u, v = uv
+        ka, kb = known_people[u], known_people[v]
+        sa, sb = ka.get("seen_threads") or [], kb.get("seen_threads") or []
+        ra = sb[-1] if sb else (sa[-1] if sa else "")
+        rb = sa[-1] if sa else (sb[-1] if sb else "")
+        da = build_bounded_candidate_dossier("ENTITY_A", ka, ra, thread_vecs, thread_summaries, thread_meta=thread_meta)
+        db = build_bounded_candidate_dossier("ENTITY_B", kb, rb, thread_vecs, thread_summaries, thread_meta=thread_meta)
+        qs = {"has_contradiction": {
+            "type": "noul",
+            "instructions": (
+                "Is there ANY concrete biographical or relational contradiction between ENTITY_A and ENTITY_B "
+                "(e.g. two incompatible proper names, different city/country/nationality, profession, marital status, "
+                "different participant's circle, or explicitly contrasted as two distinct people)?"
+            ),
+        }}
+        ans = decider(f"{da}\n\n{db}", qs, api_key, fast_model, title="Weak-S1 Transitive Veto")
+        return uv, extract_noul_prob(ans.get("has_contradiction"))
+
+    vetoed = 0
+    workers = min(max(1, int(concurrency)), len(pairs_list))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for (u, v), contra in pool.map(_check_contra, pairs_list):
+            if contra >= CONTRA_VETO_FLOOR:
+                _remove_direct_link(known_people[u], normalize_label(known_people[v]["name"]))
+                _remove_direct_link(known_people[v], normalize_label(known_people[u]["name"]))
+                vetoed += 1
+                log_progress(f"  [Weak-S1 Transitive Veto] {u} <-> {v} (contra={contra:.2f})")
+    return vetoed

@@ -406,6 +406,9 @@ def finalize_online_merges(
     state: Any,
     now_iso: str,
     renames: Optional[List[Tuple[str, str, str]]] = None,
+    api_key: str = "",
+    triage_model: str = "",
+    decider_fn: Optional[Callable[..., Dict[str, Any]]] = None,
 ) -> int:
     """Apply post-stream renames/merges, propagate transitive possible_same_as links, and persist metadata to SQLite."""
     all_ops = [*(renames or []), *(getattr(state, "post_stream_merges", None) or [])]
@@ -435,6 +438,16 @@ def finalize_online_merges(
     added = propagate_transitive_links(
         state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
     )
+    if added and api_key:
+        from .clients import load_watchdog_fast_model
+        from .pair_consolidation import veto_transitive_contradictions
+
+        fast_m = load_watchdog_fast_model(triage_model)
+        vetoed = veto_transitive_contradictions(
+            state.known_people, state.thread_vecs, state.thread_summaries, state.thread_meta,
+            api_key, fast_m, decider_fn=decider_fn,
+        )
+        added = max(0, added - vetoed)
     for nk, kp in state.known_people.items():
         conn.execute(
             "UPDATE watchdog_extracted_people "

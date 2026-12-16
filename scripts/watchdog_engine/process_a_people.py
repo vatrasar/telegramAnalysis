@@ -73,6 +73,7 @@ PROCESS_A_SYSTEM_PROMPT = (
     "3. ATTRIBUTES: Extract ONLY durable/meaningful facts actually stated. FORBID ephemeral messenger states "
     "(typing, hasn't replied, made a status), meta-comments (mentioned by, talked with, detected correctly), "
     "and NEVER turn hypotheticals/speculation ('could be', 'might') into stated facts.\n"
+    "4. CONTEXT ISOLATION: `MULTI-PART CHAIN CONTEXT` is disambiguation background ONLY — NEVER extract new people or attributes from it unless stated in `THREAD DIALOGUE`.\n"
     'If none are mentioned, return {"mentioned_people": []}.\n'
     'Respond ONLY as JSON: {"mentioned_people": [{"name": "...", "role": "...", "descriptors": "...", "msg_id": 123}]}.'
 )
@@ -471,7 +472,7 @@ def run_process_a_chronological(
         )
         with lock:
             wconn = connect_wal(db_path)
-            finalize_online_merges(wconn, chat_id, om_state, datetime.now(timezone.utc).isoformat(), renames=renames)
+            finalize_online_merges(wconn, chat_id, om_state, datetime.now(timezone.utc).isoformat(), renames=renames, api_key=api_key, triage_model=triage_model, decider_fn=decider)
             wconn.commit()
             wconn.close()
 

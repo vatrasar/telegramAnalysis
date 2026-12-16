@@ -342,39 +342,28 @@ def run_watchdog_scan_v2(
     ]
 
     if use_online:
-        # Run stateless Phase 2A (Extract+Verify+Sys4 Retry) AND Process B concurrently right after Phase 1 Gate
-        with ThreadPoolExecutor(max_workers=2) as wave_pool:
-            fut_p2a = wave_pool.submit(
-                run_phase2a_parallel_extract_and_verify,
-                db_path, chat_id, a_hit_contexts, gate_map, api_key, triage_fast_model, extraction_model,
-                decider, extractor, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
-                use_sys4=use_sys4, sys4_model=sys4_model, retry_fn=retry_fn,
-                concurrency=max(1, int(concurrency)), db_lock=db_lock, cached_preflight=cached_pf,
-            )
-            fut_b = wave_pool.submit(
-                run_process_b_identifiers,
-                db_path, chat_id, api_key, triage_fast_model, extraction_model,
-                force=force, concurrency=max(10, min(int(concurrency), 16)),
-                pause_on_escalation=False, stop_event=None, db_lock=db_lock,
-                decisions_fn=decisions_fn, extract_fn=extract_fn,
-                prefetched_gate=gate_map, prefetched_work_items=b_work_items,
-            )
-            p2a_res = fut_p2a.result()
-            res_b = fut_b.result()
+        # Run stateless Phase 2A (Extract+Verify+Sys4 Retry); Process B removed in favor of Process A + Wave Consolidation
+        p2a_res = run_phase2a_parallel_extract_and_verify(
+            db_path, chat_id, a_hit_contexts, gate_map, api_key, triage_fast_model, extraction_model,
+            decider, extractor, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
+            use_sys4=use_sys4, sys4_model=sys4_model, retry_fn=retry_fn,
+            concurrency=max(1, int(concurrency)), db_lock=db_lock, cached_preflight=cached_pf,
+        )
+        res_b: Dict[str, Any] = {"threads_scanned": 0, "identifiers_touched": 0, "elapsed_s": 0.0, "disabled": True}
 
         phase2a_extract_s = float(p2a_res["elapsed_s"])
         pending_esc = get_pending_escalations(db_path, chat_id)
         if pending_esc and pause_on_escalation:
             timings = {
                 "phase1_gate_s": round(phase1_gate_s, 3),
-                "phase2a_extract_verify_s": round(phase2a_extract_s, 3),
+                "phase2a_extract_verify_s": round(phase2a_extract_verify_s := phase2a_extract_s, 3),
                 "stream_a_s": 0.0,
-                "process_b_s": float(res_b.get("elapsed_s") or 0.0),
+                "process_b_s": 0.0,
                 "total_s": round(time.perf_counter() - t_total0, 3),
             }
             log_progress(
                 f"[Watchdog Timings] gate={timings['phase1_gate_s']}s, p2a_ver={timings['phase2a_extract_verify_s']}s, "
-                f"proc_b={timings['process_b_s']}s, paused_before_stream_a (pending_esc={len(pending_esc)}), total={timings['total_s']}s"
+                f"paused_before_stream_a (pending_esc={len(pending_esc)}), total={timings['total_s']}s"
             )
             return {
                 "status": "ESCALATION_REQUIRED",
@@ -407,26 +396,15 @@ def run_watchdog_scan_v2(
             PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA, concurrency=max(1, int(concurrency)),
         )
         stop_event_a = threading.Event() if pause_on_escalation else None
-        with ThreadPoolExecutor(max_workers=2) as pair_pool:
-            fut_a = pair_pool.submit(
-                run_process_a_chronological,
-                db_path, chat_id, api_key, triage_model, extraction_model,
-                force=force, pause_on_escalation=pause_on_escalation, stop_event=stop_event_a, db_lock=db_lock,
-                decisions_fn=decisions_fn, extract_fn=extract_fn, online_merge=False,
-                concurrency=concurrency, prefetched_gate=gate_map, prefetched_extractions=proc_a_raw,
-                prefetched_thread_contexts=a_contexts, prefetched_global_pnorms=global_part_norms,
-                prefetched_done_count=len(done_a),
-            )
-            fut_b = pair_pool.submit(
-                run_process_b_identifiers,
-                db_path, chat_id, api_key, triage_fast_model, extraction_model,
-                force=force, concurrency=max(10, min(int(concurrency), 16)),
-                pause_on_escalation=False, stop_event=None, db_lock=db_lock,
-                decisions_fn=decisions_fn, extract_fn=extract_fn,
-                prefetched_gate=gate_map, prefetched_work_items=b_work_items,
-            )
-            res_a = fut_a.result()
-            res_b = fut_b.result()
+        res_a = run_process_a_chronological(
+            db_path, chat_id, api_key, triage_model, extraction_model,
+            force=force, pause_on_escalation=pause_on_escalation, stop_event=stop_event_a, db_lock=db_lock,
+            decisions_fn=decisions_fn, extract_fn=extract_fn, online_merge=False,
+            concurrency=concurrency, prefetched_gate=gate_map, prefetched_extractions=proc_a_raw,
+            prefetched_thread_contexts=a_contexts, prefetched_global_pnorms=global_part_norms,
+            prefetched_done_count=len(done_a),
+        )
+        res_b = {"threads_scanned": 0, "identifiers_touched": 0, "elapsed_s": 0.0, "disabled": True}
 
     timings = {
         "phase1_gate_s": round(phase1_gate_s, 3),
