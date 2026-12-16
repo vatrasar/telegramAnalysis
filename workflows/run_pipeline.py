@@ -73,7 +73,6 @@ STAGE2_SUBSTAGES = (
     "2a_audit",
     "2a_reconcile",
     "2b_dyad",
-    "2c_disambiguate",
     "2_gate1",
 )
 STAGE5_SUBSTAGES = (
@@ -501,7 +500,6 @@ def plan_stage2_resume(
     start_stage: int,
     start_substage: str,
     gate1_passed: bool,
-    pending_disambig_cnt: int,
     checkpoints: Dict[str, str],
     staging_total: int,
     staging_pending: int,
@@ -517,7 +515,6 @@ def plan_stage2_resume(
         run_2a_audit: bool = False,
         run_2a_reconcile: bool = False,
         run_2b_dyad: bool = False,
-        run_2c_disambiguate: bool = False,
         run_2_gate1: bool = False,
         reason: str = "",
     ) -> Dict[str, Any]:
@@ -527,7 +524,6 @@ def plan_stage2_resume(
             "run_2a_audit": run_2a_audit,
             "run_2a_reconcile": run_2a_reconcile,
             "run_2b_dyad": run_2b_dyad,
-            "run_2c_disambiguate": run_2c_disambiguate,
             "run_2_gate1": run_2_gate1,
             "reason": reason,
         }
@@ -541,7 +537,6 @@ def plan_stage2_resume(
             run_2a_audit=True,
             run_2a_reconcile=True,
             run_2b_dyad=True,
-            run_2c_disambiguate=True,
             run_2_gate1=True,
             reason="resume=False",
         )
@@ -551,10 +546,8 @@ def plan_stage2_resume(
     if not explicit:
         if entities_cnt > 0 and gate1_passed:
             return _res(skip_stage2=True, reason="Gate #1 PASSED")
-        if entities_cnt > 0 and life_spheres_cnt > 0 and pending_disambig_cnt == 0:
+        if entities_cnt > 0 and life_spheres_cnt > 0:
             return _res(skip_stage2=True, reason="Stage 3+ active; late-staged entities deferred to Stage 5")
-        if entities_cnt > 0 and life_spheres_cnt > 0 and pending_disambig_cnt > 0:
-            return _res(run_2c_disambiguate=True, run_2_gate1=True, reason=f"{pending_disambig_cnt} disambiguation(s) remain")
 
     wd_done = (checkpoints.get("2a_watchdog") == "done") or (
         checkpoints.get("2a_watchdog", "") == "" and (staging_total > 0 or entities_cnt > 0)
@@ -585,10 +578,6 @@ def plan_stage2_resume(
         and (explicit == "2b_dyad" or (checkpoints.get("2b_dyad") != "done" and not has_dyad))
     )
 
-    run_2c_disambiguate = (
-        substage_at_or_after(explicit, "2c_disambiguate", STAGE2_SUBSTAGES)
-        and (explicit == "2c_disambiguate" or checkpoints.get("2c_disambiguate") != "done" or pending_disambig_cnt > 0)
-    )
     run_2_gate1 = True
 
     skipped = [
@@ -598,7 +587,6 @@ def plan_stage2_resume(
             ("2a_audit", run_2a_audit),
             ("2a_reconcile", run_2a_reconcile),
             ("2b_dyad", run_2b_dyad),
-            ("2c_disambiguate", run_2c_disambiguate),
         )
         if not flag
     ]
@@ -609,7 +597,6 @@ def plan_stage2_resume(
         run_2a_audit=run_2a_audit,
         run_2a_reconcile=run_2a_reconcile,
         run_2b_dyad=run_2b_dyad,
-        run_2c_disambiguate=run_2c_disambiguate,
         run_2_gate1=run_2_gate1,
         reason=reason,
     )
@@ -842,49 +829,6 @@ if MODE != "atena":
                     res[k] = int(res.get(k, 0)) + int(post_res.get(k, 0))
         return res
 
-    async def run_system2_disambiguation(mode: str = "stage2") -> None:
-        pend_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-disambiguations", "--json"], check=False)
-        pending_items: List[Dict[str, Any]] = []
-        if pend_res.returncode == 0 and pend_res.stdout.strip():
-            try:
-                pobj = json.loads(pend_res.stdout[pend_res.stdout.index("{"):])
-                pending_items = pobj.get("pending", [])
-            except (ValueError, KeyError):
-                pending_items = []
-        if not pending_items:
-            return
-        batches = chunked(pending_items, 10)
-        log(f"⚠️ Escalating {len(pending_items)} ambiguous thread-identifier pair(s) to {len(batches)} System-2 investigator(s)...")
-
-        def make_disambig_worker(items_batch: List[Dict[str, Any]]):
-            p = (
-                f"Thread Identifier Disambiguation Mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-                f"Resolve ONLY these uncertain `(thread_id, identifier)` pairs:\n"
-                f"{json.dumps(items_batch, ensure_ascii=False, indent=1)}\n"
-                "For each item: inspect the thread (`-t <tid>`) and wider chain context (`--backward` / adjacent threads if needed). "
-                "If thread proof shows two candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag them via "
-                f"`python3 .agents/scripts/query_chat.py -C {CHAT_ID} --flag-duplicate-entity \"<A>\" \"<B>\" --reason \"[#ID] <proof>\" --fact-thread <tid>`. "
-                "Commit final verdicts via `python3 .agents/scripts/query_chat.py -C " + CHAT_ID + " --resolve-disambiguations-batch '<JSON>'` "
-                "using status `resolved` (with `resolved_entity`), `neither_npc` (incidental random NPC), `multiple`, or `unresolved_ambiguous` "
-                "(when genuinely impossible to tell). Return compact JSON receipt."
-            )
-            return tracked_agent(mode, p, RECEIPT_SCHEMA, role=f"Disambiguate Identifiers ({len(items_batch)})", type_name="entity-investigator")
-
-        await run_batched(batches, make_disambig_worker)
-        if db_count("entity_duplicate_flags", "chat_id = ? AND status = 'pending'", (CHAT_ID,)) > 0:
-            dup_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-duplicate-flags", "--json"], check=False)
-            dup_json = dup_res.stdout[dup_res.stdout.index("{"):] if (dup_res.returncode == 0 and "{" in dup_res.stdout) else "{}"
-            log("♻️ Investigators flagged suspected duplicate registered entities — running lightweight `entity-reconciler`...")
-            await tracked_agent(
-                f"{mode}_dup_merge",
-                f"Resolve pending suspected duplicate entity flags for chat `{CHAT_ID}`:\n{dup_json[:8000]}\n"
-                "Merge confirmed duplicates via `--merge-registered-entity \"<Source>\" --into-entity \"<Target>\" --reason \"<evidence>\"` "
-                "or refute via `--record-distinct-pair \"<A>\" \"<B>\" --reason \"<evidence>\"`. Return JSON receipt.",
-                STAGE2_RECONCILER_SCHEMA,
-                role="Entity Reconciler (Duplicate Flags)",
-                type_name="entity-reconciler",
-            )
-
     def make_profiler_agent(batch: Dict[str, Any]):
         bname = batch["batch_name"]
         bkey = batch.get("batch_key", bname)
@@ -928,7 +872,6 @@ if MODE != "atena":
     life_spheres_cnt = db_count("life_spheres_checklist", "chat_id = ?", (SCOPED_CHAT_ID,))
 
     gate1_passed = False
-    pending_disambig_cnt = db_count("thread_identifier_resolutions", "chat_id = ? AND status = 'needs_system2'", (CHAT_ID,))
     if RESUME and entities_cnt > 0:
         gate1_pre = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
         gate1_passed = gate1_pre.returncode == 0
@@ -939,7 +882,6 @@ if MODE != "atena":
         start_stage=START_STAGE,
         start_substage=START_SUBSTAGE,
         gate1_passed=gate1_passed,
-        pending_disambig_cnt=pending_disambig_cnt,
         checkpoints=cp_map,
         staging_total=staging_total,
         staging_pending=staging_pending,
@@ -1040,27 +982,11 @@ if MODE != "atena":
             )
             save_checkpoint(CHAT_ID, "", "2b_dyad")
 
-        if s2_plan["run_2c_disambiguate"]:
-            log("▸ Running System-1 identifier-to-entity mapping & per-thread disambiguation (`--disambiguate-identifiers`)...")
-            dis_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"])
-            try:
-                dis_obj = json.loads(dis_res.stdout[dis_res.stdout.index("{"):])
-                log(
-                    f"▸ Disambiguator: {dis_obj.get('conflicting_identifiers', 0)} conflicting identifier(s) · "
-                    f"resolved_s1={dis_obj.get('resolved_system1', 0)} · neither_npc={dis_obj.get('neither_npc', 0)} · "
-                    f"multiple={dis_obj.get('multiple', 0)} · needs_system2={dis_obj.get('needs_system2', 0)}"
-                )
-            except (ValueError, KeyError):
-                pass
-            await run_system2_disambiguation("stage2")
-            save_checkpoint(CHAT_ID, "", "2c_disambiguate")
-
         gate1 = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
         if gate1.returncode != 0:
-            log("⚠️ Gate #1 not clear on first pass — retrying reconciliation & disambiguation...")
+            log("⚠️ Gate #1 not clear on first pass — retrying reconciliation...")
             if db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,)) > 0:
                 await run_stage2_canonicalization("stage2_retry")
-            await run_system2_disambiguation("stage2_retry")
             run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
         save_checkpoint(CHAT_ID, "", "2_gate1")
         run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--index-entities"], check=False)
@@ -1430,10 +1356,6 @@ if MODE != "atena":
         )
         rec_s5 = await tracked_agent("stage5", s5_prompt, STAGE5_RECONCILER_SCHEMA, role="Entity Reconciler (Stage 5 Salience Gate)", type_name="entity-reconciler")
         qualified_s5 = (rec_s5.get("qualified_entities") or [])[:20]
-        if rec_s5.get("approved", 0) > 0:
-            log(f"🔔 Late-Discovery approved +{rec_s5['approved']} entity/entities — running incremental identifier disambiguation...")
-            run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"], check=False)
-            await run_system2_disambiguation("stage5")
         save_checkpoint(CHAT_ID, SUBJECT_SLUG, "5a_late_reconcile", payload={"qualified_entities": qualified_s5})
         log(f"⚖️ Stage 5A: late +{rec_s5['approved']} approved · {len(qualified_s5)} qualified for Deep Profiling")
 

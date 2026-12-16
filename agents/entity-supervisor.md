@@ -25,15 +25,10 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
    ```
    Resolve via `--resolve-entities-batch` (set `"circle": "subject|interlocutor|mutual"` on approvals).
 3. **Central Dyad:** Dispatch 1 `interlocutor-dyad-profiler` (`Model: "inherit"`).
-4. **Identifier Mapping & Per-Thread Disambiguation:**
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --disambiguate-identifiers --json
-   ```
-   If `needs_system2 > 0`, fetch `query_chat.py -C <chat_id> --pending-disambiguations --json` and dispatch `entity-investigator` batches (`<=10` items/worker) in Thread Identifier Disambiguation Mode (`--resolve-disambiguations-batch`).
-5. **Verify Gate #1:** `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (must exit `0`).
+4. **Verify Gate #1:** `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (must exit `0`).
 
 ## 2. Stage 5 Manual Fallback Procedure (Post-Stage-4)
-1. Reconcile any late-staged `staging_entities` from Stages 3–4 (if approved, re-run `--disambiguate-identifiers`).
+1. Reconcile any late-staged `staging_entities` from Stages 3–4.
 2. Compute deterministic salience scorecard:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-salience-report --subject "<Subject>" --json
