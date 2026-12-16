@@ -239,8 +239,10 @@ def verify_process_a_extraction(
             "type": "noul",
             "instructions": (
                 f"In THREAD DIALOGUE, is '{pname}' (role: '{prole or 'unspecified'}') "
-                "a genuinely mentioned, unambiguous third-party human individual "
-                "(NOT a chat participant, historical/fictional figure, celebrity, or hallucination)?"
+                "a genuinely mentioned third-party human individual "
+                "(unnamed descriptive or relational third parties such as a participant's relative, colleague, ex, "
+                "or someone described by city/profession count as YES; answer NO only for chat participants, "
+                "historical/fictional figures, celebrities, or hallucinations)?"
             ),
         }
         for a_idx, attr in enumerate(p.get("attributes") or []):

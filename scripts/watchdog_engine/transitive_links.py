@@ -1,7 +1,7 @@
 """Transitive uncertainty-link propagation (`possible_same_as`) for Watchdog v2."""
 
 import heapq
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from vector_engine import dot_product
 
@@ -12,6 +12,22 @@ TRANSITIVE_MIN_PROB = 0.78
 MAX_TRANSITIVE_HOPS = 2
 HUB_DEGREE_GUARD = 4
 MIN_BRIDGE_PROFILE_SIM = 0.55
+
+def should_accept_merge(
+    pname: str,
+    cand_kp: Dict[str, Any],
+    s_prob: float,
+    p_prob: float,
+    tid: str,
+    accept_threshold: float = 0.85,
+    extra_stopwords: Optional[Set[str]] = None,
+    prole: str = "",
+    pattrs: Optional[List[str]] = None,
+) -> bool:
+    """Accept Stream-A merge when non-co-occurring and strict same >= accept_threshold."""
+    if tid and tid in (cand_kp.get("seen_threads") or []):
+        return False
+    return s_prob >= accept_threshold
 
 
 def _allows_transitive_bridge(

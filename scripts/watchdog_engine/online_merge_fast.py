@@ -370,81 +370,17 @@ def run_post_stream_recheck_parallel(
     record_links_fn: Optional[Callable[..., None]] = None,
     concurrency: int = 12,
 ) -> int:
-    """Run one parallel multi-noul re-check pass on complete enriched profiles for possible_same_as links."""
-    known = state.known_people
-    targets = [nk for nk, kp in sorted(known.items()) if kp.get("_recheck_needed")]
-    if not targets:
-        return 0
-    t0 = time.perf_counter()
+    """Run parallel 1-on-1 atomic post-stream consolidation across suspected links and enriched entities."""
+    from .pair_consolidation import run_post_stream_consolidation
 
-    work: List[Tuple[str, str, Tuple[Any, ...]]] = []
-    for nk in targets:
-        kp = known[nk]
-        kp.pop("_recheck_needed", None)
-        recheck_item = kp.pop("_last_item", None)
-        if not isinstance(recheck_item, dict):
-            seen = kp.get("seen_threads") or []
-            last_tid = seen[-1] if seen else ""
-            recheck_item = {
-                "thread_id": last_tid,
-                "start_date": (state.thread_meta.get(last_tid, (0, ""))[1] if last_tid else ""),
-                "context": " | ".join(kp.get("quotes") or []),
-            }
-        tid = str(recheck_item.get("thread_id") or "")
-        existing_links = {normalize_label(x.get("name", "")) for x in (kp.get("possible_same_as") or [])}
-        re_sl = [
-            c for c in find_merge_shortlist(
-                tid, kp["name"], kp.get("role", ""), kp.get("attributes") or [], known, state.thread_vecs,
-                cur_person_vec=kp.get("profile_vec"), extra_stopwords=global_pnorms,
-                thread_meta=state.thread_meta, limit=5,
-                thread_sim_cache=getattr(state, "thread_sim_cache", None),
-                prenormalized=bool(getattr(state, "prenormalized", False)),
-            )
-            if c[0] != nk and normalize_label(c[1]["name"]) not in existing_links
-        ]
-        if not re_sl:
-            continue
-        _, copied_sl = snapshot_shortlist_immutable(re_sl)
-        quote = (kp.get("quotes") or [""])[-1]
-        all_attrs = list(kp.get("attributes") or [])
-        k_attrs = all_attrs if len(all_attrs) <= 12 else (all_attrs[:6] + all_attrs[-6:])
-        subject_dossier = build_bounded_candidate_dossier(
-            "SUBJECT", kp, tid, state.thread_vecs, state.thread_summaries, thread_meta=state.thread_meta
-        )
-        work.append((
-            nk,
-            tid,
-            (
-                recheck_item, kp["name"], kp.get("role", ""), k_attrs, quote,
-                copied_sl, state.thread_vecs, state.thread_summaries, api_key, triage_model,
-                decider_fn, state.thread_meta, None, subject_dossier,
-            ),
-        ))
-
-    if not work:
-        return 0
-
-    scored_map: Dict[str, Tuple[str, List[Tuple[str, float, float]]]] = {}
-    workers = min(max(1, int(concurrency)), len(work))
-    if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {
-                pool.submit(evaluate_merge_candidates_multi_noul, *args): (nk, tid)
-                for nk, tid, args in work
-            }
-            for fut in as_completed(futs):
-                nk, tid = futs[fut]
-                scored_map[nk] = (tid, fut.result())
-    else:
-        for nk, tid, args in work:
-            scored_map[nk] = (tid, evaluate_merge_candidates_multi_noul(*args))
-
-    merged_cnt = apply_recheck_results(state, scored_map, record_links_fn, MERGE_SAFEGUARD_ACCEPT)
-
-    log_progress(
-        f"[Watchdog A] Post-stream parallel re-check: {len(work)} entity(ies), merged={merged_cnt} in {time.perf_counter() - t0:.2f}s (c={workers})"
+    return run_post_stream_consolidation(
+        state,
+        api_key=api_key,
+        triage_model=triage_model,
+        decider_fn=decider_fn,
+        concurrency=concurrency,
+        global_pnorms=global_pnorms,
     )
-    return len(work)
 
 
 def hydrate_known_people_vectors(
