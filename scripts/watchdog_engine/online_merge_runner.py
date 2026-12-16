@@ -267,6 +267,7 @@ def resolve_thread_people_online(
                 and should_accept_merge(
                     pname, known[top_key], top_s, top_p, tid,
                     accept_threshold=MERGE_SAFEGUARD_ACCEPT, extra_stopwords=pnorms,
+                    prole=prole, pattrs=pattrs,
                 )
             ):
                 kp_m = known[top_key]

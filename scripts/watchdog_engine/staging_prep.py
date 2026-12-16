@@ -10,11 +10,8 @@ from query_engine.entities import ensure_entities_tables, merge_source_labels
 from query_engine.staging_entities import ensure_staging_tables, stage_entity
 
 from .clients import (
-    call_decisions_api,
-    call_extraction_schema,
-    extract_noul_prob,
-    load_normalization_model,
-    load_watchdog_models,
+    call_decisions_api, call_extraction_schema, extract_noul_prob,
+    load_normalization_model, load_watchdog_fast_model, load_watchdog_models,
 )
 from .escalations import get_pending_escalations
 from .identifier_normalizer import normalize_watchdog_outputs
@@ -249,6 +246,7 @@ def run_watchdog_scan_v2(
     """Run SQLite-cached Phase-1 Gate, concurrent (Phase-2A Extract+Verify+Retry || Process B), Stream A, and normalization."""
     t_total0 = time.perf_counter()
     api_key, triage_model, extraction_model = load_watchdog_models()
+    triage_fast_model = load_watchdog_fast_model(triage_model)
     if normalize_fn is None:
         _, norm_model = load_normalization_model()
     else:
@@ -329,7 +327,7 @@ def run_watchdog_scan_v2(
         tid: ent["gate"] for tid, ent in cached_pf.items() if isinstance(ent.get("gate"), dict)
     }
     gate_map, phase1_gate_s = run_phase1_async_gate(
-        gate_items, api_key, triage_model, decider,
+        gate_items, api_key, triage_fast_model, decider,
         concurrency=max(16, int(concurrency)), cached_gate=cached_gate,
     )
     if use_online and gate_map:
@@ -348,14 +346,14 @@ def run_watchdog_scan_v2(
         with ThreadPoolExecutor(max_workers=2) as wave_pool:
             fut_p2a = wave_pool.submit(
                 run_phase2a_parallel_extract_and_verify,
-                db_path, chat_id, a_hit_contexts, gate_map, api_key, triage_model, extraction_model,
+                db_path, chat_id, a_hit_contexts, gate_map, api_key, triage_fast_model, extraction_model,
                 decider, extractor, PROCESS_A_SYSTEM_PROMPT, PROCESS_A_SCHEMA,
                 use_sys4=use_sys4, sys4_model=sys4_model, retry_fn=retry_fn,
                 concurrency=max(1, int(concurrency)), db_lock=db_lock, cached_preflight=cached_pf,
             )
             fut_b = wave_pool.submit(
                 run_process_b_identifiers,
-                db_path, chat_id, api_key, triage_model, extraction_model,
+                db_path, chat_id, api_key, triage_fast_model, extraction_model,
                 force=force, concurrency=max(10, min(int(concurrency), 16)),
                 pause_on_escalation=False, stop_event=None, db_lock=db_lock,
                 decisions_fn=decisions_fn, extract_fn=extract_fn,
@@ -421,7 +419,7 @@ def run_watchdog_scan_v2(
             )
             fut_b = pair_pool.submit(
                 run_process_b_identifiers,
-                db_path, chat_id, api_key, triage_model, extraction_model,
+                db_path, chat_id, api_key, triage_fast_model, extraction_model,
                 force=force, concurrency=max(10, min(int(concurrency), 16)),
                 pause_on_escalation=False, stop_event=None, db_lock=db_lock,
                 decisions_fn=decisions_fn, extract_fn=extract_fn,
@@ -483,7 +481,7 @@ def run_watchdog_scan_v2(
         db_path=db_path,
         chat_id=chat_id,
         api_key=api_key,
-        triage_model=triage_model,
+        triage_model=triage_fast_model,
         concurrency=concurrency,
         decisions_fn=decisions_fn,
     )

@@ -215,6 +215,11 @@ def normalize_watchdog_outputs(
     ) in people_rows:
         canon_name = cmap.get(name, name).strip() or name
         cnorm = normalize_label(canon_name)
+        orig_norm = normalize_label(name)
+        if cnorm in merged_people and cnorm != orig_norm:
+            # Never let context-free label canonicalization collapse distinct Stream-A entities (e.g. 'Kenji (single)' -> 'Kenji')
+            canon_name = name
+            cnorm = orig_norm
         if not cnorm:
             continue
         if old_nk:

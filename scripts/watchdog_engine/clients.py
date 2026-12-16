@@ -22,6 +22,18 @@ def load_watchdog_models() -> Tuple[str, str, str]:
     return api_key, triage_model, extraction_model
 
 
+def load_watchdog_fast_model(default_model: str = "") -> str:
+    """Load weak/fast System-1 model (`triage_fast_model`) for Gate/Verify, defaulting to `triage_model`."""
+    try:
+        cfg = load_config()
+    except FileNotFoundError:
+        return default_model
+    fast = str(cfg.get("triage_fast_model") or "").strip()
+    if fast and not fast.startswith("YOUR_"):
+        return fast
+    return default_model or str(cfg.get("triage_model") or "").strip()
+
+
 def load_normalization_model() -> Tuple[str, str]:
     """Load (api_key, normalization_model) strictly from config without fallback models."""
     cfg = load_config()
