@@ -624,10 +624,14 @@ def evaluate_watchdog_shift(
     prev_progress: Tuple[int, int, int],
     supervisor_status: str,
 ) -> Dict[str, Any]:
-    """Evaluate Watchdog v2 supervisor shift outcome for 8-escalation rotation & stall detection."""
+    """Evaluate Watchdog v2 supervisor shift outcome for 8-escalation rotation & stall detection.
+
+    Note: Process B is disabled in ``watchdog_engine/staging_prep.py`` in favor of
+    Process A + Wave Consolidation, so ``b_done`` remains 0 and must not gate completion.
+    """
     complete = (
         total_threads == 0
-        or (a_done >= total_threads and b_done >= total_threads and pending_esc == 0)
+        or (a_done >= total_threads and pending_esc == 0)
     )
     needs_final_normalize = bool(
         complete and str(supervisor_status or "").strip().upper() == "ROTATE"
