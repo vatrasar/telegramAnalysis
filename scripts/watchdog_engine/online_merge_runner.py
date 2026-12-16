@@ -30,7 +30,7 @@ from .online_merge_fast import (
     hydrate_known_people_vectors,
     snapshot_shortlist_immutable,
 )
-from .people_store import finalize_online_merges  # noqa: F401
+from .people_store import finalize_online_merges, should_accept_merge  # noqa: F401
 from .schema import log_progress, merge_unique_str_list, normalize_label
 from .transitive_links import TRANSITIVE_MIN_PROB, propagate_transitive_links
 from .verification import is_chat_participant, is_historical_or_fictional, split_flat_descriptors
@@ -260,8 +260,15 @@ def resolve_thread_people_online(
                     item, pname, prole, pattrs, quote, shortlist, state.thread_vecs, state.thread_summaries,
                     api_key, triage_model, decider_fn=decider_fn, thread_meta=state.thread_meta, msg_id=p.get("msg_id"),
                 )
-            top_key, top_s, _ = cand_scores[0] if cand_scores else ("", 0.0, 0.0)
-            if top_key and top_s >= MERGE_SAFEGUARD_ACCEPT and top_key in known:
+            top_key, top_s, top_p = cand_scores[0] if cand_scores else ("", 0.0, 0.0)
+            if (
+                top_key
+                and top_key in known
+                and should_accept_merge(
+                    pname, known[top_key], top_s, top_p, tid,
+                    accept_threshold=MERGE_SAFEGUARD_ACCEPT, extra_stopwords=pnorms,
+                )
+            ):
                 kp_m = known[top_key]
                 prev_attr_cnt = len(kp_m.get("attributes") or [])
                 prev_q_cnt = len(kp_m.get("quotes") or [])

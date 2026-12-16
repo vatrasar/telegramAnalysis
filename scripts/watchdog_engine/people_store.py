@@ -1,8 +1,9 @@
 """SQLite persistence and loader helpers for Process A extracted people and attribute evidence."""
 
 import json
+import re
 import sqlite3
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from query_engine.entities import ensure_entities_tables
 
@@ -324,6 +325,45 @@ def merge_recheck_pair(
     return dst_key
 
 
+_TOK3_RE = re.compile(r"[a-z0-9ąćęłńóśźż]{3,}")
+_INIT_RE = re.compile(r"\b[A-Z]{2,4}\b")
+_GENERIC_REL_STOP = {
+    "with", "from", "that", "this", "have", "been", "were", "they", "their", "about", "into", "very", "just",
+    "also", "more", "some", "the", "and", "for", "are", "but", "not", "was", "all", "can", "had", "has", "one",
+    "guy", "man", "woman", "girl", "boy", "person", "someone", "friend", "colleague", "coworker", "crush",
+    "partner", "match", "suitor", "candidate", "brother", "sister", "mother", "father", "mom", "dad", "parents",
+    "former", "online", "local", "new", "old", "other", "another",
+}
+
+
+def should_accept_merge(
+    pname: str,
+    cand_kp: Dict[str, Any],
+    s_prob: float,
+    p_prob: float,
+    tid: str,
+    accept_threshold: float = 0.85,
+    extra_stopwords: Optional[Set[str]] = None,
+) -> bool:
+    """Accept merge on >=accept_threshold strict same, or >=0.72 same + >=0.92 plausible with shared name/alias token."""
+    if tid and tid in (cand_kp.get("seen_threads") or []):
+        return False
+    if s_prob >= accept_threshold:
+        return True
+    if s_prob >= 0.72 and p_prob >= 0.92:
+        stops = _GENERIC_REL_STOP | (extra_stopwords or set())
+        p_toks = {t for t in _TOK3_RE.findall(normalize_label(pname)) if t not in stops}
+        cand_labels = [cand_kp.get("name", ""), *(cand_kp.get("aliases") or [])]
+        c_toks = {t for lbl in cand_labels for t in _TOK3_RE.findall(normalize_label(lbl)) if t not in stops}
+        if p_toks & c_toks:
+            return True
+        p_up = set(_INIT_RE.findall(str(pname or "")))
+        c_up = {w for lbl in cand_labels for w in _INIT_RE.findall(str(lbl or ""))}
+        if p_up & c_up:
+            return True
+    return False
+
+
 def apply_recheck_results(
     state: Any,
     scored_map: Dict[str, Tuple[str, List[Tuple[str, float, float]]]],
@@ -343,11 +383,16 @@ def apply_recheck_results(
             continue
         rem_scores = scores
         if scores:
-            top_key, top_s, _ = scores[0]
+            top_key, top_s, top_p = scores[0]
             dst_nk = redirect.get(top_key, top_key)
             while dst_nk in redirect and redirect[dst_nk] != dst_nk:
                 dst_nk = redirect[dst_nk]
-            if dst_nk and dst_nk != cur_nk and top_s >= accept_threshold and dst_nk in known:
+            if (
+                dst_nk
+                and dst_nk != cur_nk
+                and dst_nk in known
+                and should_accept_merge(known[cur_nk]["name"], known[dst_nk], top_s, top_p, "", accept_threshold=accept_threshold)
+            ):
                 kept = merge_recheck_pair(known, cur_nk, dst_nk, merges_out)
                 if kept:
                     redirect[dst_nk if kept == cur_nk else cur_nk] = kept
