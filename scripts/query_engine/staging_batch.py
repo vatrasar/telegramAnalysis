@@ -50,14 +50,22 @@ def resolve_entities_batch(
     except Exception as e:
         return {"error": f"Invalid JSON payload for --resolve-entities-batch: {e}"}
 
+    approve_remaining = False
+    exclude_ids: set = set()
     if isinstance(data, dict):
         items = data.get("resolutions") or data.get("entities") or []
+        raw_rem = data.get("approve_remaining", False)
+        if isinstance(raw_rem, dict):
+            approve_remaining = True
+            exclude_ids = {int(x) for x in (raw_rem.get("exclude_ids") or [])}
+        else:
+            approve_remaining = bool(raw_rem)
     elif isinstance(data, list):
         items = data
     else:
         return {"error": "Payload must be a JSON array or an object with 'resolutions' array."}
 
-    if not items:
+    if not items and not approve_remaining:
         return {"error": "Empty resolution batch provided."}
 
     if len(items) > effective_max:
@@ -126,6 +134,29 @@ def resolve_entities_batch(
         else:
             results.append(res)
 
+    approved_remaining_count = 0
+    if approve_remaining:
+        conn = sqlite3.connect(db_path)
+        ensure_staging_tables(conn)
+        rem_rows = conn.execute(
+            "SELECT staging_id FROM staging_entities WHERE chat_id = ? AND status = 'pending' ORDER BY staging_id ASC;",
+            (chat_id,),
+        ).fetchall()
+        conn.close()
+        for (rem_sid,) in rem_rows:
+            if int(rem_sid) in exclude_ids:
+                continue
+            rem_res = approve_staging_entity(
+                db_path=db_path,
+                chat_id=chat_id,
+                staging_id=int(rem_sid),
+            )
+            if "error" in rem_res:
+                errors.append({"index": -1, "staging_id": int(rem_sid), "error": rem_res["error"]})
+            else:
+                results.append(rem_res)
+                approved_remaining_count += 1
+
     if results:
         from .entity_cast import (
             detect_and_record_confusable_distinct,
@@ -142,6 +173,7 @@ def resolve_entities_batch(
         "status": "resolved_batch" if not errors else "resolved_batch_partial",
         "chat_id": chat_id,
         "resolved_count": len(results),
+        "approved_remaining_count": approved_remaining_count,
         "error_count": len(errors),
         "results": results,
         "errors": errors,

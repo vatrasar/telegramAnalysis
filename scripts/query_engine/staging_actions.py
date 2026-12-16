@@ -33,6 +33,7 @@ def handle_staging_cli_actions(
         getattr(args, "reject_entity", None) is not None,
         getattr(args, "record_distinct_pair", None),
         getattr(args, "resolve_entities_batch", None),
+        getattr(args, "classify_staging_circles", False),
         getattr(args, "consolidate_pending_duplicates", False),
     ])
     if not has_staging_flag:
@@ -192,6 +193,24 @@ def handle_staging_cli_actions(
                 print(f"[!] Error: {res['error']}")
             else:
                 print(f"[✓] {res.get('resolution')}")
+        return True
+
+    if getattr(args, "classify_staging_circles", False):
+        from .circle_classifier import classify_pending_staging_circles
+        res = classify_pending_staging_circles(
+            db_path=args.db,
+            chat_id=resolved_chat_id,
+            subject_hint=getattr(args, "subject", None),
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif res.get("skipped"):
+            print(f"[✓] No pending staging entities with unknown circle for {resolved_chat_id}.")
+        else:
+            print(
+                f"[✓] Classified {res['classified_count']} staging entity circle(s) "
+                f"(escalated_to_s4={res['escalated_count']}, counts={res.get('counts')})."
+            )
         return True
 
     if getattr(args, "consolidate_pending_duplicates", False):
