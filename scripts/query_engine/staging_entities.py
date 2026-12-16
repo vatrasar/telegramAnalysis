@@ -250,14 +250,14 @@ def approve_staging_entity(
     ensure_staging_tables(conn)
     cur = conn.cursor()
 
-    cur.execute("SELECT proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), COALESCE(source_labels, ''), COALESCE(possible_same_as_json, '[]'), anchors, context_notes, status FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
+    cur.execute("SELECT proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), COALESCE(source_labels, ''), COALESCE(possible_same_as_json, '[]'), anchors, context_notes, status, COALESCE(seen_threads_json, '[]'), COALESCE(source_thread_id, '') FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
                 (staging_id, chat_id))
     row = cur.fetchone()
     if not row:
         conn.close()
         return {"error": f"Staging entity {staging_id} not found for chat {chat_id}."}
 
-    p_name, p_role, p_circle, p_labels, p_links_raw, p_anchors, p_context, cur_status = row
+    p_name, p_role, p_circle, p_labels, p_links_raw, p_anchors, p_context, cur_status, seen_raw, src_tid = row
     final_name = canonical_name.strip() if canonical_name else p_name
     final_role = role.strip() if role else p_role
     final_circle = normalize_social_circle(social_circle if social_circle and social_circle != "unknown" else p_circle, final_role)
@@ -290,6 +290,10 @@ def approve_staging_entity(
     SET status = 'approved', reviewed_at = ?, resolution_notes = ?
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
+    from .entity_cast import link_entity_threads
+    tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
+    if tids and reg_res.get("entity_id"):
+        link_entity_threads(conn, chat_id, reg_res["entity_id"], tids, source="staging_approve")
     conn.commit()
     conn.close()
 
@@ -314,14 +318,14 @@ def merge_staging_entity(
     ensure_staging_tables(conn)
     cur = conn.cursor()
 
-    cur.execute("SELECT proposed_name, proposed_role, COALESCE(source_labels, ''), anchors, context_notes, status FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
+    cur.execute("SELECT proposed_name, proposed_role, COALESCE(source_labels, ''), anchors, context_notes, status, COALESCE(seen_threads_json, '[]'), COALESCE(source_thread_id, '') FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
                 (staging_id, chat_id))
     row = cur.fetchone()
     if not row:
         conn.close()
         return {"error": f"Staging entity {staging_id} not found for chat {chat_id}."}
 
-    p_name, p_role, p_labels, p_anchors, p_context, cur_status = row
+    p_name, p_role, p_labels, p_anchors, p_context, cur_status, seen_raw, src_tid = row
 
     # Find existing target entity
     target_clean = into_entity.strip().lower()
@@ -356,6 +360,10 @@ def merge_staging_entity(
     SET status = 'merged', reviewed_at = ?, resolution_notes = ?
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
+    from .entity_cast import link_entity_threads
+    tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
+    if tids:
+        link_entity_threads(conn, chat_id, tgt_id, tids, source="staging_merge")
     conn.commit()
     conn.close()
 

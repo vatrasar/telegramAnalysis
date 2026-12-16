@@ -10,17 +10,11 @@ from .thread_resolver import resolve_canonical_thread_id
 from .inspected_threads import get_thread_audit_and_facts
 from .thread_locks import try_acquire_lock, wait_for_thread_lock
 from .chain_context import get_chain_context, format_part_badge, format_full_read_chain_footer
+from .entity_cast import get_thread_cast, format_thread_cast_header
 from watchdog_engine.thread_annotations import get_thread_resolutions, format_thread_entity_header
 
 
-def get_thread(
-    db_path: str,
-    identifier: str,
-    chat_id: Optional[str] = None,
-    full: bool = False,
-    forward: bool = False,
-    backward: bool = False
-) -> Optional[Dict[str, Any]]:
+def get_thread(db_path: str, identifier: str, chat_id: Optional[str] = None, full: bool = False, forward: bool = False, backward: bool = False) -> Optional[Dict[str, Any]]:
     """Fetch full dialogue transcript of a thread by thread_id or message_id."""
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
@@ -130,6 +124,7 @@ def get_thread(
     audit_data, compiled_facts = get_thread_audit_and_facts(conn, row[1], actual_tid)
     chain_ctx = get_chain_context(conn, actual_tid)
     thread_resolutions = get_thread_resolutions(conn, row[1], actual_tid)
+    thread_cast = get_thread_cast(conn, row[1], actual_tid)
     conn.close()
 
     start_d = thread_msgs[0]["date"] if (is_multi_part and thread_msgs) else row[4]
@@ -160,7 +155,8 @@ def get_thread(
         "is_full_chain": is_multi_part,
         "chain_thread_ids": chain_tids,
         "chain_context": chain_ctx,
-        "thread_resolutions": thread_resolutions
+        "thread_resolutions": thread_resolutions,
+        "thread_cast": thread_cast,
     }
 
 
@@ -257,9 +253,9 @@ def print_thread(t: Dict[str, Any], summary_only: bool = False, force: bool = Fa
         _print_audit_section(t["audit"])
     if t.get("facts"):
         _print_facts_section(t["facts"])
-    ent_hdr = format_thread_entity_header(t.get("thread_resolutions"))
-    if ent_hdr:
-        print(ent_hdr)
+    for hdr in (format_thread_entity_header(t.get("thread_resolutions")), format_thread_cast_header(t.get("thread_cast"))):
+        if hdr:
+            print(hdr)
     print("=" * 70)
 
     if summary_only:

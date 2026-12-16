@@ -1059,6 +1059,7 @@ if MODE != "atena":
             await run_system2_disambiguation("stage2_retry")
             run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
         save_checkpoint(CHAT_ID, "", "2_gate1")
+        run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--index-entities"], check=False)
         log(f"✅ Gate #1 PASSED · {db_count('chat_entities', 'chat_id = ?', (CHAT_ID,))} entities registered · {db_count('discovered_facts', 'chat_id = ?', (CHAT_ID,))} facts [{fmt_time(t_s)}]")
 
     # =============================================================================

@@ -73,7 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Entity Disambiguation, Descriptor Registry & Staging Review flags
     parser.add_argument("--entities", action="store_true", help="Display catalog of registered third-party entities for the selected chat")
-    parser.add_argument("--entity-briefs", action="store_true", help="Display 1-line situational index of all entities, or full details when paired with --ids")
+    parser.add_argument("--entity-briefs", action="store_true", help="Display 1-line situational index of core entities (or all with --all), or full details when paired with --ids")
+    parser.add_argument("--all", action="store_true", help="Include minor/incidental entities in --entity-briefs index")
+    parser.add_argument("--search-entities", type=str, metavar="QUERY", help="Hybrid semantic + lexical search across all chat_entities (including minor cast)")
+    parser.add_argument("--index-entities", action="store_true", help="Sync thread_entities, recompute cast tiers, detect confusable pairs, and build entity embeddings")
     parser.add_argument("--ids", type=str, help="Comma-separated entity_ids for --entity-briefs detail retrieval")
     parser.add_argument("--subject-brief", action="store_true", help="Display compact Subject Master Brief and Primary Interlocutor/Dyad context without dumping all facts")
     parser.add_argument("--refresh-subject-brief", action="store_true", help="Synthesize/refresh Subject Master Brief in SQLite via scaledown/summarize")

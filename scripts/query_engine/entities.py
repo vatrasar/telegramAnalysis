@@ -24,7 +24,6 @@ def merge_source_labels(existing: Optional[str], incoming: Any) -> str:
             seen.add(low)
             out.append(clean)
     return ", ".join(out)
-PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
 
 
 def normalize_social_circle(value: Optional[str], verified_role: Optional[str] = None) -> str:
@@ -138,6 +137,8 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_disambiguation_pairs_chat ON entity_disambiguation_pairs(chat_id);")
     conn.commit()
+    from .entity_cast import ensure_entity_cast_schema
+    ensure_entity_cast_schema(conn)
 
 
 def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[str, Any]]:

@@ -39,6 +39,9 @@ python3 .agents/scripts/thread_checklist.py --check -C <chat_id> [--subject "<na
 python3 .agents/scripts/checklist.py --check -C <chat_id> [--subject "<name>"]
 
 # Fact Blackboard & Cast of Characters Inspection (require -C <chat_id> in multi-chat DBs; -C all for read-only cross-chat):
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entity-briefs          # Core cast index (omits minor cast)
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --search-entities "<query>" # Hybrid semantic+lexical search (core+minor)
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entity-briefs --ids <id1,id2> # Full details + confusable warnings
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --entities
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --descriptors
 
