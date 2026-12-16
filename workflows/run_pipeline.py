@@ -789,15 +789,34 @@ if MODE != "atena":
                 except (ValueError, KeyError):
                     pass
 
+        if db_count("staging_entities", "chat_id = ? AND status = 'pending'", (CHAT_ID,)) > 0:
+            cls_res = run_cli(
+                ["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--classify-staging-circles", "--json"],
+                check=False,
+            )
+            if cls_res.returncode == 0 and "{" in cls_res.stdout:
+                try:
+                    cobj = json.loads(cls_res.stdout[cls_res.stdout.index("{"):])
+                    if cobj.get("classified_count", 0) > 0:
+                        log(
+                            f"🏷️ Pre-classified {cobj['classified_count']} staging circle(s) "
+                            f"(S3->S1->S4 escalated={cobj.get('escalated_count', 0)}, {cobj.get('counts', {})})"
+                        )
+                except (ValueError, KeyError):
+                    pass
+
         prompt = (
             f"Execute Logical-Cluster Entity Canonicalization in `{mode}` mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
             "1. Inspect `--pending-reconcile-groups --json` and `--entities` (DO NOT read raw threads and DO NOT run `--entity-profile-queue`).\n"
-            "2. Resolve clear staging items/clusters immediately via `--resolve-entities-batch` (approve genuine third parties with "
-            "`\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"`, merge obvious aliases/nameless duplicates, or reject noise). "
-            "If `investigator_verdict` is `unresolved_ambiguous`, approve with `\"ambiguity_status\": \"ambiguous_identity\"` and `\"possible_same_as\": [...]`.\n"
+            "2. Staging items already have `circle` (`subject|interlocutor|mutual`) pre-classified and verified. "
+            "In `--resolve-entities-batch`, pass `{\"resolutions\": [...], \"approve_remaining\": true}`:\n"
+            "   - Put ONLY exceptions in `resolutions`: `merge` (aliases/duplicates), `reject` (noise), `investigate` (uncertain clusters), "
+            "or `approve` ONLY for items whose `name`, `role`, `circle`, or `ambiguity_status` actually needs editing.\n"
+            "   - Clean items not listed in `resolutions` are auto-approved by `approve_remaining: true` with Watchdog's exact `name`, `role`, and `circle` preserved verbatim.\n"
+            "   - If `investigator_verdict` is `unresolved_ambiguous`, approve explicitly with `\"ambiguity_status\": \"ambiguous_identity\"` and `\"possible_same_as\": [...]`.\n"
             "3. For any UNCERTAIN logical group (conflicting attributes/links, repeated roles like two mothers, unclear `possible_same_as`) -> "
             "DO NOT GUESS! Defer those `staging_id`s via `\"action\": \"investigate\"` (with `group_id`, `candidate_targets`, `reason`) so `entity-investigator` checks Watchdog snippets.\n"
-            "If >10 items total, write `/tmp/reconcile_batch.json` (up to 200 items/file) and pass `--resolve-entities-batch /tmp/reconcile_batch.json`.\n"
+            "If `resolutions` has >10 items, write `/tmp/reconcile_batch.json` (up to 200 items/file) and pass `--resolve-entities-batch /tmp/reconcile_batch.json`.\n"
             "4. Return compact JSON receipt (`approved`, `merged`, `rejected`, `deferred_to_investigator`, `notes`)."
         )
         res = await tracked_agent(mode, prompt, STAGE2_RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
@@ -1334,6 +1353,8 @@ if MODE != "atena":
         pending_dup_flags = db_count("entity_duplicate_flags", "chat_id = ? AND status = 'pending'", (CHAT_ID,))
         if late_pending > 1:
             run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--consolidate-pending-duplicates", "--json"], check=False)
+        if late_pending > 0:
+            run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, *SUBJ_CLI, "--classify-staging-circles", "--json"], check=False)
         dup_block = ""
         if pending_dup_flags > 0:
             dup_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-duplicate-flags", "--json"], check=False)
@@ -1350,7 +1371,7 @@ if MODE != "atena":
         sal_summary = sal_res.stdout[sal_res.stdout.index("{"):] if (sal_res.returncode == 0 and "{" in sal_res.stdout) else "{}"
         s5_prompt = (
             f"Execute Stage 5 Late-Discovery, Duplicate Flag Resolution & Entity Salience Gate for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            f"1. Pending late-staged entities count: {late_pending}. If >0, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.\n"
+            f"1. Pending late-staged entities count: {late_pending}. If >0, inspect `--pending-entities` and resolve via `--resolve-entities-batch` (using `{{\"resolutions\": [...], \"approve_remaining\": true}}` to keep clean pre-classified entities verbatim).\n"
             f"{dup_block}"
             f"2. Review this deterministic post-Stage-4 SQLite Entity Salience Scorecard (top 30 candidates):\n{sal_summary[:12000]}\n"
             "3. Select `qualified_entities` (canonical names only, HARD CAP: AT MOST 20 most important entities; select fewer if fewer are genuinely important) "

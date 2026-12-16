@@ -31,14 +31,14 @@ tools: [read_file, run_command]
    python3 .agents/scripts/query_chat.py -C <chat_id> --pending-reconcile-groups --json
    python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
-2. Resolve staging items via `--resolve-entities-batch` (inline `<= 10`, or JSON file `/tmp/reconcile_batch.json` up to `200`; omit unchanged `canonical_name`/`role`; ALWAYS set `"circle": "subject|interlocutor|mutual"` on approvals):
-   - **Clear from Watchdog attributes/quotes** -> `approve`, `merge`, or `reject` immediately.
+2. Resolve staging items via `--resolve-entities-batch` using `{"resolutions": [...], "approve_remaining": true}` (inline `<= 10` exceptions, or JSON file `/tmp/reconcile_batch.json` up to `200`):
+   - **Pre-classified `circle`:** `staging_entities` already carry verified `circle` (`subject|interlocutor|mutual`). Only include items in `resolutions` when you need to `merge`, `reject`, `investigate`, or explicitly override `canonical_name`/`role`/`circle`/`ambiguity_status`. Clean items are auto-approved verbatim by `"approve_remaining": true` without dropping Watchdog role details.
    - **Uncertain logical group / suspected conflation / unclear `possible_same_as`** -> !FORBID guessing; defer to `entity-investigator` via `"action": "investigate", "group_id": "<grp>", "candidate_targets": [...], "reason": "..."`.
    - **Post-Investigator `unresolved_ambiguous`** -> `approve` with `"ambiguity_status": "ambiguous_identity"` and `"possible_same_as": [{"target": "...", "reason": "...", "thread_id": "..."}]` so downstream stages know the identity link is genuinely unresolved.
 3. Return `{"approved": N, "merged": M, "rejected": K, "deferred_to_investigator": D, "notes": "..."}`.
 
 ### Mode B: Stage 5 Late-Discovery & Salience Gate (`stage5`)
-1. If `staging_entities` has pending rows from Stages 3–4, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.
+1. If `staging_entities` has pending rows from Stages 3–4, inspect `--pending-entities` and resolve via `--resolve-entities-batch` (`{"resolutions": [...], "approve_remaining": true}`).
 2. If `entity_duplicate_flags` has pending rows (check `--pending-duplicate-flags`), resolve EVERY flag via `--merge-registered-entity "<Source>" --into-entity "<Target>" --reason "<proof>"` or `--record-distinct-pair "<A>" "<B>" --reason "<proof>"` BEFORE selecting `qualified_entities`.
 3. Review the pre-injected (or CLI `--entity-salience-report --subject "<Subject>" --json`) post-Stage-4 scorecard (`facts_count`, `total_threads`, `hot_threads`, `audited_threads`, `unaudited_count`, `circle`, `role`).
 4. Apply `STAGE-5-SALIENCE-GATE` and return `{"approved": N, "merged": M, "rejected": K, "qualified_entities": ["<Canonical_Name>", ...]}`.
