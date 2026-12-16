@@ -142,10 +142,13 @@ def _record_suspected_links(
     exclude_key: str = "",
 ) -> None:
     existing_links = {normalize_label(x.get("name", "")) for x in (kp_a.get("possible_same_as") or [])}
+    a_threads = set(kp_a.get("seen_threads") or [])
     for rk, s_prob, p_prob in cand_scores:
         if rk == exclude_key or rk not in known_people or not _passes_link_floor(s_prob, p_prob):
             continue
         target_kp = known_people[rk]
+        if a_threads and (a_threads & set(target_kp.get("seen_threads") or [])):
+            continue
         target_name = target_kp["name"]
         if normalize_label(target_name) in existing_links:
             continue
