@@ -375,7 +375,9 @@ def _remap_links_targets(known: Dict[str, Dict[str, Any]], remap: Dict[str, str]
             tnk = normalize_label(tname)
             if not tnk:
                 continue
-            if tnk in remap:
+            seen_hops: Set[str] = set()
+            while tnk in remap and tnk not in seen_hops:
+                seen_hops.add(tnk)
                 tname = remap[tnk]
                 tnk = normalize_label(tname)
             if not tnk or tnk == nk:

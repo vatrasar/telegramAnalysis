@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .online_merge import (
     MERGE_SAFEGUARD_ACCEPT,
+    build_bounded_candidate_dossier,
     clean_sender_possessive,
     embed_texts_cached,
     evaluate_merge_candidates_multi_noul,
@@ -405,13 +406,18 @@ def run_post_stream_recheck_parallel(
             continue
         _, copied_sl = snapshot_shortlist_immutable(re_sl)
         quote = (kp.get("quotes") or [""])[-1]
+        all_attrs = list(kp.get("attributes") or [])
+        k_attrs = all_attrs if len(all_attrs) <= 12 else (all_attrs[:6] + all_attrs[-6:])
+        subject_dossier = build_bounded_candidate_dossier(
+            "SUBJECT", kp, tid, state.thread_vecs, state.thread_summaries, thread_meta=state.thread_meta
+        )
         work.append((
             nk,
             tid,
             (
-                recheck_item, kp["name"], kp.get("role", ""), list(kp.get("attributes") or []), quote,
+                recheck_item, kp["name"], kp.get("role", ""), k_attrs, quote,
                 copied_sl, state.thread_vecs, state.thread_summaries, api_key, triage_model,
-                decider_fn, state.thread_meta, None,
+                decider_fn, state.thread_meta, None, subject_dossier,
             ),
         ))
 

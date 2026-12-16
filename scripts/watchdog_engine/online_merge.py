@@ -430,6 +430,7 @@ def evaluate_merge_candidates_multi_noul(
     decider_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     thread_meta: Optional[Dict[str, Tuple[int, str]]] = None,
     msg_id: Any = None,
+    subject_dossier: Optional[str] = None,
 ) -> List[Tuple[str, float, float]]:
     """Single-call 2-tier multi-noul System-1 evaluation: strict merge (`same_i`) + uncertainty link (`plausible_i`)."""
     if not shortlist:
@@ -455,20 +456,26 @@ def evaluate_merge_candidates_multi_noul(
         qs[f"plausible_{i}"] = {
             "type": "noul",
             "instructions": (
-                f"PLAUSIBLE SAME-PERSON SUSPICION: Could {cid} ('{kp['name']}') and '{p_name}' in CURRENT THREAD "
+                f"PLAUSIBLE SAME-PERSON SUSPICION: Could {cid} ('{kp['name']}') and '{p_name}' "
                 "plausibly refer to the SAME real-world individual (matching nationality/role/context/traits and NO clear contradiction), "
-                "even if not yet 100% proven? Answer NO if ANY biographical fact contradicts (e.g. different nationality, profession, or distinct numbered suitors), "
-                "if they belong to different chat participants' circles, OR if they have zero concrete overlapping traits/events."
+                "even if not yet 100% proven? Answer NO if: (1) ANY biographical fact contradicts (e.g. different nationality, profession, or distinct numbered suitors), "
+                "(2) they belong to different chat participants' circles, (3) they only share a generic role/relationship label "
+                "(e.g. colleague, friend, ex, sister, boss) in a vague thread with NO overlapping name, nationality, or specific biographical event, "
+                "OR (4) they have zero concrete overlapping traits/events."
             ),
         }
 
     cur_dt = str(item.get("start_date") or "")[:10]
     dlg_slice = extract_centered_dialogue(str(item.get("context") or ""), msg_id, window=18, max_chars=4000)
+    subj_block = f"TARGET PERSON FULL PROFILE:\n{subject_dossier}\n\n" if subject_dossier else ""
+    attrs_preview = p_attrs if subject_dossier else p_attrs[:5]
     state_str = (
         "CANDIDATE EXISTING PEOPLE (with verbatim quotes, dates, & up to 3 thread summaries):\n"
         + "\n\n".join(cand_blocks)
-        + f"\n\nNEW MENTION IN CURRENT THREAD ({item['thread_id']}, date={cur_dt or '?'}):\n"
-        f"Name='{p_name}', Role='{p_role or '?'}', Traits={p_attrs[:5]}\n"
+        + "\n\n"
+        + subj_block
+        + f"NEW MENTION IN CURRENT THREAD ({item['thread_id']}, date={cur_dt or '?'}):\n"
+        f"Name='{p_name}', Role='{p_role or '?'}', Traits={attrs_preview}\n"
         f"Current Quote: {p_quote}\n"
         f"Current Thread Summary: {thread_summaries.get(item['thread_id']) or '(none)'}\n"
         f"Current Dialogue:\n{dlg_slice}"
