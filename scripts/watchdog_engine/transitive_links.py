@@ -13,6 +13,24 @@ MAX_TRANSITIVE_HOPS = 2
 HUB_DEGREE_GUARD = 4
 MIN_BRIDGE_PROFILE_SIM = 0.55
 
+def is_hard_cooccurring(kp_a: Dict[str, Any], kp_b: Dict[str, Any]) -> bool:
+    """Return True if two entities co-occurred in >=2 threads or in a single thread without sharing a name/alias."""
+    sa = set(kp_a.get("seen_threads") or [])
+    sb = set(kp_b.get("seen_threads") or [])
+    overlap = sa & sb
+    if not overlap:
+        return False
+    if len(overlap) >= 2:
+        return True
+    la = {normalize_label(kp_a.get("name", "")), *(normalize_label(a) for a in (kp_a.get("aliases") or []))}
+    lb = {normalize_label(kp_b.get("name", "")), *(normalize_label(a) for a in (kp_b.get("aliases") or []))}
+    la.discard("")
+    lb.discard("")
+    if (la & lb) and len(sa) >= 2 and len(sb) >= 2:
+        return False
+    return True
+
+
 def should_accept_merge(
     pname: str,
     cand_kp: Dict[str, Any],
@@ -70,7 +88,6 @@ def propagate_transitive_links(
             if na and na not in alias_to_key:
                 alias_to_key[na] = k
 
-    seen_map: Dict[str, set] = {k: set(kp.get("seen_threads") or []) for k, kp in known_people.items()}
     direct_edges: Dict[str, Dict[str, Dict[str, Any]]] = {k: {} for k in known_people}
     for u, kp in known_people.items():
         for link in kp.get("possible_same_as") or []:
@@ -79,7 +96,7 @@ def propagate_transitive_links(
             v = alias_to_key.get(normalize_label(link.get("name", "")), "")
             if not v or v == u or v not in known_people:
                 continue
-            if seen_map[u] and (seen_map[u] & seen_map[v]):
+            if is_hard_cooccurring(known_people[u], known_people[v]):
                 continue
             prob = float(link.get("safeguard_prob") or link.get("choice_prob") or 0.0)
             if prob < min_path_prob:
@@ -111,7 +128,7 @@ def propagate_transitive_links(
             for nxt, edge in direct_edges[cur].items():
                 if edge["safeguard_prob"] < min_transitive_prob:
                     continue
-                if seen_map[u] and (seen_map[u] & seen_map[nxt]):
+                if is_hard_cooccurring(known_people[u], known_people[nxt]):
                     continue
                 if not _allows_transitive_bridge(u, cur, nxt, known_people, direct_edges, min_bridge_sim):
                     continue
