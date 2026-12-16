@@ -102,6 +102,20 @@ def link_entity_threads(
     return inserted
 
 
+def _discovered_facts_subject_col(cur: sqlite3.Cursor) -> Optional[str]:
+    """Return the entity/subject column available on discovered_facts, or None."""
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
+    if cur.fetchone()[0] == 0:
+        return None
+    cur.execute("PRAGMA table_info(discovered_facts);")
+    cols = {row[1] for row in cur.fetchall()}
+    if "subject_entity" in cols:
+        return "subject_entity"
+    if "subject" in cols:
+        return "subject"
+    return None
+
+
 def sync_thread_entities_for_chat(conn: sqlite3.Connection, chat_id: str) -> int:
     """Backfill thread_entities from staging_entities, watchdog_extracted_people, resolutions, and facts."""
     ensure_entity_cast_schema(conn)
@@ -180,10 +194,10 @@ def sync_thread_entities_for_chat(conn: sqlite3.Connection, chat_id: str) -> int
             if tid and eid:
                 pairs.add((str(tid).strip(), str(eid).strip(), "resolution"))
 
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
-    if cur.fetchone()[0] > 0:
+    facts_col = _discovered_facts_subject_col(cur)
+    if facts_col:
         cur.execute(
-            "SELECT thread_id, COALESCE(subject_entity, '') FROM discovered_facts WHERE chat_id = ?;",
+            f"SELECT thread_id, COALESCE({facts_col}, '') FROM discovered_facts WHERE chat_id = ?;",
             (chat_id,),
         )
         for tid, subj_ent in cur.fetchall():
@@ -238,10 +252,10 @@ def recompute_cast_tiers(conn: sqlite3.Connection, chat_id: str, max_core: int =
         hot_tids = {r[0] for r in cur.fetchall()}
 
     fact_counts: Dict[str, int] = {}
-    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='discovered_facts';")
-    if cur.fetchone()[0] > 0:
+    facts_col = _discovered_facts_subject_col(cur)
+    if facts_col:
         cur.execute(
-            "SELECT COALESCE(subject_entity, ''), COUNT(*) FROM discovered_facts WHERE chat_id = ? GROUP BY subject_entity;",
+            f"SELECT COALESCE({facts_col}, ''), COUNT(*) FROM discovered_facts WHERE chat_id = ? GROUP BY {facts_col};",
             (chat_id,),
         )
         for s_ent, cnt in cur.fetchall():
