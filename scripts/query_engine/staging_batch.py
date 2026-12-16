@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from .entities import ensure_entities_tables, merge_source_labels
+from .reconcile_groups import defer_staging_to_investigator
 from .staging_entities import (
     approve_staging_entity,
     ensure_staging_tables,
@@ -95,6 +96,8 @@ def resolve_entities_batch(
                 is_ex=bool(item.get("is_ex", False)),
                 is_romantic=bool(item.get("is_romantic", False)),
                 social_circle=item.get("circle") or item.get("social_circle"),
+                ambiguity_status=str(item.get("ambiguity_status") or "clear"),
+                possible_same_as=item.get("possible_same_as"),
             )
         elif action == "merge":
             into_entity = item.get("into_entity")
@@ -119,8 +122,17 @@ def resolve_entities_batch(
                 staging_id=int(staging_id),
                 reason=str(reason),
             )
+        elif action in ("investigate", "defer", "needs_investigation"):
+            res = defer_staging_to_investigator(
+                db_path=db_path,
+                chat_id=chat_id,
+                staging_id=int(staging_id),
+                group_id=item.get("group_id"),
+                reason=str(item.get("reason") or "Uncertain from Watchdog data alone"),
+                candidate_targets=item.get("candidate_targets") or [],
+            )
         else:
-            errors.append({"index": idx, "staging_id": staging_id, "error": f"Unknown action '{action}'. Use approve, merge, or reject."})
+            errors.append({"index": idx, "staging_id": staging_id, "error": f"Unknown action '{action}'. Use approve, merge, reject, or investigate."})
             continue
 
         if "error" in res:

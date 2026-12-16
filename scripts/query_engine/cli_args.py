@@ -237,5 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=str, help="Output directory for --plan-deep-profile-batches entity fact indices")
     parser.add_argument("--flag-duplicate-entity", nargs=2, metavar=("ENTITY_A", "ENTITY_B"), help="Flag two registered entities in chat_entities as suspected duplicates for reconciler merge")
     parser.add_argument("--pending-duplicate-flags", action="store_true", help="Display pending suspected duplicate entity pairs awaiting reconciler resolution")
+    parser.add_argument("--pending-reconcile-groups", action="store_true", help="Display pending staging entities grouped into logical clusters (possible_same_as + shared roles)")
+    parser.add_argument("--submit-investigation-findings", type=str, metavar="FILE_OR_JSON", help="Persist snippet-first entity-investigator verdicts back to staging_entities for reconciler commit")
 
     return parser

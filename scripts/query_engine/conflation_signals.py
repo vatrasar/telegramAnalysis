@@ -41,7 +41,7 @@ NEGATIVE_BOUNDARY_PATTERNS = [
 ]
 
 RARE_STOPWORDS = {
-    "context", "anchors", "anchor", "aliases", "alias", "module", "subject",
+    "context", "anchors", "anchor", "aliases", "alias", "attributes", "threads", "module", "subject",
     "interlocutor", "person", "people", "someone", "something", "unknown",
     "unspecified", "incidental", "discovery", "described", "mentioned", "called",
     "about", "with", "from", "that", "this", "they", "their", "them", "when",

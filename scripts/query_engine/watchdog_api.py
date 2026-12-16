@@ -360,8 +360,8 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
     for cid in target_chats:
         print(f"\n[*] Checking Entity Discovery Gate for chat '{cid}'...")
 
-        # 1. Check pending staging entities
-        cur.execute("SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status = 'pending';", (cid,))
+        # 1. Check pending / needs_investigation staging entities
+        cur.execute("SELECT COUNT(*) FROM staging_entities WHERE chat_id = ? AND status IN ('pending', 'needs_investigation');", (cid,))
         pending_count = cur.fetchone()[0]
         if pending_count > 0:
             cur.execute("SELECT COUNT(*) FROM chat_entities WHERE chat_id = ?;", (cid,))

@@ -1,5 +1,6 @@
 """Entity disambiguation, descriptor registry, and lazy cardinality audits."""
 
+import json
 import re
 import sqlite3
 import datetime as dt_module
@@ -50,6 +51,8 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         is_romantic INTEGER DEFAULT 0,
         social_circle TEXT DEFAULT 'unknown',
         source_labels TEXT DEFAULT '',
+        ambiguity_status TEXT DEFAULT 'clear',
+        possible_same_as_json TEXT DEFAULT '[]',
         confidence TEXT DEFAULT 'unverified',
         first_msg_id INTEGER,
         notes TEXT,
@@ -60,10 +63,9 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("PRAGMA table_info(chat_entities);")
     ce_cols = {col[1] for col in cur.fetchall()}
-    if "social_circle" not in ce_cols:
-        cur.execute("ALTER TABLE chat_entities ADD COLUMN social_circle TEXT DEFAULT 'unknown';")
-    if "source_labels" not in ce_cols:
-        cur.execute("ALTER TABLE chat_entities ADD COLUMN source_labels TEXT DEFAULT '';")
+    for cname, cdef in (("social_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("ambiguity_status", "TEXT DEFAULT 'clear'"), ("possible_same_as_json", "TEXT DEFAULT '[]'")):
+        if cname not in ce_cols:
+            cur.execute(f"ALTER TABLE chat_entities ADD COLUMN {cname} {cdef};")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON chat_entities(chat_id, name_or_alias);")
 
@@ -103,6 +105,9 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         proposed_role TEXT,
         proposed_circle TEXT DEFAULT 'unknown',
         source_labels TEXT DEFAULT '',
+        possible_same_as_json TEXT DEFAULT '[]',
+        quotes_json TEXT DEFAULT '[]',
+        seen_threads_json TEXT DEFAULT '[]',
         anchors TEXT,
         context_notes TEXT,
         source_thread_id TEXT,
@@ -115,10 +120,9 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("PRAGMA table_info(staging_entities);")
     se_cols = {col[1] for col in cur.fetchall()}
-    if "proposed_circle" not in se_cols:
-        cur.execute("ALTER TABLE staging_entities ADD COLUMN proposed_circle TEXT DEFAULT 'unknown';")
-    if "source_labels" not in se_cols:
-        cur.execute("ALTER TABLE staging_entities ADD COLUMN source_labels TEXT DEFAULT '';")
+    for cname, cdef in (("proposed_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("possible_same_as_json", "TEXT DEFAULT '[]'"), ("quotes_json", "TEXT DEFAULT '[]'"), ("seen_threads_json", "TEXT DEFAULT '[]'")):
+        if cname not in se_cols:
+            cur.execute(f"ALTER TABLE staging_entities ADD COLUMN {cname} {cdef};")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_staging_entities_chat_status ON staging_entities(chat_id, status);")
 
     cur.execute("""
@@ -146,6 +150,7 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
     SELECT e.entity_id, e.chat_id, coalesce(c.chat_name, e.chat_id), e.name_or_alias,
            e.verified_role, e.associated_descriptors, e.is_ex_partner, e.is_romantic,
            COALESCE(e.social_circle, 'unknown'), COALESCE(e.source_labels, ''),
+           COALESCE(e.ambiguity_status, 'clear'), COALESCE(e.possible_same_as_json, '[]'),
            e.confidence, e.first_msg_id, e.notes, e.created_at, e.updated_at
     FROM chat_entities e
     LEFT JOIN chats c ON e.chat_id = c.chat_id
@@ -162,21 +167,14 @@ def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[
 
     return [
         {
-            "entity_id": r[0],
-            "chat_id": r[1],
-            "chat_name": r[2],
-            "name_or_alias": r[3],
-            "verified_role": r[4] or "",
-            "associated_descriptors": r[5] or "",
-            "is_ex_partner": bool(r[6]),
-            "is_romantic": bool(r[7]),
-            "social_circle": r[8] or "unknown",
-            "source_labels": r[9] or "",
-            "confidence": r[10] or "verified",
-            "first_msg_id": r[11],
-            "notes": r[12] or "",
-            "created_at": r[13],
-            "updated_at": r[14]
+            "entity_id": r[0], "chat_id": r[1], "chat_name": r[2], "name_or_alias": r[3],
+            "verified_role": r[4] or "", "associated_descriptors": r[5] or "",
+            "is_ex_partner": bool(r[6]), "is_romantic": bool(r[7]),
+            "social_circle": r[8] or "unknown", "source_labels": r[9] or "",
+            "ambiguity_status": r[10] or "clear",
+            "possible_same_as": json.loads(r[11] or "[]"),
+            "confidence": r[12] or "verified", "first_msg_id": r[13],
+            "notes": r[14] or "", "created_at": r[15], "updated_at": r[16],
         }
         for r in rows
     ]
@@ -205,6 +203,8 @@ def print_chat_entities(entities: List[Dict[str, Any]], chat_name: Optional[str]
         desc_notes = e["associated_descriptors"]
         if e["notes"]:
             desc_notes = f"{desc_notes} ({e['notes']})" if desc_notes else e["notes"]
+        if e.get("ambiguity_status") == "ambiguous_identity":
+            desc_notes = f"[AMBIGUOUS] {desc_notes}" if desc_notes else "[AMBIGUOUS]"
         desc_notes = desc_notes[:27]
         print(f"{eid_str:<22} {e['name_or_alias']:<18} {role_str:<22} {circle_str:<13} {ex_str:<5} {rom_str:<5} {desc_notes:<28}")
     print("=" * 116)
@@ -222,7 +222,9 @@ def register_entity(
     first_msg_id: Optional[int] = None,
     notes: Optional[str] = None,
     social_circle: Optional[str] = None,
-    source_labels: Optional[str] = None
+    source_labels: Optional[str] = None,
+    ambiguity_status: str = "clear",
+    possible_same_as: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Register or update a third-party entity in the database."""
     conn = sqlite3.connect(db_path)
@@ -239,11 +241,14 @@ def register_entity(
         from .quote_grounding import normalize_anchor_dates
         notes, date_corrections = normalize_anchor_dates(conn, chat_id, notes)
 
+    ambig_val = ambiguity_status if ambiguity_status in ("clear", "ambiguous_identity") else "clear"
+    links_val = json.dumps(possible_same_as or [], ensure_ascii=False)
     cur.execute("""
     INSERT INTO chat_entities
     (entity_id, chat_id, name_or_alias, verified_role, associated_descriptors,
-     is_ex_partner, is_romantic, social_circle, source_labels, confidence, first_msg_id, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     is_ex_partner, is_romantic, social_circle, source_labels, ambiguity_status, possible_same_as_json,
+     confidence, first_msg_id, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(chat_id, entity_id) DO UPDATE SET
         name_or_alias = excluded.name_or_alias,
         verified_role = coalesce(excluded.verified_role, chat_entities.verified_role),
@@ -252,6 +257,8 @@ def register_entity(
         is_romantic = excluded.is_romantic,
         social_circle = CASE WHEN excluded.social_circle != 'unknown' THEN excluded.social_circle ELSE COALESCE(chat_entities.social_circle, 'unknown') END,
         source_labels = excluded.source_labels,
+        ambiguity_status = CASE WHEN excluded.ambiguity_status = 'ambiguous_identity' THEN 'ambiguous_identity' ELSE COALESCE(chat_entities.ambiguity_status, 'clear') END,
+        possible_same_as_json = CASE WHEN excluded.possible_same_as_json != '[]' THEN excluded.possible_same_as_json ELSE COALESCE(chat_entities.possible_same_as_json, '[]') END,
         confidence = excluded.confidence,
         first_msg_id = coalesce(excluded.first_msg_id, chat_entities.first_msg_id),
         notes = coalesce(excluded.notes, chat_entities.notes),
@@ -259,7 +266,7 @@ def register_entity(
     """, (
         entity_id, chat_id, name_or_alias.strip(), verified_role,
         associated_descriptors, 1 if is_ex_partner else 0, 1 if is_romantic else 0,
-        circle_val, labels_val, confidence, first_msg_id, notes, now_iso, now_iso
+        circle_val, labels_val, ambig_val, links_val, confidence, first_msg_id, notes, now_iso, now_iso
     ))
     conn.commit()
     conn.close()
@@ -269,6 +276,8 @@ def register_entity(
         "name_or_alias": name_or_alias.strip(), "verified_role": verified_role,
         "associated_descriptors": associated_descriptors, "is_ex_partner": is_ex_partner,
         "is_romantic": is_romantic, "social_circle": circle_val, "source_labels": labels_val,
+        "social_circle": circle_val, "source_labels": labels_val,
+        "ambiguity_status": ambig_val, "possible_same_as": possible_same_as or [],
         "confidence": confidence, "first_msg_id": first_msg_id, "notes": notes,
         "date_corrections": date_corrections,
     }
@@ -298,15 +307,9 @@ def get_chat_descriptors(db_path: str, chat_id: Optional[str] = None) -> List[Di
 
     return [
         {
-            "chat_id": r[0],
-            "chat_name": r[1],
-            "descriptor": r[2],
-            "cardinality": r[3],
-            "estimated_count": r[4],
-            "mapped_entity_ids": r[5] or "",
-            "evidence_msg_ids": r[6] or "",
-            "needs_recheck": bool(r[7]),
-            "audited_at": r[8]
+            "chat_id": r[0], "chat_name": r[1], "descriptor": r[2], "cardinality": r[3],
+            "estimated_count": r[4], "mapped_entity_ids": r[5] or "",
+            "evidence_msg_ids": r[6] or "", "needs_recheck": bool(r[7]), "audited_at": r[8],
         }
         for r in rows
     ]
@@ -470,11 +473,8 @@ def audit_descriptor(
 def print_descriptor_audit(audit: Dict[str, Any]) -> None:
     """Print ASCII report of lazy descriptor cardinality audit."""
     print("\n" + "=" * 80)
-    print(f"🔬 LAZY DESCRIPTOR CARDINALITY AUDIT: '{audit['descriptor']}'")
-    print(f"   Chat ID:          {audit['chat_id']}")
-    print(f"   Total Mentions:   {audit['total_mentions']}")
-    print(f"   Result:           {audit['cardinality']} (Estimated Count: {audit['estimated_count']})")
-    print("=" * 80)
+    print(f"🔬 LAZY DESCRIPTOR CARDINALITY AUDIT: '{audit['descriptor']}' (chat={audit['chat_id']}, mentions={audit['total_mentions']})")
+    print(f"   Result: {audit['cardinality']} (Estimated Count: {audit['estimated_count']})\n" + "=" * 80)
 
     if audit["mapped_entities"]:
         print(f"🔗 Mapped Known Entities: {', '.join(audit['mapped_entities'])}")

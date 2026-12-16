@@ -1,5 +1,6 @@
 """Concurrent Process A + B runner, SQLite-cached parallel preflight, System-1 noise filter, and staging prep."""
 
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -110,7 +111,8 @@ def prepare_staging_from_watchdog(
     pending_staging = {normalize_label(r[0]) for r in cur.fetchall() if r[0]}
 
     cur.execute(
-        "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, quotes_json "
+        "SELECT person_id, name_or_alias, norm_key, role, attributes_json, first_thread_id, seen_threads_json, quotes_json, "
+        "COALESCE(possible_same_as_json, '[]') "
         "FROM watchdog_extracted_people WHERE chat_id = ? AND status = 'raw' "
         "AND COALESCE(audit_status, 'pending') != 'rejected';",
         (chat_id,),
@@ -123,14 +125,14 @@ def prepare_staging_from_watchdog(
         for tok in token_bag(ename):
             if len(tok) >= 3:
                 token_owners.setdefault(tok, set()).add(ename)
-    for _, name, _, _, _, _, _, _ in raw_rows:
+    for _, name, _, _, _, _, _, _, _ in raw_rows:
         for tok in token_bag(str(name or "")):
             if len(tok) >= 3:
                 token_owners.setdefault(tok, set()).add(str(name or ""))
 
     to_screen: List[Dict[str, Any]] = []
     already_known_ids: List[int] = []
-    for pid, name, nk, role, attrs_raw, first_tid, seen_raw, quotes_raw in raw_rows:
+    for pid, name, nk, role, attrs_raw, first_tid, seen_raw, quotes_raw, links_raw in raw_rows:
         norm_k = nk or normalize_label(name)
         if norm_k in existing_entities or norm_k in pending_staging:
             already_known_ids.append(pid)
@@ -151,6 +153,8 @@ def prepare_staging_from_watchdog(
             "first_thread_id": first_tid or "",
             "seen_threads": load_json_list(seen_raw),
             "quotes": load_json_list(quotes_raw)[:2],
+            "quotes_full": load_json_list(quotes_raw)[:5],
+            "possible_same_as_json": links_raw or "[]",
             "homonym_peers": peers,
         })
 
@@ -206,6 +210,9 @@ def prepare_staging_from_watchdog(
             thread_id=item["first_thread_id"] or (item["seen_threads"][0] if item["seen_threads"] else None),
             proposed_by="watchdog-v2",
             source_labels=labels_csv or None,
+            possible_same_as_json=item["possible_same_as_json"],
+            quotes_json=json.dumps(item["quotes_full"], ensure_ascii=False),
+            seen_threads_json=json.dumps(item["seen_threads"], ensure_ascii=False),
         )
         wc = connect_wal(db_path)
         wc.execute(

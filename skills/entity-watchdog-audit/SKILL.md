@@ -18,11 +18,12 @@ description: >-
    - **Process B (Parallel, 100% threads):** System 1 gates standalone shorthand/title/demographic identifiers -> `extraction_model` (with `msg_id` & schema descriptions) -> Python drops bare pronouns & chat participants -> **3-zone System-1 verification** (auto-prunes `<0.35` generic words, keeps `>=0.45`, **Retry #2** on gray-zone `0.35..0.45` or `missed_identifier`) -> `watchdog_escalations` on second failure.
    - **Escalation Resolution & Shift Rotation:** `watchdog-supervisor` reads ONLY the isolated thread + chain summary printed by the CLI, writes directly to SQLite via `--resolve-watchdog-escalation <id> --resolution '<JSON>'` (or `--no-findings`), and rotates cleanly every **8 escalations** (`status="ROTATE"` -> fresh supervisor shift in `run_pipeline.py`).
    - **Normalization:** Lightweight non-reasoning `normalization_model` folds declensions/plurals across `watchdog_identifiers`, `watchdog_extracted_people`, `watchdog_attribute_evidence`, and `watchdog_identifier_evidence`.
-2. **Post-Watchdog Hallucination Audit (`watchdog-auditor`) & Staging:**
-   - Single `watchdog-auditor` loops `--watchdog-audit-batch` (context-budgeted `msg_id ± 3` snippets + thread/chain summaries; selective `-t <thread_id>` only if ambiguous) and commits `--apply-watchdog-audit '<JSON>'` (verify/drop/reassign).
-   - Finalize System-1 noise filter & staging via `--finalize-watchdog-staging`.
-3. **Lightweight Canonicalization:**
-   Run `--consolidate-pending-duplicates`, then `entity-reconciler` resolves `--pending-entities` via `--resolve-entities-batch` (setting `circle: subject|interlocutor|mutual`, without reading raw threads).
+2. **Direct Watchdog Staging (`--finalize-watchdog-staging`):**
+   - Runs System-1 noise filter over Watchdog v2a extractions and stages verified candidates directly into `staging_entities` (preserving `possible_same_as_json`, `quotes_json` with `msg_id` anchors, and `seen_threads_json`).
+3. **Logical-Cluster Canonicalization (`entity-reconciler` -> `entity-investigator`):**
+   - Run `--consolidate-pending-duplicates`, then `entity-reconciler` inspects `--pending-reconcile-groups --json` + `--entities` (without reading raw threads).
+   - Clear items/clusters are resolved immediately via `--resolve-entities-batch` (`approve`/`merge`/`reject` with `circle: subject|interlocutor|mutual`).
+   - Uncertain logical groups are deferred (`"action": "investigate"`) to `entity-investigator`, which inspects Watchdog-marked `msg_anchors`/`seen_threads` **via snippets first** (`--around <msg_id> -n 5` / `-ts <tids> --mentions`) and submits `--submit-investigation-findings`. If genuinely unresolved, `entity-reconciler` approves with `"ambiguity_status": "ambiguous_identity"` and `"possible_same_as": [...]` persisted in `chat_entities`.
 4. **Central Dyad:** `interlocutor-dyad-profiler` registers `Chat Subject`, `Primary Interlocutor`, and `Interlocutor_Dyad`.
 5. **Cross-Reference & Per-Thread Disambiguation (`--disambiguate-identifiers`):**
    ```bash

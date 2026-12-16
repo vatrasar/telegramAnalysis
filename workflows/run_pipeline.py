@@ -159,6 +159,7 @@ STAGE2_RECONCILER_SCHEMA = {
         "approved": INT,
         "merged": INT,
         "rejected": INT,
+        "deferred_to_investigator": INT,
         "notes": STR,
     },
     "required": ["approved", "merged", "rejected"],
@@ -172,17 +173,6 @@ WATCHDOG_SUPERVISOR_SCHEMA = {
         "notes": STR,
     },
     "required": ["status", "escalations_resolved"],
-}
-
-WATCHDOG_AUDITOR_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "audited_batches": INT,
-        "dropped_total": INT,
-        "reassigned_total": INT,
-        "notes": STR,
-    },
-    "required": ["audited_batches", "dropped_total", "reassigned_total"],
 }
 
 STAGE5_RECONCILER_SCHEMA = {
@@ -809,14 +799,44 @@ if MODE != "atena":
                     pass
 
         prompt = (
-            f"Execute Lightweight Entity Canonicalization in `{mode}` mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-            "1. Inspect `--pending-entities` and `--entities` (DO NOT read raw threads and DO NOT run `--entity-profile-queue`).\n"
-            "2. Resolve all pending staging items via `--resolve-entities-batch` (approve genuine third parties with "
-            "`\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"`, merge aliases/nameless labels into canonical entities, or reject remaining noise). "
-            "If >10 items remain, write a compact JSON array file (up to 200 items/file) and pass `--resolve-entities-batch /tmp/reconcile_batch.json`.\n"
-            "3. Return compact JSON receipt (`approved`, `merged`, `rejected`, `notes`)."
+            f"Execute Logical-Cluster Entity Canonicalization in `{mode}` mode for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
+            "1. Inspect `--pending-reconcile-groups --json` and `--entities` (DO NOT read raw threads and DO NOT run `--entity-profile-queue`).\n"
+            "2. Resolve clear staging items/clusters immediately via `--resolve-entities-batch` (approve genuine third parties with "
+            "`\"circle\": \"subject\"|\"interlocutor\"|\"mutual\"`, merge obvious aliases/nameless duplicates, or reject noise). "
+            "If `investigator_verdict` is `unresolved_ambiguous`, approve with `\"ambiguity_status\": \"ambiguous_identity\"` and `\"possible_same_as\": [...]`.\n"
+            "3. For any UNCERTAIN logical group (conflicting attributes/links, repeated roles like two mothers, unclear `possible_same_as`) -> "
+            "DO NOT GUESS! Defer those `staging_id`s via `\"action\": \"investigate\"` (with `group_id`, `candidate_targets`, `reason`) so `entity-investigator` checks Watchdog snippets.\n"
+            "If >10 items total, write `/tmp/reconcile_batch.json` (up to 200 items/file) and pass `--resolve-entities-batch /tmp/reconcile_batch.json`.\n"
+            "4. Return compact JSON receipt (`approved`, `merged`, `rejected`, `deferred_to_investigator`, `notes`)."
         )
-        return await tracked_agent(mode, prompt, STAGE2_RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
+        res = await tracked_agent(mode, prompt, STAGE2_RECONCILER_SCHEMA, role=f"Entity Reconciler ({mode})", type_name="entity-reconciler")
+        if mode == "stage2" and db_count("staging_entities", "chat_id = ? AND status = 'needs_investigation'", (CHAT_ID,)) > 0:
+            grp_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-reconcile-groups", "--json"], check=False)
+            inv_groups = []
+            if grp_res.returncode == 0 and "{" in grp_res.stdout:
+                try:
+                    inv_groups = json.loads(grp_res.stdout[grp_res.stdout.index("{"):]).get("needs_investigation_groups", [])
+                except (ValueError, KeyError):
+                    inv_groups = []
+            if inv_groups:
+                log(f"🔎 Dispatching `entity-investigator` on {len(inv_groups)} uncertain logical group(s) (snippet-first around Watchdog anchors)...")
+                def make_group_investigator(grp: Dict[str, Any]):
+                    ip = (
+                        f"Investigate uncertain Watchdog staging group `{grp['group_id']}` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`):\n"
+                        f"{json.dumps(grp['members'], ensure_ascii=False, indent=1)}\n"
+                        "RULES:\n"
+                        "1. Start with SNIPPETS around Watchdog-marked `msg_anchors` / `seen_threads` (`--around <msg_id> -n 5` or `-ts <tids> --mentions \"<Name>\"`). Escalate to `-t <tid>` ONLY if snippets are genuinely ambiguous. NEVER bulk-read all threads.\n"
+                        "2. Determine whether members are the SAME person, DISTINCT people, or genuinely UNRESOLVED_AMBIGUOUS.\n"
+                        f"3. Persist verdicts via `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --submit-investigation-findings '<JSON>'` "
+                        "(array of `{staging_id, verdict: resolved_approve|resolved_merge|resolved_reject|unresolved_ambiguous, target_entity, role, circle, candidate_targets, proof}`).\n"
+                        "4. Return compact JSON receipt."
+                    )
+                    return tracked_agent("stage2_investigate", ip, RECEIPT_SCHEMA, role=f"Investigate Group {grp['group_id']}", type_name="entity-investigator")
+                await run_batched(inv_groups, make_group_investigator)
+                post_res = await run_stage2_canonicalization("stage2_post_investigate")
+                for k in ("approved", "merged", "rejected"):
+                    res[k] = int(res.get(k, 0)) + int(post_res.get(k, 0))
+        return res
 
     async def run_system2_disambiguation(mode: str = "stage2") -> None:
         pend_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--pending-disambiguations", "--json"], check=False)
@@ -985,32 +1005,11 @@ if MODE != "atena":
             save_checkpoint(CHAT_ID, "", "2a_watchdog")
 
         if s2_plan["run_2a_audit"]:
-            pend_audit = (
-                db_count("watchdog_extracted_people", "chat_id = ? AND status = 'raw' AND COALESCE(audit_status, 'pending') = 'pending'", (CHAT_ID,))
-                + db_count("watchdog_attribute_evidence", "chat_id = ? AND audit_status = 'pending'", (CHAT_ID,))
-                + db_count("watchdog_identifiers", "chat_id = ? AND COALESCE(audit_status, 'pending') = 'pending'", (CHAT_ID,))
-            )
-            if pend_audit > 0:
-                log(f"▸ Running single `watchdog-auditor` over paginated snippets ({pend_audit} pending item(s))...")
-                aud_res = await tracked_agent(
-                    "stage2",
-                    f"Audit Watchdog v2 extractions for hallucinations in chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
-                    f"1. Loop `python3 .agents/scripts/query_chat.py -C {CHAT_ID} --watchdog-audit-batch` -> inspect snippets & summaries "
-                    "(escalating to `-t <thread_id>` ONLY when ambiguous) -> commit via `--apply-watchdog-audit '<JSON>'` until `remaining_pending_groups == 0`.\n"
-                    "2. Stay concise; return compact JSON receipt (`audited_batches`, `dropped_total`, `reassigned_total`, `notes`).",
-                    WATCHDOG_AUDITOR_SCHEMA,
-                    role=f"Watchdog Auditor ({CHAT_ID})",
-                    type_name="watchdog-auditor",
-                )
-                log(
-                    f"🧹 Watchdog Auditor: {aud_res.get('audited_batches', 0)} batch(es) · "
-                    f"dropped={aud_res.get('dropped_total', 0)} · reassigned={aud_res.get('reassigned_total', 0)}"
-                )
             st_res = run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--finalize-watchdog-staging", "--json"])
             try:
                 st_obj = json.loads(st_res.stdout[st_res.stdout.index("{"):]).get("staging", {})
                 log(
-                    f"▸ Watchdog staging finalized: staged={st_obj.get('staged_for_reconciler', 0)} "
+                    f"▸ Watchdog staging finalized (direct Watchdog v2a -> staging_entities): staged={st_obj.get('staged_for_reconciler', 0)} "
                     f"(filtered {st_obj.get('filtered_noise', 0)} noise)"
                 )
             except (ValueError, KeyError):

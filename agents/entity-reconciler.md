@@ -25,14 +25,17 @@ tools: [read_file, run_command]
 
 ## 2. Modes
 
-### Mode A: Stage 2 Canonicalization (`stage2`)
-1. Inspect staging & registry:
+### Mode A: Stage 2 Canonicalization (`stage2` / `stage2_post_investigate`)
+1. Inspect logical staging clusters & registry (NEVER read raw threads):
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --pending-entities
+   python3 .agents/scripts/query_chat.py -C <chat_id> --pending-reconcile-groups --json
    python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
-2. Resolve pending proposals via `--resolve-entities-batch` (inline `<= 10`, or JSON file `/tmp/reconcile_batch.json` up to `200`; omit unchanged `canonical_name`/`role`; ALWAYS set `"circle": "subject|interlocutor|mutual"` on approvals).
-3. Return `{"approved": N, "merged": M, "rejected": K, "notes": "..."}`.
+2. Resolve staging items via `--resolve-entities-batch` (inline `<= 10`, or JSON file `/tmp/reconcile_batch.json` up to `200`; omit unchanged `canonical_name`/`role`; ALWAYS set `"circle": "subject|interlocutor|mutual"` on approvals):
+   - **Clear from Watchdog attributes/quotes** -> `approve`, `merge`, or `reject` immediately.
+   - **Uncertain logical group / suspected conflation / unclear `possible_same_as`** -> !FORBID guessing; defer to `entity-investigator` via `"action": "investigate", "group_id": "<grp>", "candidate_targets": [...], "reason": "..."`.
+   - **Post-Investigator `unresolved_ambiguous`** -> `approve` with `"ambiguity_status": "ambiguous_identity"` and `"possible_same_as": [{"target": "...", "reason": "...", "thread_id": "..."}]` so downstream stages know the identity link is genuinely unresolved.
+3. Return `{"approved": N, "merged": M, "rejected": K, "deferred_to_investigator": D, "notes": "..."}`.
 
 ### Mode B: Stage 5 Late-Discovery & Salience Gate (`stage5`)
 1. If `staging_entities` has pending rows from Stages 3–4, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.

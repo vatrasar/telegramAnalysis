@@ -40,11 +40,13 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
     run_plan_s5 = getattr(args, "plan_deep_profile_batches", False)
     flag_dup_pair = getattr(args, "flag_duplicate_entity", None)
     show_dup_flags = getattr(args, "pending_duplicate_flags", False)
+    show_rec_groups = getattr(args, "pending_reconcile_groups", False)
+    submit_inv = getattr(args, "submit_investigation_findings", None)
 
     if not any([
         run_wd, show_wd_esc, resolve_wd_esc is not None, run_wd_audit, apply_wd_audit, finalize_wd_stage,
         run_disambig, show_pending_disambig, resolve_disambig_raw, run_salience, run_plan_s5,
-        flag_dup_pair, show_dup_flags,
+        flag_dup_pair, show_dup_flags, show_rec_groups, submit_inv,
     ]):
         return False
 
@@ -69,6 +71,25 @@ def handle_watchdog_v2_actions(args: Any, resolved_chat_id: Optional[str]) -> bo
         run_identifier_disambiguation,
         run_watchdog_scan_v2,
     )
+
+    if show_rec_groups:
+        from .reconcile_groups import build_reconcile_groups, print_reconcile_groups
+        rep = build_reconcile_groups(args.db, resolved_chat_id)
+        if getattr(args, "json", False):
+            print(json.dumps(rep, indent=2, ensure_ascii=False))
+        else:
+            print_reconcile_groups(rep)
+        return True
+
+    if submit_inv:
+        from .reconcile_groups import submit_investigation_findings
+        payload = open(submit_inv, "r", encoding="utf-8").read() if os.path.isfile(submit_inv) else submit_inv
+        res = submit_investigation_findings(args.db, resolved_chat_id, payload)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"[✓] Submitted investigation findings ({resolved_chat_id}): updated={res.get('updated_count', 0)}.")
+        return True
 
     if flag_dup_pair:
         ent_a, ent_b = flag_dup_pair[0], flag_dup_pair[1]
