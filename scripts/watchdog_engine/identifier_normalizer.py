@@ -84,12 +84,14 @@ def _merge_possible_links(
     cmap: Dict[str, str],
     self_norm: str,
 ) -> List[Dict[str, Any]]:
+    cmap_norm = {normalize_label(k): v for k, v in cmap.items() if normalize_label(k)}
     by_norm: Dict[str, Dict[str, Any]] = {}
     for item in [*existing, *additions]:
         raw_name = str(item.get("name") or "").strip()
         if not raw_name:
             continue
-        mapped_name = cmap.get(raw_name, raw_name).strip() or raw_name
+        mapped_name = cmap.get(raw_name) or cmap_norm.get(normalize_label(raw_name)) or raw_name
+        mapped_name = str(mapped_name).strip() or raw_name
         nk = normalize_label(mapped_name)
         if not nk or nk == self_norm:
             continue
