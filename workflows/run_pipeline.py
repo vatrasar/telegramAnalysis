@@ -1180,7 +1180,11 @@ if MODE != "atena":
             auto_nodata_spheres = []
             for sp in target_spheres:
                 letter = sp[0]
-                facts_cnt = db_count("discovered_facts", "chat_id = ? AND upper(coalesce(sphere_id, '')) = ?", (CHAT_ID, letter))
+                facts_cnt = db_count(
+                    "discovered_facts",
+                    "chat_id = ? AND (',' || replace(upper(coalesce(sphere_id, '')), ' ', '') || ',') LIKE ?",
+                    (CHAT_ID, f"%,{letter.upper()},%"),
+                )
                 comp_cnt_sp = db_count("life_spheres_checklist", "chat_id = ? AND sphere_id = ? AND status = 'completed'", (SCOPED_CHAT_ID, letter))
                 unaudited_tids = triaged_by_sphere.get(letter, set()) - full_inspected_tids
                 if facts_cnt == 0 and comp_cnt_sp == 0 and not unaudited_tids:
@@ -1543,8 +1547,8 @@ else:
             has_facts = any(
                 db_count(
                     "discovered_facts",
-                    "chat_id = ? AND upper(coalesce(sphere_id, '')) = ? AND lower(coalesce(subject, '')) = lower(?)",
-                    (cid, letter, SUBJECT),
+                    "chat_id = ? AND (',' || replace(upper(coalesce(sphere_id, '')), ' ', '') || ',') LIKE ? AND lower(coalesce(subject, '')) = lower(?)",
+                    (cid, f"%,{letter.upper()},%", SUBJECT),
                 ) > 0
                 for cid in SUBJECT_CHATS
             )
