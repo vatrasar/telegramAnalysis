@@ -108,7 +108,7 @@ def test_triage_connectivity(api_key: str, triage_model: str) -> int:
     masked_key = f"{api_key[:7]}...{api_key[-4:]}" if len(api_key) > 12 else "***"
     print(f"[*] Testing System-1 Triage Router (Model: {triage_model}, Key: {masked_key})...")
 
-    is_decision_model = any(keyword in triage_model.lower() for keyword in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(keyword in triage_model.lower() for keyword in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     headers = {
         "Authorization": f"Bearer {api_key}",

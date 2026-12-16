@@ -30,7 +30,7 @@ ANONYMOUS_DISTINCT_NOUL_THRESHOLD = 0.15
 
 def _is_decision_model(model: str) -> bool:
     """Check if model targets the native OpenRouter Decisions API."""
-    return any(k in (model or "").lower() for k in ["decider", "decision", "jev", "systemone"])
+    return any(k in (model or "").lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
 
 def _call_openrouter_decisions(

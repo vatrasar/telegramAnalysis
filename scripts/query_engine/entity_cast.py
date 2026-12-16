@@ -433,8 +433,14 @@ def get_confusable_warnings(conn: sqlite3.Connection, chat_id: str, entity_id: s
 
 def get_thread_cast(conn: sqlite3.Connection, chat_id: str, thread_id: str) -> List[Dict[str, Any]]:
     """Return compact cast bios and confusable hints for all entities linked to a thread."""
-    ensure_entity_cast_schema(conn)
     cur = conn.cursor()
+    tbls = {
+        r[0]
+        for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "chat_entities" not in tbls:
+        return []
+    ensure_entity_cast_schema(conn)
     cur.execute(
         "SELECT ce.entity_id, ce.name_or_alias, COALESCE(ce.verified_role, ''), "
         "COALESCE(ce.social_circle, 'unknown'), COALESCE(ce.cast_tier, 'core'), COALESCE(ce.notes, '') "

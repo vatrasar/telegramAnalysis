@@ -136,7 +136,7 @@ def evaluate_candidate_system1(
             state_lines.append(f"[{idx}] {snip}")
 
     state_text = "\n".join(state_lines)
-    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     if is_decision_model:
         url = "https://openrouter.ai/api/alpha/decisions"

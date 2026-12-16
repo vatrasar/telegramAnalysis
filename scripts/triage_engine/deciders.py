@@ -52,7 +52,7 @@ def evaluate_single_thread(
             "raw_response": "{}"
         }
 
-    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     if is_decision_model:
         res = call_openrouter_decisions(
@@ -104,7 +104,7 @@ def verify_unregistered_entities_decider(
         f"Only flag actual personal, social, romantic, familial, medical, or professional contacts interacting with or personally known to the participants."
     )
 
-    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     if is_decision_model:
         payload = {
@@ -212,7 +212,7 @@ def verify_secondary_anomaly_decider(
         f"not covered by the already identified event(s) above?"
     )
 
-    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     if is_decision_model:
         payload = {

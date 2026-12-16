@@ -117,7 +117,7 @@ def verify_thread_with_system1(
         "X-Title": "Entity Presence System-1 Decision"
     }
 
-    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone"])
+    is_decision_model = any(k in model.lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
     if is_decision_model:
         payload = {
