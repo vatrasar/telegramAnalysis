@@ -303,7 +303,7 @@ def run_post_stream_sys3_polish(
         t_labels = list(kp.get("_thread_people_labels") or [])
         tasks.append((
             nk, obs_labels, kp.get("role", ""), list(kp.get("attributes") or []),
-            state.thread_summaries.get(last_tid, ""), other_labels, t_labels,
+            "", other_labels, t_labels,
         ))
 
     def _polish_one(t: Tuple[str, List[str], str, List[str], str, List[str], List[str]]) -> Tuple[str, str]:
