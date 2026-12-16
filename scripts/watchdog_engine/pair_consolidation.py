@@ -12,8 +12,8 @@ from .transitive_links import is_hard_cooccurring
 
 CONTRA_VETO_FLOOR = 0.38
 PAIR_MERGE_SAME_ACCEPT = 0.80
-PAIR_MERGE_OVERLAP_FLOOR = 0.55
-PAIR_MERGE_SLAM_SAME = 0.92
+PAIR_MERGE_OVERLAP_FLOOR = 0.48
+PAIR_MERGE_SLAM_SAME = 0.88
 PAIR_MERGE_COMBO_SAME = 0.65
 PAIR_MERGE_COMBO_OVERLAP = 0.80
 PAIR_LINK_SAME_FLOOR = 0.55
@@ -78,11 +78,7 @@ def evaluate_pair_atomic_noul(
     }
     decider = decider_fn or call_decisions_api
     ans = decider(state_str, qs, api_key, triage_model, title="1-on-1 Atomic Entity Audit")
-    return (
-        extract_noul_prob(ans.get("same_person")),
-        extract_noul_prob(ans.get("has_contradiction")),
-        extract_noul_prob(ans.get("specific_overlap")),
-    )
+    return (extract_noul_prob(ans.get("same_person")), extract_noul_prob(ans.get("has_contradiction")), extract_noul_prob(ans.get("specific_overlap")))
 
 
 def _remove_direct_link(kp: Dict[str, Any], target_norm: str) -> None:
@@ -231,6 +227,10 @@ def run_post_stream_consolidation(
         k: ({normalize_label(kp.get("name", "")), *(normalize_label(a) for a in (kp.get("aliases") or []))} - {""})
         for k, kp in known.items()
     }
+    base_cache: Dict[str, Set[str]] = {
+        k: {s for lbl in [kp.get("name", ""), *(kp.get("aliases") or [])] for s in [normalize_label(lbl.split("(")[0])] if len(s) >= 2}
+        for k, kp in known.items()
+    }
 
     def _pair_priority(pair: Tuple[str, str]) -> float:
         u, v = pair
@@ -273,9 +273,7 @@ def run_post_stream_consolidation(
 
     def _is_contested_pair(a: str, b: str, same_p: float = 0.0) -> bool:
         """True if a or b has another merge-level match w that is explicitly contradicted (cannot_link) with the other side."""
-        # If a and b share an exact normalized name/alias and have overwhelming match confidence (>=0.92),
-        # a noisy veto on a third sub-variant must not split an obvious identity (e.g. Caleb (CJ), Ismi's mother).
-        if same_p >= 0.92 and (label_cache.get(a, set()) & label_cache.get(b, set())):
+        if same_p >= 0.92 and ((label_cache.get(a, set()) & label_cache.get(b, set())) or (base_cache.get(a, set()) & base_cache.get(b, set()))):
             return False
         for w in positive_matches.get(a, set()):
             rw = _resolve(w)
@@ -315,6 +313,7 @@ def run_post_stream_consolidation(
             pos_other = positive_matches.pop(other, set())
             positive_matches.setdefault(kept, set()).update(pos_other)
             label_cache.setdefault(kept, set()).update(label_cache.get(other, set()))
+            base_cache.setdefault(kept, set()).update(base_cache.get(other, set()))
             log_progress(f"  [Consolidate Merge] {ra} + {rb} (same={same_p:.2f}, contra={contra_p:.2f}, ov={overlap_p:.2f})")
 
     while remaining:
@@ -401,7 +400,8 @@ def run_post_stream_consolidation(
                 vetoes += 1
                 continue
             is_merge_hit = (
-                same_p >= PAIR_MERGE_SLAM_SAME
+                (same_p >= PAIR_MERGE_SLAM_SAME and contra_p < 0.05)
+                or same_p >= 0.92
                 or (same_p >= accept_threshold and overlap_p >= PAIR_MERGE_OVERLAP_FLOOR)
                 or (same_p >= PAIR_MERGE_COMBO_SAME and overlap_p >= PAIR_MERGE_COMBO_OVERLAP)
             )
