@@ -16,8 +16,8 @@ from .schema import normalize_label
 from .transitive_links import MERGE_SAFEGUARD_GRAY, TRANSITIVE_MIN_PROB, propagate_transitive_links
 
 MERGE_SAFEGUARD_ACCEPT = 0.85
-MERGE_MIN_EVIDENCE_FLOOR = 0.45
-MERGE_HIGH_PLAUSIBLE_FLOOR = 0.35
+MERGE_MIN_EVIDENCE_FLOOR = 0.20
+MERGE_HIGH_PLAUSIBLE_FLOOR = 0.12
 MAX_CAND_SUMMARIES = 3
 MAX_CAND_CONTEXT_CHARS = 1400
 
@@ -456,12 +456,10 @@ def evaluate_merge_candidates_multi_noul(
         qs[f"plausible_{i}"] = {
             "type": "noul",
             "instructions": (
-                f"PLAUSIBLE SAME-PERSON SUSPICION: Could {cid} ('{kp['name']}') and '{p_name}' "
+                f"PLAUSIBLE SAME-PERSON SUSPICION: Could {cid} ('{kp['name']}') and '{p_name}' in CURRENT THREAD "
                 "plausibly refer to the SAME real-world individual (matching nationality/role/context/traits and NO clear contradiction), "
-                "even if not yet 100% proven? Answer NO if: (1) ANY biographical fact contradicts (e.g. different nationality, profession, or distinct numbered suitors), "
-                "(2) they belong to different chat participants' circles, (3) they only share a generic role/relationship label "
-                "(e.g. colleague, friend, ex, sister, boss) in a vague thread with NO overlapping name, nationality, or specific biographical event, "
-                "OR (4) they have zero concrete overlapping traits/events."
+                "even if not yet 100% proven? Answer NO if ANY biographical fact contradicts (e.g. different nationality, profession, or distinct numbered suitors), "
+                "if they belong to different chat participants' circles, OR if they have zero concrete overlapping traits/events."
             ),
         }
 
