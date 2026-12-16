@@ -1620,9 +1620,9 @@ else:
         CHAPTER_SPECS.append((cs["filename"], f"Custom Section — {cs['title']}: {cs['rationale']}", True))
 
     anchor_rule = (
-        f"- MULTI-CHAT ANCHOR FORMAT: cite quotes with exact `[<ChatLabel> #<msg_id> | YYYY-MM-DD]` as shown in `--export-facts`; run `cast_table.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR}`."
+        f"- MULTI-CHAT ANCHOR FORMAT: cite quotes with exact `[<ChatLabel> #<msg_id> | YYYY-MM-DD]` as shown in `--export-facts`; inspect cast via `cast_table.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --list`."
         if MULTI_CHAT
-        else f"- ANCHOR FORMAT: `[#<msg_id> | YYYY-MM-DD]`; run `cast_table.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR}`."
+        else f"- ANCHOR FORMAT: `[#<msg_id> | YYYY-MM-DD]`; inspect cast via `cast_table.py -C {STAGE6_CHAT_ARG}{SUBJ_CLI_STR} --list`."
     )
 
     async def draft_and_audit_chapter(spec: Tuple[str, str, bool], extra_context: str = "") -> Dict[str, Any]:
