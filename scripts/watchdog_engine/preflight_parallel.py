@@ -310,6 +310,25 @@ def run_phase2a_parallel_extract_and_verify(
     # LPT scheduling: process longest dialogues first so tail latency does not stall the pool
     todo_items.sort(key=lambda it: len(str(it.get("context") or "")), reverse=True)
     workers = max(1, int(concurrency))
+    _ROLE_SCHEMA = {
+        "type": "object", "required": ["corrected_roles"], "additionalProperties": False,
+        "properties": {"corrected_roles": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "role": {"type": "string"}}, "required": ["name", "role"], "additionalProperties": False}}},
+    }
+    _ROLE_SYS = "Correct ONLY the flagged roles based strictly on THREAD DIALOGUE. Assign the accurate role (with the right chat participant's circle) or '' if unstated/ambiguous."
+
+    def _repair_bad_roles(item: Dict[str, Any], kept_new: List[Dict[str, Any]], bad_roles: List[Dict[str, Any]]) -> int:
+        if not bad_roles or not kept_new:
+            return 0
+        lines = "\n".join(f"- '{b['name']}': previous role '{b['bad_role']}' was flagged as inaccurate/misattributed (P={b['prob']:.2f})." for b in bad_roles)
+        rep = extractor(f"FLAGGED ROLES TO CORRECT:\n{lines}\n\nTHREAD DIALOGUE:\n{item['context']}", _ROLE_SYS, _ROLE_SCHEMA, "watchdog_role_repair", api_key, extraction_model)
+        cmap = {str(r.get("name") or "").strip().lower(): str(r.get("role") or "").strip() for r in ((rep or {}).get("corrected_roles") or []) if isinstance(r, dict)}
+        bmap = {str(b["name"]).strip().lower(): str(b["bad_role"]).strip().lower() for b in bad_roles}
+        for p in kept_new:
+            nk = str(p.get("name") or "").strip().lower()
+            if nk in bmap:
+                nr = cmap.get(nk, "")
+                p["role"] = "" if nr.lower() == bmap[nk] else nr
+        return 1
 
     def _process_one(item: Dict[str, Any]) -> Dict[str, Any]:
         tid = item["thread_id"]
@@ -348,6 +367,8 @@ def run_phase2a_parallel_extract_and_verify(
             verify_state, p_new, 0.0, parsed_new, [], set(), api_key, triage_model, decider
         )
         if v1["passed"]:
+            if v1.get("bad_roles"):
+                ext_calls += _repair_bad_roles(item, v1["kept_new"], v1["bad_roles"])
             pruned += len(v1["dropped"])
             return {
                 "thread_id": tid,
@@ -384,6 +405,8 @@ def run_phase2a_parallel_extract_and_verify(
             verify_state, p_new, 0.0, parsed_new2, [], set(), api_key, triage_model, decider
         )
         if v2["passed"]:
+            if v2.get("bad_roles"):
+                ext_calls += _repair_bad_roles(item, v2["kept_new"], v2["bad_roles"])
             pruned += len(v2["dropped"])
             return {
                 "thread_id": tid,

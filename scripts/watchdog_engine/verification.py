@@ -245,6 +245,15 @@ def verify_process_a_extraction(
                 "historical/fictional figures, celebrities, or hallucinations)?"
             ),
         }
+        if prole and prole.lower() not in ("unspecified", "unknown", "person", "?"):
+            questions[f"verify_role_{idx}"] = {
+                "type": "noul",
+                "instructions": (
+                    f"In THREAD DIALOGUE, is the role '{prole}' accurately supported for '{pname}' "
+                    "and attributed to the right chat participant's circle (NOT swapped to another participant "
+                    "and NOT guessed if unstated)?"
+                ),
+            }
         for a_idx, attr in enumerate(p.get("attributes") or []):
             astr = str(attr or "").strip()
             if not astr:
@@ -310,8 +319,10 @@ def verify_process_a_extraction(
             scores[qkey] = round(extract_noul_prob(answers.get(qkey)), 4)
 
     kept_new: List[Dict[str, Any]] = []
+    bad_roles: List[Dict[str, Any]] = []
     for idx, p in enumerate(parsed_new):
         pname = str(p.get("name") or "").strip()
+        prole = str(p.get("role") or "").strip()
         pprob = scores.get(f"verify_person_{idx}", 0.0)
         if pprob < AUTO_DROP_THRESHOLD:
             dropped.append(f"new_person:{pname}(P={pprob:.2f})")
@@ -335,6 +346,9 @@ def verify_process_a_extraction(
                 attr_probs[astr] = aprob
             else:
                 dropped.append(f"new_attr:{pname}={astr}(P={aprob:.2f})")
+        rprob = scores.get(f"verify_role_{idx}")
+        if prole and rprob is not None and rprob < 0.45:
+            bad_roles.append({"name": pname, "bad_role": prole, "prob": rprob})
         kept_new.append({**p, "attributes": kept_attrs, "system1_prob": pprob, "attr_probs": attr_probs})
 
     kept_upd: List[Dict[str, Any]] = []
@@ -381,6 +395,7 @@ def verify_process_a_extraction(
         "retry_hints": retry_hints,
         "kept_new": kept_new,
         "kept_upd": kept_upd,
+        "bad_roles": bad_roles,
         "scores": scores,
     }
 

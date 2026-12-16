@@ -8,6 +8,7 @@ from .clients import call_decisions_api, extract_noul_prob
 from .online_merge import build_bounded_candidate_dossier, find_merge_shortlist
 from .people_store import merge_recheck_pair
 from .schema import log_progress, normalize_label
+from .transitive_links import is_hard_cooccurring
 
 CONTRA_VETO_FLOOR = 0.38
 PAIR_MERGE_SAME_ACCEPT = 0.80
@@ -39,7 +40,15 @@ def evaluate_pair_atomic_noul(
     dossier_b = build_bounded_candidate_dossier(
         "ENTITY_B", kp_b, ref_tid_b, thread_vecs, thread_summaries, thread_meta=thread_meta
     )
-    state_str = f"{dossier_a}\n\n{dossier_b}"
+    shared_tids = sorted(set(seen_a) & set(seen_b))
+    co_note = (
+        f"\n\nCO-OCCURRENCE NOTE: Both appeared in thread(s) {shared_tids[:3]}. "
+        "Check carefully whether they are two distinct people contrasted in that thread (contradiction) "
+        "or duplicate mentions of the same person."
+        if shared_tids
+        else ""
+    )
+    state_str = f"{dossier_a}\n\n{dossier_b}{co_note}"
     qs = {
         "same_person": {
             "type": "noul",
@@ -116,14 +125,13 @@ def collect_consolidation_pairs(
                 alias_to_key[na] = k
 
     pairs: Set[Tuple[str, str]] = set()
-    seen_map: Dict[str, Set[str]] = {k: set(kp.get("seen_threads") or []) for k, kp in known.items()}
 
     for u, kp in known.items():
         for lnk in kp.get("possible_same_as") or []:
             if lnk.get("transitive"):
                 continue
             v = alias_to_key.get(normalize_label(str(lnk.get("name") or "")), "")
-            if v and v != u and v in known and not (seen_map[u] & seen_map[v]):
+            if v and v != u and v in known and not is_hard_cooccurring(known[u], known[v]):
                 pairs.add((u, v) if u < v else (v, u))
 
     for nk, kp in sorted(known.items()):
@@ -141,7 +149,7 @@ def collect_consolidation_pairs(
             prenormalized=bool(getattr(state, "prenormalized", False)),
         )
         for cand_k, _, _ in sl:
-            if cand_k != nk and cand_k in known and not (seen_map[nk] & seen_map[cand_k]):
+            if cand_k != nk and cand_k in known and not is_hard_cooccurring(known[nk], known[cand_k]):
                 pairs.add((nk, cand_k) if nk < cand_k else (cand_k, nk))
 
     # Also pair non-co-occurring entities that share an exact name/alias key or high profile-vector similarity
@@ -156,7 +164,7 @@ def collect_consolidation_pairs(
         vec_hits: List[Tuple[float, str]] = []
         for j in range(i + 1, len(keys_list)):
             v = keys_list[j]
-            if seen_map[u] & seen_map[v]:
+            if is_hard_cooccurring(known[u], known[v]):
                 continue
             v_labels = {normalize_label(known[v].get("name", "")), *(normalize_label(a) for a in (known[v].get("aliases") or []))}
             v_labels.discard("")
@@ -240,6 +248,13 @@ def run_post_stream_consolidation(
         ru, rv = _resolve(u), _resolve(v)
         if ru == rv or ru not in known or rv not in known:
             continue
+        if ru != u or rv != v:
+            # Never blindly chain-merge two already-merged clusters using a stale intermediate pair score
+            direct_pair = (ru, rv) if ru < rv else (rv, ru)
+            d_scores = results.get(direct_pair)
+            if not d_scores:
+                continue
+            same_p, contra_p, overlap_p = d_scores
         if contra_p >= CONTRA_VETO_FLOOR:
             _remove_direct_link(known[ru], normalize_label(known[rv]["name"]))
             _remove_direct_link(known[rv], normalize_label(known[ru]["name"]))
@@ -249,6 +264,7 @@ def run_post_stream_consolidation(
             kept = merge_recheck_pair(known, ru, rv, merges_out)
             if kept:
                 redirect[rv if kept == ru else ru] = kept
+                log_progress(f"  [Consolidate Merge] {ru} + {rv} (same={same_p:.2f}, contra={contra_p:.2f}, ov={overlap_p:.2f})")
             continue
         if same_p >= PAIR_LINK_SAME_FLOOR and overlap_p >= PAIR_LINK_OVERLAP_FLOOR:
             comb = round(max(same_p, (same_p + overlap_p) / 2.0), 4)

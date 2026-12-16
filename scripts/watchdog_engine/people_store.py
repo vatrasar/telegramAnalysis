@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from query_engine.entities import ensure_entities_tables
 
 from .schema import load_json_list, log_progress, merge_unique_str_list, normalize_label
-from .transitive_links import MERGE_SAFEGUARD_GRAY, TRANSITIVE_MIN_PROB, propagate_transitive_links, should_accept_merge
+from .transitive_links import MERGE_SAFEGUARD_GRAY, TRANSITIVE_MIN_PROB, is_hard_cooccurring, propagate_transitive_links, should_accept_merge
 
 
 def upsert_extracted_person(
@@ -300,7 +300,7 @@ def merge_recheck_pair(
     if src_key not in known or dst_key not in known:
         return None
     src, dst = known[src_key], known[dst_key]
-    if set(src.get("seen_threads") or []) & set(dst.get("seen_threads") or []):
+    if is_hard_cooccurring(src, dst):
         return None
     if str(src.get("desc") or "").strip() and not str(dst.get("desc") or "").strip():
         src_key, dst_key = dst_key, src_key
