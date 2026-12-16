@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--msg", "-m", action="append", type=int, help="Inspect a specific message by message_id with pagination (can be repeated)")
     parser.add_argument("--part", type=int, default=1, help="Part/page number to display for long messages (default: 1)")
     parser.add_argument("--part-size", type=int, default=1500, help="Character size per part for --msg (default: 1500)")
-    parser.add_argument("--all", action="store_true", help="Display entire message text without truncation or pagination")
+    parser.add_argument("--all", action="store_true", help="Display entire message text without truncation/pagination, or include minor/incidental entities in --entity-briefs")
     parser.add_argument("--from-msg", "-f", action="append", type=int, help="Display a slice of a thread starting from this message_id (can be repeated)")
     parser.add_argument("--window", "-w", type=int, default=0, help="Number of preceding messages to show before --from-msg (default: 0)")
     parser.add_argument("--chain", "-c", action="append", type=int, help="Display direct causal quote chain for a message_id (can be repeated)")
@@ -74,7 +74,6 @@ def build_parser() -> argparse.ArgumentParser:
     # Entity Disambiguation, Descriptor Registry & Staging Review flags
     parser.add_argument("--entities", action="store_true", help="Display catalog of registered third-party entities for the selected chat")
     parser.add_argument("--entity-briefs", action="store_true", help="Display 1-line situational index of core entities (or all with --all), or full details when paired with --ids")
-    parser.add_argument("--all", action="store_true", help="Include minor/incidental entities in --entity-briefs index")
     parser.add_argument("--search-entities", type=str, metavar="QUERY", help="Hybrid semantic + lexical search across all chat_entities (including minor cast)")
     parser.add_argument("--index-entities", action="store_true", help="Sync thread_entities, recompute cast tiers, detect confusable pairs, and build entity embeddings")
     parser.add_argument("--ids", type=str, help="Comma-separated entity_ids for --entity-briefs detail retrieval")
