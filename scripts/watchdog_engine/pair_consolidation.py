@@ -12,6 +12,8 @@ from .transitive_links import is_hard_cooccurring
 
 CONTRA_VETO_FLOOR = 0.38
 PAIR_MERGE_SAME_ACCEPT = 0.80
+PAIR_MERGE_OVERLAP_FLOOR = 0.55
+PAIR_MERGE_SLAM_SAME = 0.92
 PAIR_MERGE_COMBO_SAME = 0.65
 PAIR_MERGE_COMBO_OVERLAP = 0.80
 PAIR_LINK_SAME_FLOOR = 0.55
@@ -399,7 +401,8 @@ def run_post_stream_consolidation(
                 vetoes += 1
                 continue
             is_merge_hit = (
-                same_p >= accept_threshold
+                same_p >= PAIR_MERGE_SLAM_SAME
+                or (same_p >= accept_threshold and overlap_p >= PAIR_MERGE_OVERLAP_FLOOR)
                 or (same_p >= PAIR_MERGE_COMBO_SAME and overlap_p >= PAIR_MERGE_COMBO_OVERLAP)
             )
             if is_merge_hit:
