@@ -293,14 +293,15 @@ def merge_recheck_pair(
     src_key: str,
     dst_key: str,
     merges_out: List[Tuple[str, str, str]],
+    allow_cooccurring: bool = False,
 ) -> Optional[str]:
-    """Merge high-confidence post-stream recheck pair if they never co-occurred in the same thread."""
+    """Merge high-confidence post-stream recheck pair if allowed."""
     if not src_key or not dst_key or src_key == dst_key:
         return None
     if src_key not in known or dst_key not in known:
         return None
     src, dst = known[src_key], known[dst_key]
-    if is_hard_cooccurring(src, dst):
+    if not allow_cooccurring and is_hard_cooccurring(src, dst):
         return None
     if str(src.get("desc") or "").strip() and not str(dst.get("desc") or "").strip():
         src_key, dst_key = dst_key, src_key
