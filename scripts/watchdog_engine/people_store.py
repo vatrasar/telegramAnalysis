@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from query_engine.entities import ensure_entities_tables
 
@@ -288,6 +288,106 @@ def persist_thread_a_results(
     return new_cnt, upd_cnt
 
 
+def merge_recheck_pair(
+    known: Dict[str, Dict[str, Any]],
+    src_key: str,
+    dst_key: str,
+    merges_out: List[Tuple[str, str, str]],
+) -> Optional[str]:
+    """Merge high-confidence post-stream recheck pair if they never co-occurred in the same thread."""
+    if not src_key or not dst_key or src_key == dst_key:
+        return None
+    if src_key not in known or dst_key not in known:
+        return None
+    src, dst = known[src_key], known[dst_key]
+    if set(src.get("seen_threads") or []) & set(dst.get("seen_threads") or []):
+        return None
+    if str(src.get("desc") or "").strip() and not str(dst.get("desc") or "").strip():
+        src_key, dst_key = dst_key, src_key
+        src, dst = dst, src
+    dst["attributes"] = merge_unique_str_list(dst.get("attributes") or [], src.get("attributes") or [])
+    dst["seen_threads"] = merge_unique_str_list(dst.get("seen_threads") or [], src.get("seen_threads") or [])
+    raw_aliases = merge_unique_str_list(dst.get("aliases") or [], [src["name"], *(src.get("aliases") or [])])
+    dst_norm = normalize_label(dst["name"])
+    dst["aliases"] = [a for a in raw_aliases if normalize_label(a) != dst_norm]
+    dst["quotes"] = merge_unique_str_list(dst.get("quotes") or [], src.get("quotes") or [])[:3]
+    dst["possible_same_as"] = [
+        lnk for lnk in _merge_possible_links(dst.get("possible_same_as") or [], src.get("possible_same_as") or [])
+        if normalize_label(str(lnk.get("name") or "")) not in (dst_norm, normalize_label(src["name"]))
+    ]
+    if not dst.get("role") and src.get("role"):
+        dst["role"] = src["role"]
+    if not dst.get("desc") and src.get("desc"):
+        dst["desc"] = src["desc"]
+    known.pop(src_key, None)
+    merges_out.append((src_key, dst_key, dst["name"]))
+    return dst_key
+
+
+def apply_recheck_results(
+    state: Any,
+    scored_map: Dict[str, Tuple[str, List[Tuple[str, float, float]]]],
+    record_links_fn: Optional[Callable[..., None]],
+    accept_threshold: float,
+) -> int:
+    """Merge >= accept_threshold (non-co-occurring) recheck pairs and record remaining links deterministically."""
+    known = state.known_people
+    redirect: Dict[str, str] = {}
+    merges_out: List[Tuple[str, str, str]] = []
+    for nk in sorted(scored_map.keys()):
+        tid, scores = scored_map[nk]
+        cur_nk = redirect.get(nk, nk)
+        while cur_nk in redirect and redirect[cur_nk] != cur_nk:
+            cur_nk = redirect[cur_nk]
+        if cur_nk not in known:
+            continue
+        rem_scores = scores
+        if scores:
+            top_key, top_s, _ = scores[0]
+            dst_nk = redirect.get(top_key, top_key)
+            while dst_nk in redirect and redirect[dst_nk] != dst_nk:
+                dst_nk = redirect[dst_nk]
+            if dst_nk and dst_nk != cur_nk and top_s >= accept_threshold and dst_nk in known:
+                kept = merge_recheck_pair(known, cur_nk, dst_nk, merges_out)
+                if kept:
+                    redirect[dst_nk if kept == cur_nk else cur_nk] = kept
+                    cur_nk = kept
+                    rem_scores = scores[1:]
+        if record_links_fn is not None and cur_nk in known and rem_scores:
+            record_links_fn(known[cur_nk], rem_scores, known, tid, exclude_key=cur_nk)
+    if merges_out:
+        existing_m = getattr(state, "post_stream_merges", None) or []
+        setattr(state, "post_stream_merges", [*existing_m, *merges_out])
+    return len(merges_out)
+
+
+def _remap_links_targets(known: Dict[str, Dict[str, Any]], remap: Dict[str, str]) -> None:
+    """Update possible_same_as target names after renames/merges and drop self/duplicate links."""
+    if not remap:
+        return
+    for nk, kp in known.items():
+        links = kp.get("possible_same_as") or []
+        if not links:
+            continue
+        dedup: Dict[str, Dict[str, Any]] = {}
+        for lnk in links:
+            tname = str(lnk.get("name") or "").strip()
+            tnk = normalize_label(tname)
+            if not tnk:
+                continue
+            if tnk in remap:
+                tname = remap[tnk]
+                tnk = normalize_label(tname)
+            if not tnk or tnk == nk:
+                continue
+            cur = dict(lnk)
+            cur["name"] = tname
+            prev = dedup.get(tnk)
+            if prev is None or float(cur.get("safeguard_prob") or 0.0) > float(prev.get("safeguard_prob") or 0.0):
+                dedup[tnk] = cur
+        kp["possible_same_as"] = list(dedup.values())
+
+
 def finalize_online_merges(
     conn: sqlite3.Connection,
     chat_id: str,
@@ -295,17 +395,31 @@ def finalize_online_merges(
     now_iso: str,
     renames: Optional[List[Tuple[str, str, str]]] = None,
 ) -> int:
-    """Apply post-stream renames, propagate transitive possible_same_as links, and persist metadata to SQLite."""
-    for old_nk, new_nk, new_name in (renames or []):
+    """Apply post-stream renames/merges, propagate transitive possible_same_as links, and persist metadata to SQLite."""
+    all_ops = [*(renames or []), *(getattr(state, "post_stream_merges", None) or [])]
+    target_remap: Dict[str, str] = {}
+    for old_nk, new_nk, new_name in all_ops:
         if old_nk and new_nk and old_nk != new_nk:
-            conn.execute(
-                "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
-                (new_name, new_nk, chat_id, old_nk),
-            )
+            target_remap[old_nk] = new_name
+            has_new = conn.execute(
+                "SELECT 1 FROM watchdog_extracted_people WHERE chat_id = ? AND norm_key = ? LIMIT 1;",
+                (chat_id, new_nk),
+            ).fetchone()
+            if has_new:
+                conn.execute(
+                    "DELETE FROM watchdog_extracted_people WHERE chat_id = ? AND norm_key = ?;",
+                    (chat_id, old_nk),
+                )
+            else:
+                conn.execute(
+                    "UPDATE watchdog_extracted_people SET name_or_alias = ?, norm_key = ? WHERE chat_id = ? AND norm_key = ?;",
+                    (new_name, new_nk, chat_id, old_nk),
+                )
             conn.execute(
                 "UPDATE OR IGNORE watchdog_attribute_evidence SET person_norm_key = ? WHERE chat_id = ? AND person_norm_key = ?;",
                 (new_nk, chat_id, old_nk),
             )
+    _remap_links_targets(state.known_people, target_remap)
     added = propagate_transitive_links(
         state.known_people, min_path_prob=MERGE_SAFEGUARD_GRAY, min_transitive_prob=TRANSITIVE_MIN_PROB
     )
