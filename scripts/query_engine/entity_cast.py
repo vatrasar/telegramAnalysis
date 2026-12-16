@@ -10,7 +10,11 @@ from watchdog_engine.thread_annotations import get_entity_confusable_labels
 
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
 _GENERIC_ROLES = {"", "unknown", "third-party", "third party", "bystander", "acquaintance", "friend", "person"}
-_STOP_TOKENS = {"from", "with", "that", "this", "they", "them", "their", "about", "anchors", "context"}
+_STOP_TOKENS = {
+    "from", "with", "that", "this", "they", "them", "their", "about", "anchors", "context",
+    "attributes", "threads", "shared", "module", "notes", "circle", "traits", "distinct",
+    "confuse", "entity", "unknown", "unspecified", "none", "chat", "person",
+}
 
 
 def _first_sentence(text: str, max_len: int = 100) -> str:
@@ -342,23 +346,37 @@ def detect_and_record_confusable_distinct(conn: sqlite3.Connection, chat_id: str
         "FROM chat_entities WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected';",
         (chat_id,),
     )
-    ents = [r for r in cur.fetchall() if (r[2] or "").strip().lower() not in PARTICIPANT_ROLES]
+    all_rows = cur.fetchall()
+    participant_tokens: Set[str] = set()
+    for _eid, pname, prole, _lbl, _desc in all_rows:
+        if (prole or "").strip().lower() in PARTICIPANT_ROLES:
+            for tok in re.findall(r"[^\W\d_]+", (pname or "").lower()):
+                if len(tok) >= 3:
+                    participant_tokens.add(tok)
+
+    def _clean_desc_tokens(raw_lbl: str, raw_desc: str) -> Set[str]:
+        cleaned_desc = re.sub(r"\bThreads:.*?(?:;|$)", " ", raw_desc or "", flags=re.IGNORECASE)
+        cleaned_desc = re.split(r"(?:\bNOT\b|\bBoundaries\s*:|\bDistinct\s+from\b)", cleaned_desc, maxsplit=1, flags=re.IGNORECASE)[0]
+        toks = _norm_tokens(f"{raw_lbl} {cleaned_desc}", min_len=4)
+        return toks - participant_tokens
+
+    ents = [r for r in all_rows if (r[2] or "").strip().lower() not in PARTICIPANT_ROLES]
     marked = 0
     for i in range(len(ents)):
         eid_a, name_a, role_a, lbl_a, desc_a = ents[i]
         first_a = (re.findall(r"[^\W\d_]+", name_a.lower()) or [""])[0]
-        tok_a = _norm_tokens(f"{lbl_a} {desc_a}", min_len=4)
+        tok_a = _clean_desc_tokens(lbl_a, desc_a)
         role_al = role_a.strip().lower()
         for j in range(i + 1, len(ents)):
             eid_b, name_b, role_b, lbl_b, desc_b = ents[j]
             reasons: List[str] = []
             first_b = (re.findall(r"[^\W\d_]+", name_b.lower()) or [""])[0]
-            if len(first_a) >= 3 and first_a == first_b:
+            if len(first_a) >= 3 and first_a == first_b and first_a not in participant_tokens:
                 reasons.append(f"shared name '{first_a}'")
             role_bl = role_b.strip().lower()
             if role_al not in _GENERIC_ROLES and role_al == role_bl:
                 reasons.append(f"shared role '{role_a.strip()}'")
-            shared_toks = sorted(tok_a & _norm_tokens(f"{lbl_b} {desc_b}", min_len=4))
+            shared_toks = sorted(tok_a & _clean_desc_tokens(lbl_b, desc_b))
             if shared_toks:
                 reasons.append(f"shared traits ({', '.join(shared_toks[:3])})")
             if reasons:

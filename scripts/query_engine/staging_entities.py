@@ -1,6 +1,7 @@
 """Staging table and review workflow for third-party candidate entities."""
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
@@ -53,7 +54,8 @@ def stage_entity(
     role: Optional[str] = None,
     desc: Optional[str] = None,
     thread_id: Optional[str] = None,
-    proposed_by: str = "entity-investigator"
+    proposed_by: str = "entity-investigator",
+    anchors: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert a single proposed candidate entity into staging."""
     conn = sqlite3.connect(db_path)
@@ -67,8 +69,8 @@ def stage_entity(
         chat_id, proposed_name, proposed_role, anchors, context_notes,
         source_thread_id, proposed_by, status, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?);
-    """, (chat_id, name.strip(), role.strip() if role else None, None, desc.strip() if desc else None,
-          thread_id.strip() if thread_id else None, proposed_by, now_iso))
+    """, (chat_id, name.strip(), role.strip() if role else None, anchors.strip() if anchors else None,
+          desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by, now_iso))
     staging_id = cur.lastrowid
     if thread_id:
         release_thread_read_lock(conn, chat_id, thread_id.strip())
@@ -236,6 +238,8 @@ def approve_staging_entity(
     p_name, p_role, p_anchors, p_context, cur_status, seen_raw, src_tid = row
     final_name = canonical_name.strip() if canonical_name else p_name
     final_role = role.strip() if role else p_role
+    anchor_ids: List[int] = [int(m) for m in re.findall(r"#(\d+)\b", str(p_anchors or ""))]
+    first_mid = anchor_ids[0] if anchor_ids else None
 
     combined_desc = []
     if desc:
@@ -258,6 +262,7 @@ def approve_staging_entity(
         associated_descriptors=final_desc,
         is_ex_partner=infer_ex,
         is_romantic=infer_rom,
+        first_msg_id=first_mid,
         notes=final_desc
     )
 
