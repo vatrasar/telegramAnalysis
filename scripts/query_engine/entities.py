@@ -107,6 +107,8 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_disambiguation_pairs_chat ON entity_disambiguation_pairs(chat_id);")
     conn.commit()
+    from .entity_cast import ensure_entity_cast_schema
+    ensure_entity_cast_schema(conn)
 
 
 def get_chat_entities(db_path: str, chat_id: Optional[str] = None) -> List[Dict[str, Any]]:

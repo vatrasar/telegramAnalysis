@@ -126,6 +126,18 @@ def resolve_entities_batch(
         else:
             results.append(res)
 
+    if results:
+        from .entity_cast import (
+            detect_and_record_confusable_distinct,
+            recompute_cast_tiers,
+            sync_thread_entities_for_chat,
+        )
+        conn = sqlite3.connect(db_path)
+        sync_thread_entities_for_chat(conn, chat_id)
+        recompute_cast_tiers(conn, chat_id)
+        detect_and_record_confusable_distinct(conn, chat_id)
+        conn.close()
+
     return {
         "status": "resolved_batch" if not errors else "resolved_batch_partial",
         "chat_id": chat_id,

@@ -10,13 +10,9 @@ from .entities import (
     get_chat_entities, print_chat_entities, register_entity,
     get_chat_descriptors, print_chat_descriptors, audit_descriptor, print_descriptor_audit,
 )
-from .candidate_inspect import (
-    get_candidate_entities_data, print_candidate_entities_summary, add_noise_words,
-)
+from .candidate_inspect import get_candidate_entities_data, print_candidate_entities_summary, add_noise_words
 from .candidate_clustering import generate_candidate_clusters, print_suggested_clusters
-from .conflation_audit import (
-    run_conflation_audit, print_conflation_audit, resolve_entity_cluster, resolve_distinct_pairs_batch,
-)
+from .conflation_audit import run_conflation_audit, print_conflation_audit, resolve_entity_cluster, resolve_distinct_pairs_batch
 from .conflation_decider import auto_triage_conflations
 from .staging_actions import handle_staging_cli_actions
 from .watchdog_api import (
@@ -72,6 +68,9 @@ def handle_entity_actions(args: Any, batch_config: Dict[str, Any], resolved_chat
         except ValueError as exc:
             print(f"[!] Error: {exc}")
             sys.exit(1)
+    if getattr(args, "search_entities", None) or getattr(args, "index_entities", False):
+        from .entity_search import handle_entity_search_action
+        return handle_entity_search_action(args, resolved_chat_id)
 
     if getattr(args, "subject_brief", False) or getattr(args, "refresh_subject_brief", False):
         from .subject_brief import handle_subject_brief_action
