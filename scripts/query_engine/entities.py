@@ -6,7 +6,6 @@ import sqlite3
 import datetime as dt_module
 from typing import List, Dict, Any, Optional
 
-
 VALID_SOCIAL_CIRCLES = {"subject", "interlocutor", "mutual", "participant", "unknown"}
 PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
 
@@ -53,6 +52,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
         ambiguity_status TEXT DEFAULT 'clear',
         possible_same_as_json TEXT DEFAULT '[]',
         confidence TEXT DEFAULT 'unverified',
+        deep_profiled INTEGER DEFAULT 0,
         first_msg_id INTEGER,
         notes TEXT,
         created_at TEXT NOT NULL,
@@ -62,7 +62,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("PRAGMA table_info(chat_entities);")
     ce_cols = {col[1] for col in cur.fetchall()}
-    for cname, cdef in (("social_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("ambiguity_status", "TEXT DEFAULT 'clear'"), ("possible_same_as_json", "TEXT DEFAULT '[]'")):
+    for cname, cdef in (("social_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("ambiguity_status", "TEXT DEFAULT 'clear'"), ("possible_same_as_json", "TEXT DEFAULT '[]'"), ("deep_profiled", "INTEGER DEFAULT 0")):
         if cname not in ce_cols:
             cur.execute(f"ALTER TABLE chat_entities ADD COLUMN {cname} {cdef};")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")

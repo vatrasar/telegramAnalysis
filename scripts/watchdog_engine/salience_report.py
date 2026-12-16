@@ -15,6 +15,9 @@ from .schema import connect_wal, ensure_watchdog_v2_tables
 from .thread_annotations import get_entity_confusable_labels
 
 _PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "primary interlocutor dyad"}
+MAX_SALIENCE_CANDIDATES = 30
+MAX_QUALIFIED_ENTITIES = 20
+MAX_DEEP_PROFILER_BATCHES = 5
 
 
 def _fetch_entity_facts(
@@ -76,8 +79,9 @@ def build_entity_salience_report(
     db_path: str,
     chat_id: str,
     subject: Optional[str] = None,
+    top_n: Optional[int] = MAX_SALIENCE_CANDIDATES,
 ) -> Dict[str, Any]:
-    """Build deterministic SQLite salience scorecard for all third-party entities after Stage 4."""
+    """Build deterministic SQLite salience scorecard for top third-party entities after Stage 4."""
     conn = connect_wal(db_path)
     ensure_entities_tables(conn)
     ensure_watchdog_v2_tables(conn)
@@ -174,6 +178,15 @@ def build_entity_salience_report(
         unaudited = [t for t in total_tids if t not in full_audited_tids]
         hot = [t for t in total_tids if t in hot_tids]
 
+        salience_score = round(
+            (len(hot) * 5.0)
+            + (len(matched_fact_ids) * 2.5)
+            + (len(total_tids) * 1.5)
+            + (6.0 if (is_rom or is_ex) else 0.0)
+            + (1.5 if clow in ("subject", "mutual") else 0.0),
+            2,
+        )
+
         eligible.append({
             "entity_id": eid,
             "name": name,
@@ -181,6 +194,7 @@ def build_entity_salience_report(
             "circle": clow,
             "is_romantic": bool(is_rom),
             "is_ex_partner": bool(is_ex),
+            "salience_score": salience_score,
             "facts_count": len(matched_fact_ids),
             "fact_ids": matched_fact_ids,
             "total_threads": len(total_tids),
@@ -192,11 +206,18 @@ def build_entity_salience_report(
             "already_has_notes": bool(notes and len(notes.strip()) > 40),
         })
 
-    eligible.sort(key=lambda x: (-x["hot_threads"], -x["facts_count"], -x["total_threads"], x["name"].lower()))
+    eligible.sort(
+        key=lambda x: (-x["salience_score"], -x["hot_threads"], -x["facts_count"], -x["total_threads"], x["name"].lower())
+    )
+    total_eligible_count = len(eligible)
+    if top_n is not None and top_n > 0:
+        eligible = eligible[:top_n]
     return {
         "chat_id": chat_id,
         "subject": subject or "",
         "eligible_count": len(eligible),
+        "total_eligible_count": total_eligible_count,
+        "truncated_count": max(0, total_eligible_count - len(eligible)),
         "eligible_entities": eligible,
         "excluded_interlocutor_count": len(excluded),
         "excluded_interlocutor_entities": excluded,
@@ -247,6 +268,46 @@ def _write_entity_fact_index(
     return {"fact_index_file": str(idx_path), "fact_toc_file": toc_path_str, "group_count": len(groups)}
 
 
+def _merge_excess_batches(
+    batches: List[Dict[str, Any]],
+    max_batches: int,
+    max_shard_size: int,
+) -> List[Dict[str, Any]]:
+    """Merge smallest batches until total batch count <= max_batches."""
+    if max_batches <= 0 or len(batches) <= max_batches:
+        return batches
+    merged = [dict(b) for b in batches]
+    while len(merged) > max_batches:
+        # Prefer merging two db_first_only batches if available, else two smallest batches
+        db_idxs = [i for i, b in enumerate(merged) if b["mode"] == "db_first_only"]
+        if len(db_idxs) >= 2:
+            pair = sorted(db_idxs, key=lambda i: len(merged[i]["entities"]))[:2]
+        else:
+            pair = sorted(
+                range(len(merged)),
+                key=lambda i: (len(merged[i]["entities"]), len(merged[i]["union_unaudited_thread_ids"])),
+            )[:2]
+        i1, i2 = sorted(pair)
+        b2 = merged.pop(i2)
+        b1 = merged[i1]
+        b1["entities"] = list(b1["entities"]) + list(b2["entities"])
+        seen_tids = set(b1["union_unaudited_thread_ids"])
+        union_tids = list(b1["union_unaudited_thread_ids"])
+        for tid in b2["union_unaudited_thread_ids"]:
+            if tid not in seen_tids:
+                seen_tids.add(tid)
+                union_tids.append(tid)
+        b1["union_unaudited_thread_ids"] = union_tids
+        b1["mode"] = "db_first_plus_residual" if union_tids else "db_first_only"
+        raw_shards = build_balanced_shards(union_tids, max_shard_size=max_shard_size) if len(union_tids) > max_shard_size else []
+        b1["shards"] = [{"shard_id": idx + 1, "thread_ids": sh} for idx, sh in enumerate(raw_shards)]
+    for idx, b in enumerate(merged, start=1):
+        if len(b["entities"]) > 1:
+            b["batch_name"] = f"cluster_{idx}"
+            b["batch_key"] = f"s5_cluster_{idx}"
+    return merged
+
+
 def plan_deep_profile_batches_v2(
     db_path: str,
     chat_id: str,
@@ -254,16 +315,30 @@ def plan_deep_profile_batches_v2(
     subject: Optional[str] = None,
     output_dir: Optional[str] = None,
     max_shard_size: int = 25,
+    max_entities: int = MAX_QUALIFIED_ENTITIES,
+    max_batches: int = MAX_DEEP_PROFILER_BATCHES,
 ) -> Dict[str, Any]:
-    """Build Stage 5 DB-First fact indices + Overlap-First batches over ONLY unaudited threads."""
-    report = build_entity_salience_report(db_path, chat_id, subject=subject)
+    """Build Stage 5 DB-First fact indices + Overlap-First batches over ONLY unaudited threads (capped at 20 entities, 5 batches)."""
+    report = build_entity_salience_report(db_path, chat_id, subject=subject, top_n=None)
     wanted_low = {str(x).strip().lower() for x in qualified_entities if str(x).strip()}
     selected = [
         e for e in report["eligible_entities"]
         if e["name"].lower() in wanted_low or e["entity_id"].lower() in wanted_low
     ]
+    capped_from = len(selected)
+    if max_entities > 0 and len(selected) > max_entities:
+        selected = selected[:max_entities]
 
     conn = connect_wal(db_path)
+    ensure_entities_tables(conn)
+    if selected:
+        sel_ids = [e["entity_id"] for e in selected]
+        placeholders = ",".join("?" for _ in sel_ids)
+        conn.execute(
+            f"UPDATE chat_entities SET deep_profiled = 1 WHERE chat_id = ? AND entity_id IN ({placeholders});",
+            [chat_id] + sel_ids,
+        )
+        conn.commit()
     all_facts = _fetch_entity_facts(conn, chat_id, subject=subject)
     conn.close()
     fact_by_id = {int(f["fact_id"]): f for f in all_facts}
@@ -342,9 +417,12 @@ def plan_deep_profile_batches_v2(
             "shards": shards,
         })
 
+    batches = _merge_excess_batches(batches, max_batches=max_batches, max_shard_size=max_shard_size)
+
     return {
         "chat_id": chat_id,
         "qualified_count": len(enriched),
+        "capped_from": capped_from if capped_from > len(enriched) else 0,
         "total_batches": len(batches),
         "batches": batches,
     }

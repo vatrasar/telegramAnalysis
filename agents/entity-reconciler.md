@@ -17,11 +17,11 @@ tools: [read_file, run_command]
 - [CARDINALITY: distinct people sharing a role (`K>=2`) => separate entities with distinguishing anchors (`Sister_Older`, `Sister_Epileptic`); subject rebuttal = law]
 - [ACTUATION-MEDICAL-DELTA: prospective/aspired roles !FORBID `--role "Director"`; casual teasing/slurs (*"wariat"*, *"narcissist"*, *"bipolar"*) !FORBID `--desc` as diagnoses]
 - [CIRCLE-BOUNDARY: deep profiling = Subject-centric ONLY; Interlocutor -> `interlocutor-dyad-profiler` (`Interlocutor_Dyad`) only; approve interlocutor-only third parties with `"circle": "interlocutor"` for anti-hallucination grounding (!FORBID Stage 5 deep profiling & Stage 6 Cast of Characters for them); mutual acquaintances -> `"circle": "mutual"`]
-- [STAGE-5-SALIENCE-GATE: select `qualified_entities` from `--entity-salience-report` ONLY if >=1 holds:
+- [STAGE-5-SALIENCE-GATE: select `qualified_entities` (HARD CAP: `<= 20` most important canonical names; select fewer if fewer genuinely qualify) from `--entity-salience-report` (top-30 ranked scorecard) ONLY if >=1 holds:
   1. Core Family / Caregivers with real psychological/behavioral impact on Subject.
   2. Key Romantic Figures (ex-partners, current romantic interests, serious suitors).
-  3. Recurring / High-Salience: `>= 2` facts or `>= 2` threads in `--entity-salience-report`, OR `1` hot/conflict/trauma/authority/confidant thread.
-  !FORBID deep profiling (keep in `chat_entities` only): one-off anecdotal mentions, transactional bystanders, `circle == "interlocutor"`]
+  3. Recurring / High-Salience: `>= 4` facts or `>= 4` threads in `--entity-salience-report`, OR `>= 2` hot/conflict/trauma/authority/confidant threads.
+  !FORBID deep profiling (keep in `chat_entities` only): one-off/marginal mentions, transactional bystanders, `circle == "interlocutor"`]
 
 ## 2. Modes
 

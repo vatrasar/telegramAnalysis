@@ -19,7 +19,7 @@ description: >-
 
 ### Chapter 2 (`02_a_timeline.md` + `02_b_cast.md`): Oś Czasu i Obsada Postaci
 - **`02_a_timeline.md` (`### 2.1. Chronologiczna Oś Czasu`):** single unified chronological list grouped by years/phases as nested Markdown bullets with `[#ID | YYYY-MM-DD]` anchors.
-- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (atomic upsert + verify + render; `!FORBID` hand-writing). Include ONLY Subject's circle (`subject`/`mutual`, plus key participants); exclude third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
+- **`02_b_cast.md` (`### 2.2. Obsada Postaci`):** deterministic SQLite-staged pipeline via `cast_table.py --commit-batch '<JSON>' --strict-coverage -o <sections_dir>/02_b_cast.md` (atomic upsert + verify + render; `!FORBID` hand-writing). Include ONLY chat participants (Subject, Primary Interlocutor) and Stage 5 Deep-Profiled Subject/mutual entities (`deep_profiled=1`); exclude non-deep-profiled minor figures and third parties exclusive to interlocutor's private circle (`[circle:interlocutor]` stays in `chat_entities` only for anti-hallucination grounding).
 
 ### Chapter 3 (`03_<letter>_<name>.md`): Sfery Życia (Fakty i Zachowania)
 - Domains surfaced in logs (`03_a_social_matrix.md` .. `03_g_health_and_somatics.md`); omit `no_data` spheres.

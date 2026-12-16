@@ -36,12 +36,12 @@ description: >-
 7. **Automatic Inline Injection:** `query_chat.py -t / -ts` prints `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers automatically on every annotated thread.
 
 ## 2. Stage 5 Post-Stage-4 Deep Profiling (DB-First + Residual Unaudited Threads)
-1. Compute SQLite salience scorecard:
+1. Compute SQLite salience scorecard (ranked Top-30 candidates):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-salience-report --subject "<Subject>" --json
    ```
-2. `entity-reconciler` selects `qualified_entities` (excluding `circle == 'interlocutor'`).
-3. Plan DB-First fact indices (`fact_reduce`) + Overlap-First batches over **ONLY `unaudited_threads`**:
+2. `entity-reconciler` selects at most **20** `qualified_entities` (excluding `circle == 'interlocutor'` and marginal figures).
+3. Plan DB-First fact indices (`fact_reduce`) + Overlap-First batches (capped at **max 20 entities** and **max 5 batches**, marking `deep_profiled=1` in `chat_entities`) over **ONLY `unaudited_threads`**:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --plan-deep-profile-batches --qualified-entities '<JSON>' --subject "<Subject>" --json
    ```

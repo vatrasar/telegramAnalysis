@@ -72,6 +72,38 @@ def ensure_cast_table(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+_CAST_PARTICIPANT_ROLES = {"chat subject", "primary interlocutor", "chat participant"}
+
+
+def _is_participant_entity(verified_role: Optional[str], social_circle: Optional[str]) -> bool:
+    """Return True if entity is a chat participant (Subject, Primary Interlocutor, or Participant)."""
+    return (
+        str(verified_role or "").strip().lower() in _CAST_PARTICIPANT_ROLES
+        or str(social_circle or "").strip().lower() == "participant"
+    )
+
+
+def _is_deep_profile_gate_active(conn: sqlite3.Connection, chat_id: str) -> bool:
+    """Return True if Stage 5 deep profiling has run or deep_profiled=1 is marked on chat_entities."""
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT 1 FROM chat_entities WHERE chat_id = ? AND COALESCE(deep_profiled, 0) = 1 LIMIT 1;",
+        (chat_id,),
+    )
+    if cur.fetchone():
+        return True
+    cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_checkpoints';")
+    if cur.fetchone():
+        cur.execute(
+            "SELECT 1 FROM pipeline_checkpoints "
+            "WHERE chat_id = ? AND stage IN ('5a_late_reconcile', '5b_deep_profile') AND status = 'done' LIMIT 1;",
+            (chat_id,),
+        )
+        if cur.fetchone():
+            return True
+    return False
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -126,7 +158,8 @@ def upsert_cast_row(
         merges = get_subject_entity_merges(conn, str(subject).strip())
         placeholders = ",".join("?" for _ in cids)
         cur.execute(
-            f"SELECT chat_id, name_or_alias, confidence, COALESCE(social_circle, 'unknown') FROM chat_entities WHERE chat_id IN ({placeholders}) AND entity_id = ?;",
+            f"SELECT chat_id, name_or_alias, confidence, COALESCE(social_circle, 'unknown'), verified_role, COALESCE(deep_profiled, 0) "
+            f"FROM chat_entities WHERE chat_id IN ({placeholders}) AND entity_id = ?;",
             cids + [entity_id],
         )
         candidates = cur.fetchall()
@@ -137,11 +170,12 @@ def upsert_cast_row(
                 f"Entity '{entity_id}' does not exist in chat_entities for subject '{subject}'."
             )
         chat_id = picked[0]
-        ent = (picked[1], picked[2], picked[3])
+        ent = (picked[1], picked[2], picked[3], picked[4], picked[5])
     else:
         # Validate foreign key explicitly for clear error message
         cur.execute(
-            "SELECT name_or_alias, confidence, COALESCE(social_circle, 'unknown') FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
+            "SELECT name_or_alias, confidence, COALESCE(social_circle, 'unknown'), verified_role, COALESCE(deep_profiled, 0) "
+            "FROM chat_entities WHERE chat_id = ? AND entity_id = ?;",
             (chat_id, entity_id),
         )
         ent = cur.fetchone()
@@ -158,6 +192,11 @@ def upsert_cast_row(
         raise ValueError(
             f"Entity '{entity_id}' has social_circle='interlocutor' (belongs exclusively to the interlocutor's private circle) "
             "and must NOT be included in the Subject's Cast of Characters table. Keep it in chat_entities only for anti-hallucination grounding."
+        )
+    if _is_deep_profile_gate_active(conn, chat_id) and not _is_participant_entity(ent[3], ent[2]) and not bool(ent[4]):
+        raise ValueError(
+            f"Entity '{entity_id}' was not selected for Stage 5 Deep Profiling (deep_profiled=0) "
+            "and must NOT be included in the Cast of Characters table (02_b_cast.md)."
         )
 
     clean_ids = sorted({int(mid) for mid in evidence_msg_ids})
@@ -344,7 +383,7 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
         cur.execute(
             f"""
             SELECT e.chat_id, e.entity_id, e.name_or_alias, e.verified_role, e.confidence,
-                   COALESCE(e.social_circle, 'unknown')
+                   COALESCE(e.social_circle, 'unknown'), COALESCE(e.deep_profiled, 0)
             FROM chat_entities e
             LEFT JOIN cast_table_drafts d
               ON e.chat_id = d.chat_id AND d.subject = ? AND e.entity_id = d.entity_id
@@ -356,6 +395,7 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
             """,
             [subj_slug] + list(cids),
         )
+        gate_by_chat = {cid: _is_deep_profile_gate_active(conn, cid) for cid in cids}
         return [
             {
                 "chat_id": r[0],
@@ -368,13 +408,15 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
             for r in cur.fetchall()
             if (r[0], r[1]) not in merges
             and not (str(r[5]).lower() == "interlocutor" and not is_subject_inverted(conn, r[0], subject))
+            and (not gate_by_chat.get(r[0], False) or _is_participant_entity(r[3], r[5]) or bool(r[6]))
         ]
 
     inverted = is_subject_inverted(conn, chat_id, subject)
+    gate_active = _is_deep_profile_gate_active(conn, chat_id)
     cur.execute(
         """
         SELECT e.entity_id, e.name_or_alias, e.verified_role, e.confidence,
-               COALESCE(e.social_circle, 'unknown')
+               COALESCE(e.social_circle, 'unknown'), COALESCE(e.deep_profiled, 0)
         FROM chat_entities e
         LEFT JOIN cast_table_drafts d
           ON e.chat_id = d.chat_id AND d.subject = ? AND e.entity_id = d.entity_id
@@ -396,6 +438,7 @@ def list_missing_entities(conn: sqlite3.Connection, chat_id: str, subject: Optio
         }
         for r in cur.fetchall()
         if not (str(r[4]).lower() == "interlocutor" and not inverted)
+        and (not gate_active or _is_participant_entity(r[2], r[4]) or bool(r[5]))
     ]
 
 

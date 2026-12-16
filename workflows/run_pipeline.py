@@ -1422,13 +1422,14 @@ if MODE != "atena":
             f"Execute Stage 5 Late-Discovery, Duplicate Flag Resolution & Entity Salience Gate for chat `{CHAT_ID}` (Subject: `{SUBJECT}`).\n"
             f"1. Pending late-staged entities count: {late_pending}. If >0, inspect `--pending-entities` and resolve via `--resolve-entities-batch`.\n"
             f"{dup_block}"
-            f"2. Review this deterministic post-Stage-4 SQLite Entity Salience Scorecard:\n{sal_summary[:12000]}\n"
-            "3. Select `qualified_entities` (canonical names only) for Deep Profiling ONLY for genuinely important Subject-circle/mutual figures "
-            "(core family/caregivers, key romantic figures, or entities with `>=2` facts/threads or high-salience conflict/trauma/authority).\n"
-            "Do NOT include `circle == 'interlocutor'` or marginal 1-off anecdotes. Return JSON matching schema."
+            f"2. Review this deterministic post-Stage-4 SQLite Entity Salience Scorecard (top 30 candidates):\n{sal_summary[:12000]}\n"
+            "3. Select `qualified_entities` (canonical names only, HARD CAP: AT MOST 20 most important entities; select fewer if fewer are genuinely important) "
+            "for Deep Profiling ONLY for genuinely important Subject-circle/mutual figures "
+            "(core family/caregivers, key romantic figures, or entities with `>=4` facts/threads or `>=2` hot conflict/trauma/authority threads).\n"
+            "Do NOT include `circle == 'interlocutor'` or marginal/anecdotal figures. Return JSON matching schema."
         )
         rec_s5 = await tracked_agent("stage5", s5_prompt, STAGE5_RECONCILER_SCHEMA, role="Entity Reconciler (Stage 5 Salience Gate)", type_name="entity-reconciler")
-        qualified_s5 = rec_s5.get("qualified_entities") or []
+        qualified_s5 = (rec_s5.get("qualified_entities") or [])[:20]
         if rec_s5.get("approved", 0) > 0:
             log(f"🔔 Late-Discovery approved +{rec_s5['approved']} entity/entities — running incremental identifier disambiguation...")
             run_cli_streaming(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--disambiguate-identifiers", "--json"], check=False)
@@ -1584,7 +1585,7 @@ else:
     phase("📝 Stage 6 · Chapter Drafting, Epistemic Audit & Final Assembly")
     CHAPTER_SPECS = [
         ("02_a_timeline.md", "Chapter 2.1 — Chronologiczna Oś Czasu (single unified chronological bullet list grouped by years/phases with [#ID | YYYY-MM-DD] anchors; NO OCEAN)", True),
-        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (Subject's circle + mutual acquaintances ONLY; skip `[circle:interlocutor]`; atomic `cast_table.py --commit-batch '<JSON>' --strict-coverage -o reports/.../02_b_cast.md`; never hand-write Markdown table)", False),
+        ("02_b_cast.md", "Chapter 2.2 — Obsada Postaci (Participants + Stage 5 Deep-Profiled Subject-circle/mutual entities ONLY; skip `[circle:interlocutor]` and non-deep-profiled minor figures; atomic `cast_table.py --commit-batch '<JSON>' --strict-coverage -o reports/.../02_b_cast.md`; never hand-write Markdown table)", False),
         ("04_attachment_ocean.md", "Chapter 4 — Profil Psychologiczny: Styl Przywiązania i Wielka Piątka OCEAN (ONLY chapter analyzing Big Five O/C/E/A/N — 1 cohesive subsection per trait + Attachment + Triangulation)", True),
         ("05_reliability_and_defenses.md", "Chapter 5 — Mechanizmy Obronne, Ślepe Plamki i Wiarygodność Deklaracji (reliability index table, blind spots, unspoken core need, defusing distortions; NO OCEAN)", True),
         ("06_tactical_playbook.md", "Chapter 6 — Praktyczny Playbook Komunikacyjny (tables and actionable lists ONLY: triggers, early warnings, de-escalation, Do's & Don'ts, boundaries; NO long essays, NO OCEAN)", True),
@@ -1676,7 +1677,7 @@ else:
                 f"Draft `{out_path}` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`).\n"
                 f"SCOPE: {desc}\n"
                 f"{anchor_rule}\n"
-                "PRE-INJECTED ELIGIBLE ENTITY BRIEFS (already filtered to Subject circle + mutual + participants; `[circle:interlocutor]` excluded):\n"
+                "PRE-INJECTED ELIGIBLE ENTITY BRIEFS (Participants + Stage 5 Deep-Profiled Subject-circle/mutual entities ONLY; `[circle:interlocutor]` & non-deep-profiled entities excluded):\n"
                 f"{pre_briefs[:12000]}\n\n"
                 "ATOMIC COMMIT WORKFLOW (1 COMMAND — DO NOT RUN `--help`, `--list`, `--missing`, `--entity-briefs`, `--export-facts`, `audit_epistemic.py`, `editorial_qa.py`, or `read_file`):\n"
                 "1. Build a JSON array matching this exact 5-field schema per entity:\n"
