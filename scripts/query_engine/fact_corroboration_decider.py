@@ -41,7 +41,7 @@ CROSS_CATEGORY_NOUL_THRESHOLD = 0.85
 def _is_decision_model(model_name: str) -> bool:
     """Check if model supports native OpenRouter Decisions API."""
     m = model_name.lower()
-    return "decider" in m or "systemone" in m or "jev" in m
+    return "decider" in m or "systemone" in m or "jev" in m or "liquid/d" in m
 
 
 def _call_decisions_api(

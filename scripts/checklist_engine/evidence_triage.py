@@ -60,7 +60,7 @@ Respond strictly with a JSON object:
 
 def _is_decision_model(model: str) -> bool:
     """Check if model targets the native OpenRouter Decisions API."""
-    return any(k in (model or "").lower() for k in ["decider", "decision", "jev", "systemone"])
+    return any(k in (model or "").lower() for k in ["decider", "decision", "jev", "systemone", "liquid/d"])
 
 
 def _call_system1_api(
