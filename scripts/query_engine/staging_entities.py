@@ -1,6 +1,7 @@
 """Staging table and review workflow for third-party candidate entities."""
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
@@ -71,6 +72,7 @@ def stage_entity(
     possible_same_as_json: Optional[str] = None,
     quotes_json: Optional[str] = None,
     seen_threads_json: Optional[str] = None,
+    anchors: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert a single proposed candidate entity into staging."""
     conn = sqlite3.connect(db_path)
@@ -89,7 +91,7 @@ def stage_entity(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
     """, (chat_id, name.strip(), role.strip() if role else None, circle_val, labels_val,
           possible_same_as_json or "[]", quotes_json or "[]", seen_threads_json or "[]",
-          None, desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by, now_iso))
+          anchors.strip() if anchors else None, desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by, now_iso))
     staging_id = cur.lastrowid
     if thread_id:
         release_thread_read_lock(conn, chat_id, thread_id.strip())
@@ -250,23 +252,29 @@ def approve_staging_entity(
     ensure_staging_tables(conn)
     cur = conn.cursor()
 
-    cur.execute("SELECT proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), COALESCE(source_labels, ''), COALESCE(possible_same_as_json, '[]'), anchors, context_notes, status, COALESCE(seen_threads_json, '[]'), COALESCE(source_thread_id, '') FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
+    cur.execute("SELECT proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), COALESCE(source_labels, ''), COALESCE(possible_same_as_json, '[]'), anchors, context_notes, status, COALESCE(seen_threads_json, '[]'), COALESCE(source_thread_id, ''), COALESCE(quotes_json, '[]') FROM staging_entities WHERE staging_id = ? AND chat_id = ?;",
                 (staging_id, chat_id))
     row = cur.fetchone()
     if not row:
         conn.close()
         return {"error": f"Staging entity {staging_id} not found for chat {chat_id}."}
 
-    p_name, p_role, p_circle, p_labels, p_links_raw, p_anchors, p_context, cur_status, seen_raw, src_tid = row
+    p_name, p_role, p_circle, p_labels, p_links_raw, p_anchors, p_context, cur_status, seen_raw, src_tid, quotes_raw = row
     final_name = canonical_name.strip() if canonical_name else p_name
     final_role = role.strip() if role else p_role
     final_circle = normalize_social_circle(social_circle if social_circle and social_circle != "unknown" else p_circle, final_role)
 
+    anchor_ids: List[int] = [int(m) for m in re.findall(r"#(\d+)\b", str(p_anchors or ""))]
+    if not anchor_ids and quotes_raw:
+        anchor_ids = [int(m) for m in re.findall(r"#(\d+)\b", str(quotes_raw))]
+    first_mid = anchor_ids[0] if anchor_ids else None
+    effective_anchors = p_anchors or (", ".join(f"#{mid}" for mid in anchor_ids[:3]) if anchor_ids else None)
+
     combined_desc = []
     if desc:
         combined_desc.append(desc.strip())
-    if p_anchors:
-        combined_desc.append(f"Anchors: {p_anchors}")
+    if effective_anchors:
+        combined_desc.append(f"Anchors: {effective_anchors}")
     if p_context and (not desc or p_context not in desc):
         combined_desc.append(f"Context: {p_context}")
     final_desc = "; ".join(combined_desc) if combined_desc else None
@@ -279,7 +287,7 @@ def approve_staging_entity(
     reg_res = register_entity(
         db_path=db_path, chat_id=chat_id, name_or_alias=final_name, verified_role=final_role,
         associated_descriptors=final_desc, is_ex_partner=infer_ex, is_romantic=infer_rom,
-        notes=final_desc, social_circle=final_circle, source_labels=p_labels,
+        first_msg_id=first_mid, notes=final_desc, social_circle=final_circle, source_labels=p_labels,
         ambiguity_status=ambiguity_status, possible_same_as=final_links,
     )
 

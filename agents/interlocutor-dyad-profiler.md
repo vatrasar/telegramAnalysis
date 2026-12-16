@@ -56,7 +56,7 @@ tools: [read_file, run_command, send_message]
    python3 .agents/scripts/query_chat.py -C <chat_id> --stats --gaps --timeline --burning-days --participant-grounding both --subject "<Subject>" --dyad-episodes
    ```
 2. Inspect 3–4 episodes via `query_chat.py -t <thread_id>` (or `--around <msg_id> -n 5 --in-thread`, plus `-c <msg_id>` for `[Reply to #X]`); use cached anchors directly (`rules/01` `[CACHED-ANCHORS]`, `!FORBID --force`).
-3. Persist 3–4 behavioral metric facts to `discovered_facts` (System-1 auto-assigns multi-label spheres & target agents; every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern):
+3. Persist 3–4 behavioral metric facts to `discovered_facts` (System-1 auto-assigns multi-label spheres & target agents; every `--record-fact` MUST include at least one verbatim `--quote` anchoring the pattern; when quoting the **Primary Interlocutor** directly on a Subject fact, pass `--quote-role context` or `"evidence_role": "context"` in `--record-facts-batch` to avoid `attribution_mismatch`):
    - **Attachment Style / Separation Anxiety:**
      ```bash
      python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<Subject>" --record-fact \

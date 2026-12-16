@@ -163,18 +163,21 @@ def normalize_quote_entries(
     for item in items:
         if isinstance(item, dict):
             q_text = item.get("quote") or item.get("verbatim_quote") or ""
+            if not str(q_text).strip():
+                raise ValueError(
+                    f"Quote object is missing non-empty 'quote' or 'verbatim_quote' key (got keys: {sorted(item.keys())})."
+                )
             m_id = item.get("msg_id") or item.get("anchor_msg_id") or extract_anchor_id_from_quote(q_text) or default_anchor
             role = item.get("role") or item.get("evidence_role") or default_role
             sender = item.get("sender") or ""
             ts = item.get("timestamp") or item.get("date") or ""
-            if q_text:
-                normalized.append({
-                    "msg_id": int(m_id) if m_id else 0,
-                    "verbatim_quote": q_text.strip(),
-                    "evidence_role": role,
-                    "sender": sender,
-                    "timestamp": ts,
-                })
+            normalized.append({
+                "msg_id": int(m_id) if m_id else 0,
+                "verbatim_quote": str(q_text).strip(),
+                "evidence_role": role,
+                "sender": sender,
+                "timestamp": ts,
+            })
         elif isinstance(item, str) and item.strip():
             m_id = extract_anchor_id_from_quote(item) or default_anchor
             normalized.append({

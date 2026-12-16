@@ -90,13 +90,22 @@ def build_entity_salience_report(
     cur.execute("PRAGMA table_info(chat_entities);")
     ce_cols = {c[1] for c in cur.fetchall()}
     circle_sel = "COALESCE(social_circle, 'unknown')" if "social_circle" in ce_cols else "'unknown'"
+    labels_sel = "COALESCE(source_labels, '')" if "source_labels" in ce_cols else "''"
     cur.execute(
-        f"SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, {circle_sel}, notes "
+        f"SELECT entity_id, name_or_alias, verified_role, is_romantic, is_ex_partner, {circle_sel}, notes, {labels_sel} "
         "FROM chat_entities WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected' "
         "ORDER BY name_or_alias COLLATE NOCASE ASC;",
         (chat_id,),
     )
     ent_rows = cur.fetchall()
+
+    te_tids_by_eid: Dict[str, Set[str]] = {}
+    cur.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='thread_entities';")
+    if cur.fetchone()[0] > 0:
+        cur.execute("SELECT entity_id, thread_id FROM thread_entities WHERE chat_id = ?;", (chat_id,))
+        for te_eid, te_tid in cur.fetchall():
+            if te_eid and te_tid:
+                te_tids_by_eid.setdefault(te_eid, set()).add(te_tid)
 
     cur.execute("SELECT thread_id, dialogue_text FROM threads WHERE chat_id = ?;", (chat_id,))
     thread_texts = cur.fetchall()
@@ -140,7 +149,7 @@ def build_entity_salience_report(
     eligible: List[Dict[str, Any]] = []
     excluded: List[Dict[str, Any]] = []
 
-    for eid, name, role, is_rom, is_ex, circle, notes in ent_rows:
+    for eid, name, role, is_rom, is_ex, circle, notes, src_labels in ent_rows:
         rlow = (role or "").strip().lower()
         clow = (circle or "unknown").strip().lower()
         if rlow in _PARTICIPANT_ROLES or clow == "participant":
@@ -149,14 +158,25 @@ def build_entity_salience_report(
             excluded.append({"entity_id": eid, "name": name, "role": role or "", "circle": clow})
             continue
 
-        name_pat = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE) if len(name.strip()) >= 2 else None
+        alias_terms = [name.strip()] if len(name.strip()) >= 2 else []
+        for lbl in (src_labels or "").split(","):
+            s = lbl.strip()
+            if len(s) >= 3 and s.lower() not in {t.lower() for t in alias_terms}:
+                alias_terms.append(s)
+        alias_pats = [re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE) for t in alias_terms]
+        name_pat = alias_pats[0] if alias_pats else None
         eid_low = eid.lower()
+        linked_tids = resolved_tids_by_eid.get(eid, set()) | te_tids_by_eid.get(eid, set())
 
         matched_fact_ids: List[int] = []
         fact_tids: Set[str] = set()
         for f in all_facts:
             blob = f"{f['category']} {f['fact_summary']} {f['verbatim_quote']}".lower()
-            hit = (eid_low in blob) or bool(name_pat and name_pat.search(blob))
+            hit = (
+                (eid_low in blob)
+                or any(p.search(blob) for p in alias_pats)
+                or (bool(f["thread_id"]) and f["thread_id"] in linked_tids)
+            )
             if not hit and f["thread_id"]:
                 for ident in resolved_idents_by_tid_eid.get(f"{f['thread_id']}::{eid}", []):
                     if ident.lower() in blob:
@@ -173,7 +193,7 @@ def build_entity_salience_report(
                 if dtext and name_pat.search(dtext):
                     mention_tids.add(tid)
 
-        total_tids = sorted(mention_tids | resolved_tids_by_eid.get(eid, set()) | fact_tids)
+        total_tids = sorted(mention_tids | linked_tids | fact_tids)
         audited = [t for t in total_tids if t in full_audited_tids]
         unaudited = [t for t in total_tids if t not in full_audited_tids]
         hot = [t for t in total_tids if t in hot_tids]

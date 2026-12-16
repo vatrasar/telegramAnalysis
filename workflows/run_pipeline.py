@@ -1415,6 +1415,21 @@ if MODE != "atena":
     elif not qualified_s5:
         log("▸ Stage 5B: 0 qualified entities for deep profiling — skipping")
 
+    gate5_res = run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=False)
+    if gate5_res.returncode != 0 and ("Conflation audit detected" in gate5_res.stdout or "HARD_ANCHOR_OVERLAP" in gate5_res.stdout):
+        log("⚠️ Post-Stage-5B conflation collision detected — dispatching `entity-investigator` to mediate...")
+        await tracked_agent(
+            "stage5_conflation",
+            f"Resolve the conflation collision(s) blocking `--check-watchdog-gate` for chat `{CHAT_ID}` (Subject: `{SUBJECT}`):\n"
+            f"{gate5_res.stdout[-3000:]}\n"
+            "1. Inspect the shared message IDs using `python3 .agents/scripts/query_chat.py -C " + CHAT_ID + " --around <msg_id> -n 5 --in-thread`.\n"
+            "2. Decide strictly from dialogue context whether the colliding entities are distinct (`--record-distinct-pair \"<A>\" \"<B>\" --reason \"[#ID] <proof>\"`) "
+            "or the same person (`--merge-entity` / `--merge-registered-entity`).\n"
+            "3. Verify `python3 .agents/scripts/query_chat.py -C " + CHAT_ID + " --check-watchdog-gate` exits 0 and return compact JSON receipt.",
+            RECEIPT_SCHEMA,
+            role="Stage 5 Conflation Mediator",
+            type_name="entity-investigator",
+        )
     run_cli(["python3", ".agents/scripts/query_chat.py", "-C", CHAT_ID, "--check-watchdog-gate"], check=True)
     run_cli(["python3", ".agents/scripts/checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
     run_cli(["python3", ".agents/scripts/thread_checklist.py", "-C", CHAT_ID, *SUBJ_CLI, "--check"], check=True)
@@ -1590,17 +1605,40 @@ else:
                             eligible_ids.append(row["entity_id"])
                 except ValueError:
                     pass
-            brief_cmd = ["python3", ".agents/scripts/query_chat.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--entity-briefs"]
+            brief_cmd = ["python3", ".agents/scripts/query_chat.py", "-C", STAGE6_CHAT_ARG, *SUBJ_CLI, "--entity-briefs", "--json"]
             if eligible_ids:
                 brief_cmd.extend(["--ids", ",".join(eligible_ids)])
             briefs_res = run_cli(brief_cmd, check=False)
-            pre_briefs = briefs_res.stdout.strip() if briefs_res.returncode == 0 else ""
+            compact_lines: List[str] = []
+            if briefs_res.returncode == 0 and briefs_res.stdout.strip():
+                try:
+                    for ent in json.loads(briefs_res.stdout).get("entities", []):
+                        eid = ent.get("entity_id", "")
+                        ename = ent.get("name_or_alias", "")
+                        erole = ent.get("verified_role") or "N/A"
+                        ecircle = ent.get("social_circle") or "unknown"
+                        fmid = ent.get("first_msg_id")
+                        enotes = " ".join(str(ent.get("notes") or "").split())[:260]
+                        q_refs: List[str] = []
+                        for f in (ent.get("facts") or [])[:3]:
+                            for q in (f.get("quotes") or [])[:2]:
+                                if q.get("msg_id"):
+                                    q_refs.append(f"#{q['msg_id']}")
+                        line = f"- [{eid}] {ename} | role={erole} | circle={ecircle} | first_msg_id={fmid}"
+                        if q_refs:
+                            line += f" | fact_anchors={','.join(q_refs[:4])}"
+                        if enotes:
+                            line += f"\n  notes: {enotes}"
+                        compact_lines.append(line)
+                except ValueError:
+                    pass
+            pre_briefs = "\n".join(compact_lines) if compact_lines else (briefs_res.stdout.strip() if briefs_res.returncode == 0 else "")
             cast_prompt = (
                 f"Draft `{out_path}` for chat `{STAGE6_CHAT_ARG}` (Subject: `{SUBJECT}`).\n"
                 f"SCOPE: {desc}\n"
                 f"{anchor_rule}\n"
-                "PRE-INJECTED ELIGIBLE ENTITY BRIEFS (Participants + Stage 5 Deep-Profiled Subject-circle/mutual entities ONLY; `[circle:interlocutor]` & non-deep-profiled entities excluded):\n"
-                f"{pre_briefs[:12000]}\n\n"
+                "PRE-INJECTED ELIGIBLE ENTITY BRIEFS (compact; guards omitted to avoid truncation):\n"
+                f"{pre_briefs[:24000]}\n\n"
                 "ATOMIC COMMIT WORKFLOW (1 COMMAND — DO NOT RUN `--help`, `--list`, `--missing`, `--entity-briefs`, `--export-facts`, `audit_epistemic.py`, `editorial_qa.py`, or `read_file`):\n"
                 "1. Build a JSON array matching this exact 5-field schema per entity:\n"
                 '   `[{"entity_id": "<id>", "display_name": "<Name>", "role_pl": "<Polish role>", "status_text": "<verified facts with [#ID | YYYY-MM-DD]>", "motifs_text": "<relational dynamics>", "msg_ids": [123, 456]}]`\n'
@@ -1651,6 +1689,10 @@ else:
                 with_feedback_schema(RECEIPT_SCHEMA),
             )
         record_agent_feedback("stage6", drafter_role, res)
+        if not Path(out_path).exists() or Path(out_path).stat().st_size == 0:
+            raise RuntimeError(
+                f"Chapter '{fname}' was not produced on disk (status={res.get('status')}, blockers={res.get('blockers')})."
+            )
         if Path(out_path).exists():
             eqa = run_cli(
                 ["python3", ".agents/scripts/editorial_qa.py", "-f", out_path, "--strict", "--json"],
@@ -1803,8 +1845,14 @@ else:
         del editor
 
     draft_results = [{"file": editor_res.get("dossier_file", str(dossier_path)), "status": "completed"}, *draft_results]
+    required_section_names = [spec[0] for spec in CHAPTER_SPECS] + ["01_dossier.md", "07_matrix.md"]
     qa_all = run_cli(
-        ["python3", ".agents/scripts/editorial_qa.py", "--sections-dir", str(SECTIONS_DIR), "--strict", "--json"],
+        [
+            "python3", ".agents/scripts/editorial_qa.py",
+            "--sections-dir", str(SECTIONS_DIR),
+            "--require-files", ",".join(required_section_names),
+            "--strict", "--json",
+        ],
         check=False,
     )
     qa_passed = qa_all.returncode == 0

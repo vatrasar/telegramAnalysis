@@ -21,7 +21,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 MERMAID_RE = re.compile(r"^\s*```\s*mermaid\b", re.IGNORECASE)
 FENCE_RE = re.compile(r"^\s*```")
@@ -159,14 +159,26 @@ def audit_markdown_file(path: Path) -> List[Dict[str, Any]]:
     return issues
 
 
-def audit_targets(target_files: List[Path]) -> Dict[str, Any]:
+def audit_targets(target_files: List[Path], required_files: Optional[List[str]] = None) -> Dict[str, Any]:
     """Audit a list of Markdown files and return aggregated QA report."""
     all_issues: List[Dict[str, Any]] = []
     by_file: Dict[str, List[Dict[str, Any]]] = {}
+    present_nonempty = {p.name for p in target_files if p.is_file() and p.stat().st_size > 0}
+    for req_name in (required_files or []):
+        clean_name = req_name.strip()
+        if clean_name and clean_name not in present_nonempty:
+            issue = {
+                "file": clean_name,
+                "line": 0,
+                "rule": "missing_required_section",
+                "detail": f"Required section file '{clean_name}' is missing or empty.",
+            }
+            by_file.setdefault(clean_name, []).append(issue)
+            all_issues.append(issue)
     for p in target_files:
         file_issues = audit_markdown_file(p)
         if file_issues:
-            by_file[p.name] = file_issues
+            by_file.setdefault(p.name, []).extend(file_issues)
             all_issues.extend(file_issues)
     return {
         "passed": len(all_issues) == 0,
@@ -182,6 +194,7 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("-f", "--file", help="Path to a single Markdown file to audit.")
     group.add_argument("-d", "--sections-dir", help="Path to sections directory (audits all *.md).")
+    parser.add_argument("--require-files", help="Comma-separated required filenames in --sections-dir.")
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any issue is found.")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output.")
     args = parser.parse_args()
@@ -199,7 +212,8 @@ def main() -> int:
             return 2
         targets = sorted(d.glob("*.md"))
 
-    report = audit_targets(targets)
+    req_list = [x.strip() for x in (args.require_files or "").split(",") if x.strip()]
+    report = audit_targets(targets, required_files=req_list or None)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
