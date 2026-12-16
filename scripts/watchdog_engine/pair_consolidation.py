@@ -484,7 +484,7 @@ def veto_transitive_contradictions(
                 "different participant's circle, or explicitly contrasted as two distinct people)?"
             ),
         }}
-        ans = decider(f"{da}\n\n{db}", qs, api_key, fast_model, title="Weak-S1 Transitive Veto")
+        ans = decider(f"{da}\n\n{db}", qs, api_key, fast_model, title="Strong-S1 Transitive Veto")
         return uv, extract_noul_prob(ans.get("has_contradiction"))
 
     vetoed = 0
@@ -495,5 +495,5 @@ def veto_transitive_contradictions(
                 _remove_direct_link(known_people[u], normalize_label(known_people[v]["name"]))
                 _remove_direct_link(known_people[v], normalize_label(known_people[u]["name"]))
                 vetoed += 1
-                log_progress(f"  [Weak-S1 Transitive Veto] {u} <-> {v} (contra={contra:.2f})")
+                log_progress(f"  [Strong-S1 Transitive Veto] {u} <-> {v} (contra={contra:.2f})")
     return vetoed
