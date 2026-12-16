@@ -18,12 +18,11 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
 - [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
 - [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 6-vector bio cards into `chat_entities` for `--entity-briefs`]
-- [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry & Thread Disambiguation ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
+- [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
   1. Summarize chains: `python3 .agents/scripts/triage_threads.py -C <chat_id> --summarize-only`
-  2. Run Watchdog v2: `python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json` (Process A chronological + Process B parallel + `normalization_model` + System-1 noise filter -> `staging_entities`)
-  3. Reconcile `--pending-entities` via `--resolve-entities-batch`, then run `python3 .agents/scripts/query_chat.py -C <chat_id> --disambiguate-identifiers --json`
-  4. Escalate ONLY `needs_system2` pairs (`--pending-disambiguations`) to `entity-investigator` -> `--resolve-disambiguations-batch` (`resolved|neither_npc|multiple|unresolved_ambiguous`)
-  5. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries; `-t`/`-ts` auto-display `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers)
+  2. Run Watchdog v2: `python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json` (Process A chronological + `normalization_model` + System-1 noise filter -> `staging_entities`; Process B retired)
+  3. Reconcile `--pending-entities` via `--resolve-entities-batch` (defer uncertain groups to `entity-investigator`)
+  4. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries; `-t`/`-ts` auto-display `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers)
 
 ## 4. Incremental Chat Updates (Delta Entity Scan)
 When a chat log is updated with newly exported messages:
@@ -36,7 +35,6 @@ When a chat log is updated with newly exported messages:
 2. Scan ONLY newly arrived threads (`watchdog_scan_progress` skips previously scanned threads):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json
-   python3 .agents/scripts/query_chat.py -C <chat_id> --disambiguate-identifiers --json
    ```
    Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`, then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
    ```bash
