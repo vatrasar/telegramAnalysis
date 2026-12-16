@@ -1,5 +1,6 @@
 """Concurrent Process A + B runner, SQLite-cached parallel preflight, System-1 noise filter, and staging prep."""
 
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
