@@ -30,7 +30,7 @@ Every analytical subsection uses this exact 3-part Polish structure (NO `Key Tak
   ```bash
   python3 .agents/scripts/query_chat.py -C <chat_id> --subject-brief
   python3 .agents/scripts/query_chat.py -C <chat_id> --export-facts --fact-ids <assigned_fact_ids>
-  python3 .agents/scripts/checklist.py -C <chat_id> --conclusions --sphere <assigned_spheres>
+  python3 .agents/scripts/checklist.py -C <chat_id> [--subject "<subject>"] --conclusions --sphere <assigned_spheres>
   python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs --ids <only_entities_referenced_in_assigned_facts>
   ```
 

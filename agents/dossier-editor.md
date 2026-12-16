@@ -16,7 +16,7 @@ tools: [read_file, run_command, write_file]
 1. Use the pre-injected SQLite baselines (`--stats`, `--subject-brief`) and pull any remaining needed context:
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
-   python3 .agents/scripts/checklist.py -C <chat_id> --conclusions
+   python3 .agents/scripts/checklist.py -C <chat_id> [--subject "<subject>"] --conclusions
    ```
    Read ONLY targeted lines of `04_attachment_ocean.md` (opening lines `1..90` and/or its summary table) for exact OCEAN scores & attachment classification consistency — do NOT read full chapters.
 2. Draft `reports/<chat_id>_sections/07_matrix.md` (`## 7. Zbiorcza Macierz Podsumowująca`) in high-register Polish:

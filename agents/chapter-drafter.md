@@ -15,11 +15,11 @@ tools: [read_file, run_command, write_file, send_message]
 ## 1. Scalable Knowledge Flow (Zero-Sharding Progressive Disclosure)
 Follow the pre-computed plan from `plan_chapter_draft.py` (or run `python3 .agents/scripts/plan_chapter_draft.py -C <chat_id> --chapter <chapter_filename> --json` if none was provided):
 1. **`INDEX_SINGLE_PASS` (`G <= 350` groups):**
-   - Read the chapter-ranked 1-line group index file (`index_file`) + `query_chat.py -C <chat_id> --subject-brief` + `--entity-briefs` (and `checklist.py --conclusions` for sphere/cross-sphere baseline).
+   - Read the chapter-ranked 1-line group index file (`index_file`) + `query_chat.py -C <chat_id> --subject-brief` + `--entity-briefs` (and `checklist.py -C <chat_id> [--subject "<subject>"] --conclusions` for sphere/cross-sphere baseline).
    - Select relevant `fact_id`s from the index and fetch full verbatim quotes on demand (**zoom-in**) via `query_chat.py -C <chat_id> --export-facts --fact-ids <id1,id2,...>`. You may run multiple targeted zoom-in calls while drafting to verify nuances.
    - Draft the entire chapter coherently in **one pass** directly to `reports/<chat_id>_sections/<chapter_filename>.md`.
 2. **`TARGETED_INDEX_WITH_TOC` (`G > 350` groups):**
-   - Read the per-subsection balanced Top-K index (`index_file`) + Global Cluster TOC (`toc_file`, covering all remaining groups) + `--subject-brief` + `--entity-briefs` + `checklist.py --conclusions`.
+   - Read the per-subsection balanced Top-K index (`index_file`) + Global Cluster TOC (`toc_file`, covering all remaining groups) + `--subject-brief` + `--entity-briefs` + `checklist.py -C <chat_id> [--subject "<subject>"] --conclusions`.
    - Use `--export-facts --fact-ids <id1,id2,...>` for verbatim quotes, and drill down on demand into any cluster or cross-sphere topic via `query_chat.py -C <chat_id> --search-facts "<query>" --limit 25`.
    - Draft the entire chapter coherently in **one pass** directly to `reports/<chat_id>_sections/<chapter_filename>.md`.
 3. **Chapter 2.2 (`02_b_cast.md`) Exception:**
