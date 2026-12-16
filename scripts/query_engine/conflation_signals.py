@@ -24,7 +24,7 @@ GENERIC_IGNORE_TOKENS = {
 }
 
 BOUNDARY_CUTOFF_RE = re.compile(
-    r"(?:\bBoundaries\s*:|\bDistinct\s+from\b|\bDo\s+not\s+confuse\b|\bDifferent\s+than\b|\bTo\s+nie\b)",
+    r"(?:\bBoundaries\s*:|\bDistinct\s+from\b|\bDo\s+not\s+confuse\b|\bDifferent\s+than\b|\bTo\s+nie\b|;\s*NOT\s+|\(Audited\s+distinct\s*:)",
     re.IGNORECASE,
 )
 MSG_ID_RE = re.compile(r"#(\d+)\b")
