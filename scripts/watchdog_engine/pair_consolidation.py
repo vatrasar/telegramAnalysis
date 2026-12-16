@@ -225,7 +225,7 @@ def run_post_stream_consolidation(
             return 0.0
         sc = 0.0
         if label_cache.get(u, set()) & label_cache.get(v, set()):
-            sc += 2.0
+            sc += 0.35
         va, vb = known[u].get("profile_vec"), known[v].get("profile_vec")
         if va and vb:
             sc += dot_product(va, vb, prenormalized=prenorm)
@@ -258,19 +258,23 @@ def run_post_stream_consolidation(
                 out.add((na, nb) if na < nb else (nb, na))
         return out
 
-    def _is_contested_pair(a: str, b: str) -> bool:
-        """True if a or b has another positive match w that is incompatible with the other side."""
+    def _is_contested_pair(a: str, b: str, same_p: float = 0.0) -> bool:
+        """True if a or b has another merge-level match w that is explicitly contradicted (cannot_link) with the other side."""
+        # If a and b share an exact normalized name/alias and have overwhelming match confidence (>=0.92),
+        # a noisy veto on a third sub-variant must not split an obvious identity (e.g. Caleb (CJ), Ismi's mother).
+        if same_p >= 0.92 and (label_cache.get(a, set()) & label_cache.get(b, set())):
+            return False
         for w in positive_matches.get(a, set()):
             rw = _resolve(w)
             if rw not in (a, b) and rw in known:
                 ck_wb = (rw, b) if rw < b else (b, rw)
-                if ck_wb in cannot_link or is_hard_cooccurring(known[rw], known[b]):
+                if ck_wb in cannot_link:
                     return True
         for w in positive_matches.get(b, set()):
             rw = _resolve(w)
             if rw not in (a, b) and rw in known:
                 ck_wa = (rw, a) if rw < a else (a, rw)
-                if ck_wa in cannot_link or is_hard_cooccurring(known[rw], known[a]):
+                if ck_wa in cannot_link:
                     return True
         return False
 
@@ -282,7 +286,7 @@ def run_post_stream_consolidation(
         ck_ab = (ra, rb) if ra < rb else (rb, ra)
         if ck_ab in cannot_link or is_hard_cooccurring(known[ra], known[rb]):
             return
-        if _is_contested_pair(ra, rb):
+        if _is_contested_pair(ra, rb, same_p=same_p):
             comb = round(max(same_p, (same_p + overlap_p) / 2.0), 4)
             tid_ref = (known[ra].get("seen_threads") or [""])[-1]
             _upsert_direct_link(known[ra], known[rb]["name"], comb, tid_ref)
@@ -297,6 +301,7 @@ def run_post_stream_consolidation(
             evaluated_pairs = _remap_pair_set(evaluated_pairs, other, kept)
             pos_other = positive_matches.pop(other, set())
             positive_matches.setdefault(kept, set()).update(pos_other)
+            label_cache.setdefault(kept, set()).update(label_cache.get(other, set()))
             log_progress(f"  [Consolidate Merge] {ra} + {rb} (same={same_p:.2f}, contra={contra_p:.2f}, ov={overlap_p:.2f})")
 
     while remaining:
@@ -389,13 +394,13 @@ def run_post_stream_consolidation(
             if is_merge_hit:
                 positive_matches.setdefault(ru2, set()).add(rv2)
                 positive_matches.setdefault(rv2, set()).add(ru2)
-                has_strong_pending = any(
+                is_slam_dunk = (same_p >= 0.95 and contra_p < 0.05)
+                has_other_pending = (not is_slam_dunk) and any(
                     _resolve(x) in (ru2, rv2) and _resolve(y) not in (ru2, rv2)
-                    and _pair_priority((_resolve(x), _resolve(y))) >= 0.82
                     for a, b in remaining
                     for x, y in ((a, b), (b, a))
                 )
-                if has_strong_pending:
+                if has_other_pending:
                     deferred_merges.append((ru2, rv2, same_p, contra_p, overlap_p))
                 else:
                     _apply_merge_or_link(ru2, rv2, same_p, contra_p, overlap_p)
