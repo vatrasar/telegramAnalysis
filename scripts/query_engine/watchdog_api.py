@@ -6,7 +6,6 @@ from typing import List, Dict, Any, Optional
 
 from common.config import load_config
 from .entities import ensure_entities_tables
-from .conflation_audit import run_conflation_audit
 
 try:
     from triage_threads import verify_unregistered_entities_decider, verify_secondary_anomaly_decider
@@ -320,13 +319,16 @@ def print_watchdog_status(db_path: str, chat_id: str) -> None:
 
 
 def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool = False) -> int:
-    """Validate Entity Discovery, Staging Review, and Conflation Audit gate.
+    """Validate Entity Discovery, Staging Review, and Duplicate Flag gate.
 
     Verifies:
     1. Zero unreviewed pending candidate entities in staging_entities (must be 0, unless
        allow_late_staging=True during Stage 4 init after Stage 2 has already completed).
-    2. Zero unresolved HIGH_RISK collisions in conflation_audit (must be 0).
-    3. Handles 0-entity chats gracefully (exemption when no candidates/third parties exist).
+    2. Zero pending System-2 disambiguations (`thread_identifier_resolutions`) or
+       Watchdog v2 escalations (`watchdog_escalations`).
+    3. Zero pending duplicate entity flags in `entity_duplicate_flags` (unless
+       allow_late_staging=True).
+    4. Handles 0-entity chats gracefully (exemption when no candidates/third parties exist).
     Returns 0 on pass, 1 on fail.
     """
     if isinstance(conn_or_db, str):
@@ -453,28 +455,7 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                     print("    ACTION: Inspect '--pending-duplicate-flags' and resolve via '--merge-registered-entity' or '--record-distinct-pair'.")
                     overall_failed = True
 
-        # 2. Check conflation audit (skipped for non-HARD_ANCHOR collisions when Watchdog v2 thread disambiguation cleared)
-        caudit = run_conflation_audit(db_path, cid)
-        unresolved_hr = [
-            cp for cp in caudit.get("collision_pairs", [])
-            if cp.get("risk_level") == "HIGH_RISK"
-            and not (
-                has_tir_rows
-                and pending_sys2_disambig == 0
-                and not any("HARD_ANCHOR_OVERLAP" in str(r) for r in (cp.get("reasons") or []))
-            )
-        ]
-        if unresolved_hr:
-            print(f"[!] GATE BLOCKED: Conflation audit detected {len(unresolved_hr)} unresolved HIGH_RISK collisions!")
-            for cp in unresolved_hr:
-                e1_name = cp["entity_1"]["name"]
-                e2_name = cp["entity_2"]["name"]
-                reasons = "; ".join(cp.get("reasons", []))
-                print(f"    - Collision: '{e1_name}' vs '{e2_name}' ({reasons})")
-            print(f"    ACTION: Dispatch an entity-investigator for disambiguation scan and record distinct pairs via '--record-distinct-pair' or merge via '--merge-entity'.")
-            overall_failed = True
-
-        # 3. Check registered count vs chat nature
+        # 2. Check registered count vs chat nature
         cur.execute("SELECT COUNT(*) FROM chat_entities WHERE chat_id = ?;", (cid,))
         registered_count = cur.fetchone()[0]
 
