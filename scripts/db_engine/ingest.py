@@ -247,6 +247,9 @@ def insert_chat_data(
 
     cur.execute("UPDATE chat_descriptors SET needs_recheck = 1 WHERE chat_id = ?;", (chat_id,))
 
+    from watchdog_engine.incremental_sync import invalidate_stale_watchdog_progress
+    invalidate_stale_watchdog_progress(conn, chat_id)
+
     return len(processed_msgs), len(threads_data), len(gap_rows)
 
 

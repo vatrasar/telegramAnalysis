@@ -35,10 +35,14 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         thread_id TEXT NOT NULL,
         process_a_done INTEGER NOT NULL DEFAULT 0,
         process_b_done INTEGER NOT NULL DEFAULT 0,
+        content_hash TEXT DEFAULT '',
         updated_at TEXT NOT NULL,
         PRIMARY KEY (chat_id, thread_id)
     );
     """)
+    cur.execute("PRAGMA table_info(watchdog_scan_progress);")
+    if "content_hash" not in {col[1] for col in cur.fetchall()}:
+        cur.execute("ALTER TABLE watchdog_scan_progress ADD COLUMN content_hash TEXT DEFAULT '';")
     cur.execute("""
     CREATE TABLE IF NOT EXISTS watchdog_preflight_cache (
         chat_id TEXT NOT NULL,
@@ -79,6 +83,8 @@ def ensure_watchdog_v2_tables(conn: sqlite3.Connection) -> None:
         cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN possible_same_as_json TEXT DEFAULT '[]';")
     if "quotes_json" not in wp_cols:
         cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN quotes_json TEXT DEFAULT '[]';")
+    if "needs_sync" not in wp_cols:
+        cur.execute("ALTER TABLE watchdog_extracted_people ADD COLUMN needs_sync INTEGER NOT NULL DEFAULT 0;")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_watchdog_people_chat_norm "
         "ON watchdog_extracted_people(chat_id, norm_key);"

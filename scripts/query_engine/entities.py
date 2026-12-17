@@ -62,7 +62,7 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("PRAGMA table_info(chat_entities);")
     ce_cols = {col[1] for col in cur.fetchall()}
-    for cname, cdef in (("social_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("ambiguity_status", "TEXT DEFAULT 'clear'"), ("possible_same_as_json", "TEXT DEFAULT '[]'"), ("deep_profiled", "INTEGER DEFAULT 0")):
+    for cname, cdef in (("social_circle", "TEXT DEFAULT 'unknown'"), ("source_labels", "TEXT DEFAULT ''"), ("ambiguity_status", "TEXT DEFAULT 'clear'"), ("possible_same_as_json", "TEXT DEFAULT '[]'"), ("deep_profiled", "INTEGER DEFAULT 0"), ("aliases_json", "TEXT DEFAULT '[]'")):
         if cname not in ce_cols:
             cur.execute(f"ALTER TABLE chat_entities ADD COLUMN {cname} {cdef};")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")

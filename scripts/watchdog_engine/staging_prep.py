@@ -98,12 +98,14 @@ def prepare_staging_from_watchdog(
     ensure_watchdog_v2_tables(conn)
     cur = conn.cursor()
 
+    from .incremental_sync import build_chat_entity_alias_map, sync_watchdog_updates_to_chat_entities
+    alias_map = build_chat_entity_alias_map(conn, chat_id)
     cur.execute(
         "SELECT LOWER(name_or_alias) FROM chat_entities "
         "WHERE chat_id = ? AND LOWER(COALESCE(confidence, '')) != 'rejected';",
         (chat_id,),
     )
-    existing_entities = {normalize_label(r[0]) for r in cur.fetchall() if r[0]}
+    existing_entities = {normalize_label(r[0]) for r in cur.fetchall() if r[0]} | set(alias_map.keys())
 
     cur.execute(
         "SELECT LOWER(proposed_name) FROM staging_entities WHERE chat_id = ? AND status = 'pending';",
@@ -184,10 +186,11 @@ def prepare_staging_from_watchdog(
     if already_known_ids:
         ph = ",".join("?" for _ in already_known_ids)
         wconn.execute(
-            f"UPDATE watchdog_extracted_people SET status = 'already_known', updated_at = ? "
+            f"UPDATE watchdog_extracted_people SET status = 'already_known', needs_sync = 1, updated_at = ? "
             f"WHERE person_id IN ({ph});",
             [now_iso, *already_known_ids],
         )
+    sync_res = sync_watchdog_updates_to_chat_entities(wconn, chat_id, now_iso)
     wconn.commit()
     wconn.close()
 
@@ -243,10 +246,9 @@ def prepare_staging_from_watchdog(
         f"staged={staged_count}, filtered_noise={filtered_noise}"
     )
     return {
-        "raw_candidates": len(raw_rows),
-        "already_known_skipped": len(already_known_ids),
-        "filtered_noise": filtered_noise,
-        "staged_for_reconciler": staged_count,
+        "raw_candidates": len(raw_rows), "already_known_skipped": len(already_known_ids),
+        "entities_enriched": sync_res["entities_enriched"],
+        "filtered_noise": filtered_noise, "staged_for_reconciler": staged_count,
     }
 
 
@@ -301,21 +303,24 @@ def run_watchdog_scan_v2(
             conn.commit()
         cached_pf = load_preflight_cache(conn, chat_id) if use_online else {}
         cur = conn.cursor()
+        t_cols = {c[1] for c in cur.execute("PRAGMA table_info(threads);").fetchall()}
+        chash_sel = "COALESCE(content_hash, '')" if "content_hash" in t_cols else "''"
         cur.execute(
-            "SELECT thread_id, anchor_message_id, start_date, participants FROM threads WHERE chat_id = ? "
-            "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
+            f"SELECT thread_id, anchor_message_id, start_date, participants, {chash_sel} FROM threads "
+            "WHERE chat_id = ? ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
             (chat_id,),
         )
         all_threads = cur.fetchall()
-        global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_threads)
+        global_part_norms = load_chat_global_participant_norms(conn, chat_id, [r[:4] for r in all_threads])
         done_a: Set[str] = set()
         done_b: Set[str] = set()
         if not force:
-            for tid, pa, pb in cur.execute(
-                "SELECT thread_id, process_a_done, process_b_done FROM watchdog_scan_progress WHERE chat_id = ?;",
+            thash_by_tid = {r[0]: str(r[4] or "") for r in all_threads}
+            for tid, pa, pb, whash in cur.execute(
+                "SELECT thread_id, process_a_done, process_b_done, COALESCE(content_hash, '') FROM watchdog_scan_progress WHERE chat_id = ?;",
                 (chat_id,),
             ).fetchall():
-                if pa:
+                if pa and (whash == "" or whash == thash_by_tid.get(tid, "")):
                     done_a.add(tid)
                 if pb:
                     done_b.add(tid)
@@ -323,7 +328,7 @@ def run_watchdog_scan_v2(
         gate_items: List[Dict[str, Any]] = []
         a_contexts: List[Dict[str, Any]] = []
         b_work_items: List[tuple] = []
-        for tid, anchor_id, start_date, participants in all_threads:
+        for tid, anchor_id, start_date, participants, chash in all_threads:
             need_a = tid not in done_a
             need_b = tid not in done_b
             if not (need_a or need_b):
@@ -334,12 +339,8 @@ def run_watchdog_scan_v2(
             gate_items.append({"thread_id": tid, "context": ctx})
             if need_a:
                 a_contexts.append({
-                    "thread_id": tid,
-                    "anchor_id": anchor_id,
-                    "start_date": str(start_date or ""),
-                    "participant_norms": pnorms,
-                    "context": ctx,
-                    "messages": tmsgs,
+                    "thread_id": tid, "anchor_id": anchor_id, "start_date": str(start_date or ""),
+                    "content_hash": str(chash or ""), "participant_norms": pnorms, "context": ctx, "messages": tmsgs,
                 })
             if need_b:
                 b_work_items.append((tid, ctx, tmsgs, pnorms))

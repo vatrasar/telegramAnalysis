@@ -299,18 +299,14 @@ def approve_staging_entity(
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
     from .entity_cast import link_entity_threads
+    from watchdog_engine.incremental_sync import propagate_entity_resolution_to_watchdog
     tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
     if tids and reg_res.get("entity_id"):
         link_entity_threads(conn, chat_id, reg_res["entity_id"], tids, source="staging_approve")
+    propagate_entity_resolution_to_watchdog(conn, chat_id, p_name, final_name, now_iso)
     conn.commit()
     conn.close()
-
-    return {
-        "status": "approved",
-        "staging_id": staging_id,
-        "registered_entity": reg_res,
-        "resolution": resolution
-    }
+    return {"status": "approved", "staging_id": staging_id, "registered_entity": reg_res, "resolution": resolution}
 
 
 def merge_staging_entity(
@@ -369,18 +365,14 @@ def merge_staging_entity(
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
     from .entity_cast import link_entity_threads
+    from watchdog_engine.incremental_sync import propagate_entity_resolution_to_watchdog
     tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
     if tids:
         link_entity_threads(conn, chat_id, tgt_id, tids, source="staging_merge")
+    propagate_entity_resolution_to_watchdog(conn, chat_id, p_name, tgt_name, now_iso)
     conn.commit()
     conn.close()
-
-    return {
-        "status": "merged",
-        "staging_id": staging_id,
-        "merged_into": tgt_name,
-        "resolution": resolution
-    }
+    return {"status": "merged", "staging_id": staging_id, "merged_into": tgt_name, "resolution": resolution}
 
 
 def reject_staging_entity(
@@ -497,11 +489,6 @@ def record_distinct_pair(
     conn.close()
 
     return {
-        "status": "distinct_pair_recorded",
-        "chat_id": chat_id,
-        "entity_1": name1,
-        "entity_2": name2,
-        "negative_boundary_1": boundary_1,
-        "negative_boundary_2": boundary_2,
-        "reason": reason_clean
+        "status": "distinct_pair_recorded", "chat_id": chat_id, "entity_1": name1, "entity_2": name2,
+        "negative_boundary_1": boundary_1, "negative_boundary_2": boundary_2, "reason": reason_clean,
     }
