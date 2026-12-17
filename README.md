@@ -41,7 +41,7 @@ flowchart LR
 
 ### 🔍 Pipeline Overview (`analiza-osobowosci`)
 
-[![Forensic Personality Analysis Pipeline — Overview](assets/architecture.svg)](assets/architecture.svg)
+[![Forensic Personality Analysis Pipeline — Overview](assets/pipeline_overview.svg)](assets/pipeline_overview.svg)
 
 ### 🕵️ Deep-Dive: Watchdog v2 & Entity Canonicalization (Stage 2)
 
