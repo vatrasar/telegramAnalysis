@@ -34,20 +34,23 @@ def upsert_extracted_person(
     row = cur.fetchone()
     if row:
         pid, old_role, old_attrs_raw, old_threads_raw, old_prob = row
-        merged_attrs = merge_unique_str_list(load_json_list(old_attrs_raw), attributes)
+        old_attrs = load_json_list(old_attrs_raw)
+        merged_attrs = merge_unique_str_list(old_attrs, attributes)
         merged_threads = merge_unique_str_list(load_json_list(old_threads_raw), [thread_id])
         final_role = old_role if (old_role and len(old_role) >= len(role)) else (role or old_role)
         final_prob = old_prob if old_prob is not None else system1_prob
         if old_prob is not None and system1_prob is not None:
             final_prob = max(float(old_prob), float(system1_prob))
+        attrs_grew = 1 if len(merged_attrs) > len(old_attrs) else 0
         cur.execute(
             "UPDATE watchdog_extracted_people SET role = ?, attributes_json = ?, seen_threads_json = ?, "
-            "system1_prob = ?, updated_at = ? WHERE person_id = ?;",
+            "system1_prob = ?, needs_sync = MAX(COALESCE(needs_sync, 0), ?), updated_at = ? WHERE person_id = ?;",
             (
                 final_role,
                 json.dumps(merged_attrs, ensure_ascii=False),
                 json.dumps(merged_threads, ensure_ascii=False),
                 final_prob,
+                attrs_grew,
                 now_iso,
                 pid,
             ),
@@ -161,6 +164,9 @@ def load_initial_known_people(conn: sqlite3.Connection, chat_id: str) -> Dict[st
                 "possible_same_as": [],
             }
 
+    from .incremental_sync import build_chat_entity_alias_map
+    alias_map = build_chat_entity_alias_map(conn, chat_id)
+
     cur.execute(
         "SELECT name_or_alias, norm_key, role, attributes_json, first_thread_id, "
         "seen_threads_json, aliases_json, possible_same_as_json, quotes_json "
@@ -168,9 +174,13 @@ def load_initial_known_people(conn: sqlite3.Connection, chat_id: str) -> Dict[st
         (chat_id,),
     )
     for name, nk, role, attrs_raw, first_tid, seen_raw, aliases_raw, links_raw, quotes_raw in cur.fetchall():
-        key = nk or normalize_label(name)
-        if not key:
+        raw_key = nk or normalize_label(name)
+        if not raw_key:
             continue
+        aliases = load_json_list(aliases_raw)
+        key = alias_map.get(raw_key, "")
+        if not key:
+            key = next((alias_map[normalize_label(a)] for a in aliases if normalize_label(a) in alias_map), raw_key)
         attrs = load_json_list(attrs_raw)
         seen_tids = load_json_list(seen_raw)
         aliases = load_json_list(aliases_raw)
@@ -226,6 +236,7 @@ def persist_thread_a_results(
     now_iso: str,
     clean_name_fn: Any,
     resolve_mid_fn: Any,
+    content_hash: str = "",
 ) -> tuple[int, int]:
     """Persist resolved Process A mentions & attribute updates for one thread and sync `known`."""
     new_cnt = 0
@@ -280,10 +291,10 @@ def persist_thread_a_results(
             record_attr_evidence(wconn, chat_id, nk, attr, tid, amid, now_iso, system1_prob=uattr_probs.get(attr))
 
     wconn.execute(
-        "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
-        "VALUES (?, ?, 1, 0, ?) "
-        "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, updated_at = excluded.updated_at;",
-        (chat_id, tid, now_iso),
+        "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, content_hash, updated_at) "
+        "VALUES (?, ?, 1, 0, ?, ?) "
+        "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, content_hash = excluded.content_hash, updated_at = excluded.updated_at;",
+        (chat_id, tid, content_hash, now_iso),
     )
     return new_cnt, upd_cnt
 

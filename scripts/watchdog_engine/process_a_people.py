@@ -157,29 +157,38 @@ def run_process_a_chronological(
             done_tids_count = int(prefetched_done_count)
         else:
             cur = conn.cursor()
+            t_cols = {c[1] for c in cur.execute("PRAGMA table_info(threads);").fetchall()}
+            chash_sel = "COALESCE(content_hash, '')" if "content_hash" in t_cols else "''"
             cur.execute(
-                "SELECT thread_id, anchor_message_id, start_date, participants FROM threads WHERE chat_id = ? "
-                "ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
+                f"SELECT thread_id, anchor_message_id, start_date, participants, {chash_sel} FROM threads "
+                "WHERE chat_id = ? ORDER BY start_timestamp ASC, start_date ASC, thread_id ASC;",
                 (chat_id,),
             )
             all_threads = cur.fetchall()
-            global_part_norms = load_chat_global_participant_norms(conn, chat_id, all_threads)
+            global_part_norms = load_chat_global_participant_norms(conn, chat_id, [r[:4] for r in all_threads])
             done_tids: Set[str] = set()
             if not force:
-                cur.execute(
-                    "SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_a_done = 1;",
-                    (chat_id,),
-                )
+                if "content_hash" in t_cols:
+                    cur.execute(
+                        "SELECT wsp.thread_id FROM watchdog_scan_progress wsp "
+                        "JOIN threads t ON wsp.thread_id = t.thread_id AND wsp.chat_id = t.chat_id "
+                        "WHERE wsp.chat_id = ? AND wsp.process_a_done = 1 "
+                        "AND (wsp.content_hash = '' OR wsp.content_hash = COALESCE(t.content_hash, ''));",
+                        (chat_id,),
+                    )
+                else:
+                    cur.execute("SELECT thread_id FROM watchdog_scan_progress WHERE chat_id = ? AND process_a_done = 1;", (chat_id,))
                 done_tids = {r[0] for r in cur.fetchall()}
             done_tids_count = len(done_tids)
             thread_contexts = []
-            for tid, anchor_id, start_date, participants in all_threads:
+            for tid, anchor_id, start_date, participants, chash in all_threads:
                 if tid in done_tids:
                     continue
                 thread_contexts.append({
                     "thread_id": tid,
                     "anchor_id": anchor_id,
                     "start_date": str(start_date or ""),
+                    "content_hash": str(chash or ""),
                     "participant_norms": extract_participant_norms(str(participants or "")) | global_part_norms,
                     "context": load_thread_with_chain_context(conn, tid),
                     "messages": load_thread_messages(conn, chat_id, tid),
@@ -244,19 +253,12 @@ def run_process_a_chronological(
                 if stop_event is not None:
                     stop_event.set()
                 return {
-                    "threads_scanned": 0,
-                    "threads_skipped_cached": done_tids_count,
-                    "extraction_calls": extracted_calls,
-                    "retries_triggered": retries_triggered,
-                    "auto_pruned": auto_pruned_count,
-                    "escalations_queued": escalations_queued,
-                    "paused_for_escalation": True,
-                    "new_people_discovered": 0,
-                    "attribute_updates": 0,
-                    "known_people_total": len(known),
-                    "phase1_gate_s": round(gate_s, 3),
-                    "phase2a_extract_s": round(extract_s, 3),
-                    "stream_a_s": 0.0,
+                    "threads_scanned": 0, "threads_skipped_cached": done_tids_count,
+                    "extraction_calls": extracted_calls, "retries_triggered": retries_triggered,
+                    "auto_pruned": auto_pruned_count, "escalations_queued": escalations_queued,
+                    "paused_for_escalation": True, "new_people_discovered": 0, "attribute_updates": 0,
+                    "known_people_total": len(known), "phase1_gate_s": round(gate_s, 3),
+                    "phase2a_extract_s": round(extract_s, 3), "stream_a_s": 0.0,
                 }
         if om_state is not None and verified_map:
             preembed_phase2a_extractions(om_state, verified_map, global_part_norms, api_key, embed_fn=embed_fn)
@@ -280,16 +282,16 @@ def run_process_a_chronological(
         f"[Watchdog A] Starting chronological Stream A: {total_todo} thread(s) ({len(hit_contexts)} hits, {done_tids_count} cached)..."
     )
 
-    skipped_batch: List[str] = []
+    skipped_batch: List[Tuple[str, str]] = []
 
     def _flush_skipped(conn_w: Any, ts_iso: str) -> None:
         if not skipped_batch:
             return
         conn_w.executemany(
-            "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, updated_at) "
-            "VALUES (?, ?, 1, 0, ?) "
-            "ON CONFLICT(chat_id, thread_id) DO UPDATE SET process_a_done = 1, updated_at = excluded.updated_at;",
-            [(chat_id, stid, ts_iso) for stid in skipped_batch],
+            "INSERT INTO watchdog_scan_progress (chat_id, thread_id, process_a_done, process_b_done, content_hash, updated_at) "
+            "VALUES (?, ?, 1, 0, ?, ?) ON CONFLICT(chat_id, thread_id) DO UPDATE SET "
+            "process_a_done = 1, content_hash = excluded.content_hash, updated_at = excluded.updated_at;",
+            [(chat_id, stid, schash, ts_iso) for stid, schash in skipped_batch],
         )
         skipped_batch.clear()
 
@@ -320,7 +322,7 @@ def run_process_a_chronological(
             now_iso = datetime.now(timezone.utc).isoformat()
 
             if p_new < GATE_THRESHOLD:
-                skipped_batch.append(tid)
+                skipped_batch.append((tid, str(item.get("content_hash") or "")))
                 scanned += 1
                 if idx % 25 == 0 or idx == total_todo:
                     with lock:
@@ -426,6 +428,7 @@ def run_process_a_chronological(
                 d_new, d_upd = persist_thread_a_results(
                     wconn, chat_id, tid, item["anchor_id"], tmsgs, ordered_new, parsed_upd,
                     known, now_iso, clean_sender_possessive, resolve_evidence_msg_id,
+                    content_hash=str(item.get("content_hash") or ""),
                 )
                 new_people_count += d_new
                 attr_updates_count += d_upd
@@ -484,17 +487,10 @@ def run_process_a_chronological(
         f"known_total={len(known)} | stream_a={stream_a_s:.2f}s"
     )
     return {
-        "threads_scanned": scanned,
-        "threads_skipped_cached": done_tids_count,
-        "extraction_calls": extracted_calls,
-        "retries_triggered": retries_triggered,
-        "auto_pruned": auto_pruned_count,
-        "escalations_queued": escalations_queued,
-        "paused_for_escalation": paused_for_escalation,
-        "new_people_discovered": new_people_count,
-        "attribute_updates": attr_updates_count,
-        "known_people_total": len(known),
-        "phase1_gate_s": round(gate_s, 3),
-        "phase2a_extract_s": round(extract_s, 3),
-        "stream_a_s": round(stream_a_s, 3),
+        "threads_scanned": scanned, "threads_skipped_cached": done_tids_count,
+        "extraction_calls": extracted_calls, "retries_triggered": retries_triggered,
+        "auto_pruned": auto_pruned_count, "escalations_queued": escalations_queued,
+        "paused_for_escalation": paused_for_escalation, "new_people_discovered": new_people_count,
+        "attribute_updates": attr_updates_count, "known_people_total": len(known),
+        "phase1_gate_s": round(gate_s, 3), "phase2a_extract_s": round(extract_s, 3), "stream_a_s": round(stream_a_s, 3),
     }

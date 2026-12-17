@@ -31,6 +31,10 @@ def ensure_staging_tables(conn: sqlite3.Connection) -> None:
     );
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_staging_entities_chat_status ON staging_entities(chat_id, status);")
+    se_cols = {c[1] for c in cur.execute("PRAGMA table_info(staging_entities);").fetchall()}
+    for cname, cdef in (("source_labels", "TEXT DEFAULT ''"), ("seen_threads_json", "TEXT DEFAULT '[]'")):
+        if cname not in se_cols:
+            cur.execute(f"ALTER TABLE staging_entities ADD COLUMN {cname} {cdef};")
 
     cur.execute("""
     CREATE TABLE IF NOT EXISTS entity_disambiguation_pairs (
@@ -56,6 +60,7 @@ def stage_entity(
     thread_id: Optional[str] = None,
     proposed_by: str = "entity-investigator",
     anchors: Optional[str] = None,
+    source_labels: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert a single proposed candidate entity into staging."""
     conn = sqlite3.connect(db_path)
@@ -67,10 +72,11 @@ def stage_entity(
     cur.execute("""
     INSERT INTO staging_entities (
         chat_id, proposed_name, proposed_role, anchors, context_notes,
-        source_thread_id, proposed_by, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?);
+        source_thread_id, proposed_by, source_labels, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
     """, (chat_id, name.strip(), role.strip() if role else None, anchors.strip() if anchors else None,
-          desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by, now_iso))
+          desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by,
+          source_labels.strip() if source_labels else "", now_iso))
     staging_id = cur.lastrowid
     if thread_id:
         release_thread_read_lock(conn, chat_id, thread_id.strip())
@@ -274,18 +280,14 @@ def approve_staging_entity(
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
     from .entity_cast import link_entity_threads
+    from watchdog_engine.incremental_sync import propagate_entity_resolution_to_watchdog
     tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
     if tids and reg_res.get("entity_id"):
         link_entity_threads(conn, chat_id, reg_res["entity_id"], tids, source="staging_approve")
+    propagate_entity_resolution_to_watchdog(conn, chat_id, p_name, final_name, now_iso)
     conn.commit()
     conn.close()
-
-    return {
-        "status": "approved",
-        "staging_id": staging_id,
-        "registered_entity": reg_res,
-        "resolution": resolution
-    }
+    return {"status": "approved", "staging_id": staging_id, "registered_entity": reg_res, "resolution": resolution}
 
 
 def merge_staging_entity(
@@ -343,18 +345,14 @@ def merge_staging_entity(
     WHERE staging_id = ?;
     """, (now_iso, resolution, staging_id))
     from .entity_cast import link_entity_threads
+    from watchdog_engine.incremental_sync import propagate_entity_resolution_to_watchdog
     tids = json.loads(seen_raw or "[]") + ([src_tid] if src_tid else [])
     if tids:
         link_entity_threads(conn, chat_id, tgt_id, tids, source="staging_merge")
+    propagate_entity_resolution_to_watchdog(conn, chat_id, p_name, tgt_name, now_iso)
     conn.commit()
     conn.close()
-
-    return {
-        "status": "merged",
-        "staging_id": staging_id,
-        "merged_into": tgt_name,
-        "resolution": resolution
-    }
+    return {"status": "merged", "staging_id": staging_id, "merged_into": tgt_name, "resolution": resolution}
 
 
 def reject_staging_entity(
@@ -471,11 +469,6 @@ def record_distinct_pair(
     conn.close()
 
     return {
-        "status": "distinct_pair_recorded",
-        "chat_id": chat_id,
-        "entity_1": name1,
-        "entity_2": name2,
-        "negative_boundary_1": boundary_1,
-        "negative_boundary_2": boundary_2,
-        "reason": reason_clean
+        "status": "distinct_pair_recorded", "chat_id": chat_id, "entity_1": name1, "entity_2": name2,
+        "negative_boundary_1": boundary_1, "negative_boundary_2": boundary_2, "reason": reason_clean,
     }

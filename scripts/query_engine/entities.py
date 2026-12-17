@@ -43,8 +43,10 @@ def ensure_entities_tables(conn: sqlite3.Connection) -> None:
     );
     """)
     cur.execute("PRAGMA table_info(chat_entities);")
-    if "source_labels" not in {col[1] for col in cur.fetchall()}:
-        cur.execute("ALTER TABLE chat_entities ADD COLUMN source_labels TEXT DEFAULT '';")
+    ce_cols = {col[1] for col in cur.fetchall()}
+    for cname, cdef in (("source_labels", "TEXT DEFAULT ''"), ("aliases_json", "TEXT DEFAULT '[]'")):
+        if cname not in ce_cols:
+            cur.execute(f"ALTER TABLE chat_entities ADD COLUMN {cname} {cdef};")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON chat_entities(chat_id, name_or_alias);")
 
