@@ -12,7 +12,7 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 
 ## 2. Pre-Flight & Multi-Chat Isolation / Fast-Path
 - [PRE-FLIGHT: Main Coordinator runs `python3 .agents/scripts/setup_config.py` once before ingestion/queries: exit `0` proceed | `2` halt (prompt user for OpenRouter key in `config/embeddings_config.json`) | `3–6` halt with exact diagnostic (401/402/404/6)]
-- [MULTI-CHAT-ISOLATION: multiple chats safely coexist in `chat.db`; multi-chat DBs REQUIRE `-C <chat_id>` on all queries/writes (`-C all` allowed ONLY for intentional read-only cross-chat Q&A); `--subject "<name>"` isolates `--subject-brief`/`--refresh-subject-brief` and `--record-fact`/`--record-facts-batch`; third-party roles REQUIRE explicit owner (e.g. `"Ismi's ex-partner"`, never ambiguous `"ex-partner"`)]
+- [MULTI-CHAT-ISOLATION: multiple chats safely coexist in `chat.db`; multi-chat DBs REQUIRE `-C <chat_id>` on all queries/writes (`-C all` allowed ONLY for intentional read-only cross-chat Q&A); `--subject "<name>"` isolates `--subject-brief`/`--refresh-subject-brief` and `--record-fact`/`--record-facts-batch`; third-party roles REQUIRE explicit owner (e.g. `"Subject's ex-partner"`, never ambiguous `"ex-partner"`)]
 - [FAST-PATH: if `chat.db` already has `threads > 0` for target `<chat_id>`, skip raw JSON ingestion and threading]
 
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
@@ -21,23 +21,24 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 - [DELEGATE-ENTITIES: execute Phase-A Watchdog v2 Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
   1. Summarize chains: `python3 .agents/scripts/triage_threads.py -C <chat_id> --summarize-only`
   2. Run Watchdog v2 via `watchdog-supervisor` (`Model: "inherit"`, rotating on `status="ROTATE"` every 8 escalations; runs `--run-entity-watchdog --pause-on-escalation --defer-staging` until `READY_FOR_AUDIT`; Process B retired)
-  3. Stage & consolidate:
+  3. Stage, consolidate & pre-classify circles:
      ```bash
      python3 .agents/scripts/query_chat.py -C <chat_id> --finalize-watchdog-staging --json
      python3 .agents/scripts/query_chat.py -C <chat_id> --consolidate-pending-duplicates --json
+     python3 .agents/scripts/query_chat.py -C <chat_id> --classify-staging-circles --json
      ```
-  4. Reconcile via `entity-reconciler` (`Model: "inherit"`, inspects `--pending-reconcile-groups --json` + `--entities`, resolves via `--resolve-entities-batch` with `"approve_remaining": true`, defers uncertain groups via `"action": "investigate"` to `entity-investigator` snippet-first)
+  4. Reconcile via `entity-reconciler` (`Model: "inherit"`, inspects `--pending-reconcile-groups --json` + `--entities`, resolves via `--resolve-entities-batch` with `{"resolutions": [...], "approve_remaining": true}`, defers uncertain groups via `"action": "investigate"`). If `deferred_to_investigator > 0`, dispatch `entity-investigator` snippet-first on `needs_investigation_groups` (`--submit-investigation-findings`), then run one final `entity-reconciler` commit (persisting `ambiguity_status: "ambiguous_identity"` + `possible_same_as` when `unresolved_ambiguous`).
   5. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries; `-t`/`-ts` auto-display `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers)
 
 ## 4. Incremental Chat Updates (Delta Entity Scan)
 When a chat log is updated with newly exported messages:
-1. Update SQLite, vector index, and triage enrichment:
+1. Update SQLite, vector index, and chain/thread summaries:
    ```bash
    python3 .agents/scripts/db_builder.py
    python3 .agents/scripts/vector_indexer.py --db chat.db -C <chat_id> --index
-   python3 .agents/scripts/triage_threads.py --db chat.db -C <chat_id> --enrich
+   python3 .agents/scripts/triage_threads.py --db chat.db -C <chat_id> --summarize-only
    ```
-2. Scan ONLY newly arrived threads (`watchdog_scan_progress` skips previously scanned threads) via `watchdog-supervisor` (`--run-entity-watchdog --pause-on-escalation --defer-staging`), run `--finalize-watchdog-staging` + `--consolidate-pending-duplicates`, and reconcile any newly staged proposals via `entity-reconciler` until `--check-watchdog-gate` exits `0`. Then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
+2. Scan ONLY newly arrived or content-changed threads (`watchdog_scan_progress` tracks `content_hash` to skip unchanged threads and invalidate modified ones) via `watchdog-supervisor` (`--run-entity-watchdog --pause-on-escalation --defer-staging`), run `--finalize-watchdog-staging` (also syncs new attributes/aliases onto existing `chat_entities`) + `--consolidate-pending-duplicates` + `--classify-staging-circles`, and reconcile any newly staged proposals via `entity-reconciler` until `--check-watchdog-gate` exits `0`. Then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<name>" --refresh-subject-brief --brief-mode factual --min-new-facts 10
    ```
@@ -50,6 +51,7 @@ Before deep chat searches, check pre-verified SQLite facts, Subject Master Brief
 python3 .agents/scripts/query_chat.py -C <chat_id> --semantic-facts "<question or concept>"
 python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<name>" --subject-brief
 python3 .agents/scripts/query_chat.py -C <chat_id> --entity-briefs
+python3 .agents/scripts/query_chat.py -C <chat_id> --search-entities "<name, role, or trait>"
 python3 .agents/scripts/query_chat.py -C <chat_id> --facts-for-thread <thread_id>
 ```
 

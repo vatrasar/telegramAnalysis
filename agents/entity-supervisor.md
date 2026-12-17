@@ -18,10 +18,11 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
      ```bash
      python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --pause-on-escalation --defer-staging
      ```
-   - Stage verified Watchdog v2 extractions and auto-consolidate exact duplicates:
+   - Stage verified Watchdog v2 extractions, auto-consolidate exact duplicates, and pre-classify social circles:
      ```bash
      python3 .agents/scripts/query_chat.py -C <chat_id> --finalize-watchdog-staging --json
      python3 .agents/scripts/query_chat.py -C <chat_id> --consolidate-pending-duplicates --json
+     python3 .agents/scripts/query_chat.py -C <chat_id> --classify-staging-circles --json
      ```
 2. **Logical Reconciliation (`--pending-reconcile-groups`):**
    ```bash
@@ -29,7 +30,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
    python3 .agents/scripts/query_chat.py -C <chat_id> --entities
    ```
    - Resolve via `--resolve-entities-batch` (`{"resolutions": [...], "approve_remaining": true}`).
-   - Defer uncertain logical groups / suspected conflation via `"action": "investigate"` to `entity-investigator` (`--around <msg_id> -n 5` snippet-first -> `--submit-investigation-findings`), then finalize remaining pending rows.
+   - Defer uncertain logical groups / suspected conflation via `"action": "investigate"` to `entity-investigator` (`--around <msg_id> -n 5` snippet-first -> `--submit-investigation-findings`), then finalize remaining pending rows (persisting `"ambiguity_status": "ambiguous_identity"` + `"possible_same_as"` when genuinely `unresolved_ambiguous`).
 3. **Verify Gate #1:**
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate

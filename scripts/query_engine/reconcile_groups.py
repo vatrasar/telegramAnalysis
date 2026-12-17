@@ -1,4 +1,4 @@
-"""Logical clustering and investigator handoff helpers for Phase-A entity reconciliation."""
+"""Logical clustering and investigator handoff helpers for Stage 2 entity reconciliation."""
 
 import json
 import re
@@ -30,7 +30,7 @@ def _extract_msg_ids(quotes: List[str]) -> List[str]:
 
 def _load_staging_rows(conn: sqlite3.Connection, chat_id: str, status: str) -> List[Dict[str, Any]]:
     rows = conn.execute(
-        "SELECT staging_id, proposed_name, proposed_role, "
+        "SELECT staging_id, proposed_name, proposed_role, COALESCE(proposed_circle, 'unknown'), "
         "COALESCE(source_labels, ''), COALESCE(possible_same_as_json, '[]'), "
         "COALESCE(quotes_json, '[]'), COALESCE(seen_threads_json, '[]'), "
         "context_notes, source_thread_id, COALESCE(resolution_notes, '') "
@@ -39,18 +39,19 @@ def _load_staging_rows(conn: sqlite3.Connection, chat_id: str, status: str) -> L
     ).fetchall()
     out: List[Dict[str, Any]] = []
     for r in rows:
-        quotes = json.loads(r[5] or "[]")
+        quotes = json.loads(r[6] or "[]")
         out.append({
             "staging_id": int(r[0]),
             "name": r[1] or "",
             "role": r[2] or "",
-            "attributes": [x.strip() for x in str(r[3] or "").split(",") if x.strip()],
-            "possible_same_as": json.loads(r[4] or "[]"),
+            "circle": r[3] or "unknown",
+            "attributes": [x.strip() for x in str(r[4] or "").split(",") if x.strip()],
+            "possible_same_as": json.loads(r[5] or "[]"),
             "quotes": quotes,
             "msg_anchors": _extract_msg_ids(quotes),
-            "seen_threads": json.loads(r[6] or "[]") or ([r[8]] if r[8] else []),
-            "context_notes": r[7] or "",
-            "resolution_notes": r[9] or "",
+            "seen_threads": json.loads(r[7] or "[]") or ([r[9]] if r[9] else []),
+            "context_notes": r[8] or "",
+            "resolution_notes": r[10] or "",
         })
     return out
 
@@ -219,6 +220,7 @@ def submit_investigation_findings(db_path: str, chat_id: str, raw_payload: str) 
             "investigator_verdict": verdict,
             "target_entity": item.get("target_entity") or item.get("canonical_name") or "",
             "role": item.get("role") or "",
+            "circle": item.get("circle") or "",
             "proof": item.get("proof") or item.get("reason") or "",
             "candidate_targets": cand_links,
         }, ensure_ascii=False)

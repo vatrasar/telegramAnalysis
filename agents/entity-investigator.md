@@ -28,7 +28,8 @@ tools: [read_file, run_command]
   1. Primary (Snippet-First around Watchdog `msg_anchors` / `seen_threads`): `query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<NameA>, <NameB>"` or `query_chat.py -C <chat_id> --around <msg_id> -n 5`
   2. Escalation (ONLY if snippet genuinely ambiguous): `query_chat.py -C <chat_id> -t <assigned_tid>`
   3. Thread-scoped context or split continuity: `query_chat.py --around <anchor_msg_id> -n 8 --in-thread` (or bare `--around <anchor_msg_id> -n 8` / neighbor $T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$ if discussion cuts off at partition boundary; use `-c <msg_id>` / `-t <thread_id>` whenever `[Reply to #X]` antecedent is unclear)]
-- [RAPID-CLOSURE: target 2–3 turns; identity resolution ONLY (canonical name, role, quote anchor) -> `--stage-entity` -> `--record-thread-audit` -> EXIT IMMEDIATELY (homonym collision -> `--conflation-audit`)]
+- [STAGING-GROUP-INVESTIGATION: When invoked for an uncertain `entity-reconciler` logical group, inspect ONLY the Watchdog-marked `msg_anchors`/`seen_threads` via snippets first, then persist verdicts via `query_chat.py -C <chat_id> --submit-investigation-findings '<JSON>'` using `verdict`: `resolved_approve | resolved_merge | resolved_reject | unresolved_ambiguous` (when `unresolved_ambiguous`, populate `candidate_targets` with `[{"target": "<Name>", "reason": "...", "thread_id": "..."}]` — NEVER fabricate a forced merge).]
+- [RAPID-CLOSURE: target 2–3 turns; identity resolution ONLY (canonical name, role, quote anchor) -> `--stage-entity` -> `--record-thread-audit` -> EXIT IMMEDIATELY]
 - [SPARSE-MENTIONS: fleeting/anonymous uncontinued mention (e.g. *"someone told me"*, *"rozmawiałem z jednym typem"*) !FORBID fabricating/guessing -> report `status: "insufficient_data"`, `reason: "Fleeting mention not continued in thread; no further identifying information available."`]
 - [INCIDENTAL-ENTITY: unrequested relationally salient third party found in assigned threads (e.g. unnamed marriage prospect, interlocutor's ex, newly mentioned relative) => REQUIRE immediate `--stage-entity` in same turn !FORBID mentioning only in `notes` or `--record-thread-audit`]
 - [BY-CATCH-FACT: clear, high-salience factual milestones (finances, decisions, housing, career, health, relationships, biography) => persist directly via `--record-facts-batch` (skip if none; third-party entities still go ONLY to `staging_entities`)]:
@@ -83,25 +84,21 @@ python3 .agents/scripts/query_chat.py -C <chat_id> --record-thread-audit <thread
 python3 .agents/scripts/query_chat.py -C <chat_id> \
   --stage-entity "<Canonical_Name>" \
   --role "<Verified_Role>" \
+  --circle subject|interlocutor|mutual \
+  --labels "<comma-separated shorthand chat labels from dialogue>" \
   --desc "Anchors: [#ID | YYYY-MM-DD]; Context: <Context>; Boundaries: <Negative_Boundaries>" \
   --source-thread <thread_id>
 ```
-Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>`.
+Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>` (include `"circle": "subject"|"interlocutor"|"mutual"` and `"labels": [...]` for shorthand descriptors used in chat).
 
-### Step 5: Deferred Investigation Mode (`--submit-investigation-findings`) & Thread Disambiguation
-- **When invoked on `needs_investigation` logical groups** (deferred by `entity-reconciler` / `entity-supervisor` with `msg_anchors` & `seen_threads`):
-  1. Inspect Watchdog-marked `msg_anchors` via `query_chat.py -C <chat_id> --around <msg_id> -n 5` (or `-ts <tid1> <tid2> ... --mentions "<Name>"`); escalate to `-t <tid>` ONLY if snippets are genuinely ambiguous.
-  2. Persist verdicts back to `staging_entities` via:
-     ```bash
-     python3 .agents/scripts/query_chat.py -C <chat_id> --submit-investigation-findings '[{"staging_id": 12, "verdict": "merge_into|distinct|reject|unresolved_ambiguous", "target_entity": "<if merge_into>", "role": "<verified role>", "proof": "[#ID] ...", "candidate_targets": ["..."]}]'
-     ```
-- **When invoked on `needs_system2` `(thread_id, identifier)` pairs** from `--pending-disambiguations`:
-1. Inspect the flagged thread via `query_chat.py -C <chat_id> -t <thread_id>` and, if context cuts off or antecedents are earlier, escalate to `--backward` / adjacent threads or `--around <msg_id> -n 8`.
-2. If thread proof shows two registered candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag via `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<A>" "<B>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
-3. Commit verdicts via:
+### Step 5: Deferred Investigation Mode (`--submit-investigation-findings`)
+When invoked on `needs_investigation` logical groups (deferred by `entity-reconciler` / `entity-supervisor` with `msg_anchors` & `seen_threads`):
+1. Inspect Watchdog-marked `msg_anchors` via `query_chat.py -C <chat_id> --around <msg_id> -n 5` (or `-ts <tid1> <tid2> ... --mentions "<Name>"`); escalate to `-t <tid>` ONLY if snippets are genuinely ambiguous.
+2. If thread proof shows two ALREADY-REGISTERED entities in `--entities` are the SAME physical person (e.g. full name + nickname/alias), ALSO flag via `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<A>" "<B>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
+3. Persist verdicts back to `staging_entities` via:
    ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-disambiguations-batch '[
-     {"thread_id": "<tid>", "identifier": "<label>", "status": "resolved|neither_npc|multiple|unresolved_ambiguous", "resolved_entity": "<optional_name_or_id>", "notes": "<brief proof [#ID]>"}
+   python3 .agents/scripts/query_chat.py -C <chat_id> --submit-investigation-findings '[
+     {"staging_id": 12, "verdict": "resolved_approve|resolved_merge|resolved_reject|unresolved_ambiguous", "target_entity": "<if resolved_merge>", "role": "<verified role>", "circle": "subject|interlocutor|mutual", "proof": "[#ID] ...", "candidate_targets": [{"target": "<Name>", "reason": "...", "thread_id": "<tid>"}]}
    ]'
    ```
 

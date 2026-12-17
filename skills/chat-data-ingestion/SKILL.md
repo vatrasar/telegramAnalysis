@@ -45,14 +45,14 @@ python3 .agents/scripts/vector_indexer.py --db chat.db --index
 python3 .agents/scripts/vector_indexer.py --db chat.db --search "fear of intimacy and avoidance"
 ```
 
-### Step 4.3: System-1 Dialogue Thread Triage & Enrichment (`triage_threads.py`)
-Populates `thread_triage` (Radars 1–3) + optional `--enrich` (`summary_model`, `extraction_model` from `config/embeddings_config.json` -> `summary_short`, `candidate_entities`):
+### Step 4.3: System-1 Dialogue Thread Triage & Chain Summaries (`triage_threads.py`)
+Populates `thread_triage` (Radars 1–3) + `--summarize-only` (`summary_model` from `config/embeddings_config.json` -> `summary_short` & `thread_chain_summaries` for Watchdog v2):
 ```bash
 # Standard System-1 triage across all threads:
 python3 .agents/scripts/triage_threads.py --db chat.db
 
-# Enrich salient threads with summaries and entity candidates using configured models:
-python3 .agents/scripts/triage_threads.py --db chat.db --enrich
+# Generate thread & multi-part chain summaries (used by Watchdog v2):
+python3 .agents/scripts/triage_threads.py --db chat.db --summarize-only
 ```
 - **Radar 1 (Behavioral Anomalies):** `is_atypical`, `interlocutor_surprised`.
 - **Radar 2 (Acute Emotional Peaks):** `profound_sadness`, `euphoric_joy`, `intense_rage`.

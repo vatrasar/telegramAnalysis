@@ -58,18 +58,25 @@ python3 .agents/scripts/query_chat.py -C "<chat_id>" --triaged-threads --limit 2
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --triage-status
 ```
 
-### 2.4 Entity Grounding, Staging & Sharding
+### 2.4 Watchdog v2 Entity Grounding, Staging & Sharding
 ```bash
+# Cast & entity lookup (core cast index, hybrid core+minor search, full details + confusable warnings):
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --entity-briefs
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --entity-briefs --ids <id1,id2>
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --search-entities "<query>"
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --entities
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --descriptors
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --audit-descriptor "<role_or_descriptor>"
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --triage-candidates-system1
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --suggest-clusters --json
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --pending-entities
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --resolve-entities-batch '<json_array>'
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --conflation-audit
-python3 .agents/scripts/query_chat.py -C "<chat_id>" --auto-triage-conflation
+
+# Watchdog v2 scan, staging, circle classification & logical reconciliation:
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --run-entity-watchdog --pause-on-escalation --defer-staging
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --finalize-watchdog-staging --json
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --consolidate-pending-duplicates --json
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --classify-staging-circles --json
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --pending-reconcile-groups --json
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --resolve-entities-batch '{"resolutions":[...],"approve_remaining":true}'
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --flag-duplicate-entity "<EntityA>" "<EntityB>" --reason "<proof>"
+python3 .agents/scripts/query_chat.py -C "<chat_id>" --pending-duplicate-flags
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --record-distinct-pair "<EntityA>" "<EntityB>" --reason "<anchors>"
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --check-watchdog-gate
 python3 .agents/scripts/query_chat.py -C "<chat_id>" --shard-entity "<Name>" --batch-size 15

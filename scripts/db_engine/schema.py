@@ -155,6 +155,9 @@ def create_schema(conn: sqlite3.Connection):
         associated_descriptors TEXT,
         is_ex_partner INTEGER DEFAULT 0,
         is_romantic INTEGER DEFAULT 0,
+        social_circle TEXT DEFAULT 'unknown',
+        ambiguity_status TEXT DEFAULT 'clear',
+        possible_same_as_json TEXT DEFAULT '[]',
         confidence TEXT DEFAULT 'unverified',
         first_msg_id INTEGER,
         notes TEXT,
@@ -163,6 +166,14 @@ def create_schema(conn: sqlite3.Connection):
         PRIMARY KEY (chat_id, entity_id)
     );
     """)
+    cur.execute("PRAGMA table_info(chat_entities);")
+    ce_cols = {col[1] for col in cur.fetchall()}
+    if "social_circle" not in ce_cols:
+        cur.execute("ALTER TABLE chat_entities ADD COLUMN social_circle TEXT DEFAULT 'unknown';")
+    if "ambiguity_status" not in ce_cols:
+        cur.execute("ALTER TABLE chat_entities ADD COLUMN ambiguity_status TEXT DEFAULT 'clear';")
+    if "possible_same_as_json" not in ce_cols:
+        cur.execute("ALTER TABLE chat_entities ADD COLUMN possible_same_as_json TEXT DEFAULT '[]';")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_chat ON chat_entities(chat_id);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON chat_entities(chat_id, name_or_alias);")
 
