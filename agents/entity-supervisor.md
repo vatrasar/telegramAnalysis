@@ -13,7 +13,7 @@ tools: [read_file, run_command, invoke_subagent, send_message, manage_subagents,
 [MANDATE: manual fallback for Stage 2 (Watchdog v2 -> Staging Review -> Central Dyad -> Identifier Disambiguation -> Gate #1) and Stage 5 (Late-Discovery + Salience Deep Profiling). Sole write authority for `chat_entities`. !FORBID raw `-t`/`-ts`/`--around`/`-s`/`--semantic` reads.]
 
 ## 1. Stage 2 Manual Fallback Procedure
-1. **Run Watchdog v2 (Process A chronological + Process B parallel + normalization + System-1 noise filter):**
+1. **Run Watchdog v2 (Process A chronological + normalization + System-1 noise filter):**
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json
    ```
