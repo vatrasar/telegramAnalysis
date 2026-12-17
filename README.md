@@ -39,6 +39,13 @@ flowchart LR
     G --> H["Verified Psychological Dossier"]
 ```
 
+### 🔍 Detailed Pipeline Blueprint (`analiza-osobowosci`)
+
+[![Forensic Personality Analysis Pipeline — Detailed Architecture](assets/architecture.svg)](assets/architecture.svg)
+
+> [!TIP]
+> Click the diagram above to open the full-resolution SVG (`1600×2140`) and inspect every stage, model tier, and Hard-Stop Gate in detail.
+
 ---
 
 ## 🔀 Two Specialized Modes
