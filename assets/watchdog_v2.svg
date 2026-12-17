@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1060" width="1100" height="1060">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .title { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 24px; font-weight: 700; fill: #f0f6fc; }
+      .subtitle { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #8b949e; }
+      .band-label { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; fill: #8b949e; }
+      .card { fill: #161b22; stroke: #30363d; stroke-width: 1.5; rx: 10; }
+      .card-blue { fill: #121d2f; stroke: #388bfd; stroke-width: 1.5; rx: 10; }
+      .card-purple { fill: #1b1629; stroke: #a371f7; stroke-width: 1.5; rx: 10; }
+      .card-amber { fill: #241910; stroke: #d29922; stroke-width: 1.5; rx: 10; }
+      .gate-box { fill: #2b1215; stroke: #f85149; stroke-width: 1.5; rx: 8; }
+      .pill { fill: #21262d; stroke: #30363d; stroke-width: 1; rx: 6; }
+      .card-title { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15.5px; font-weight: 700; fill: #f0f6fc; }
+      .card-sub { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #e6edf3; }
+      .body-text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 12.5px; fill: #9da7b3; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; fill: #79c0ff; }
+      .mono-amber { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; fill: #e3b341; }
+      .gate-text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #ff7b72; }
+      .arrow-blue { stroke: #388bfd; stroke-width: 2.2; fill: none; }
+      .arrow-amber { stroke: #d29922; stroke-width: 2.2; fill: none; }
+      .arrow-purple { stroke: #a371f7; stroke-width: 2.2; fill: none; }
+      .arrow-dash { stroke: #d29922; stroke-width: 1.8; stroke-dasharray: 5,4; fill: none; }
+    </style>
+    <marker id="ah-blue" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#388bfd" />
+    </marker>
+    <marker id="ah-amber" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#d29922" />
+    </marker>
+    <marker id="ah-purple" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#a371f7" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1100" height="1060" />
+
+  <!-- Header -->
+  <text x="36" y="46" class="title">Stage 2 Deep-Dive: Watchdog v2 &amp; Entity Canonicalization</text>
+  <text x="36" y="70" class="subtitle">Chronological Identity Resolution • Multi-Model Preflight &amp; Retries • Graph Consolidation • Zero Person Conflation</text>
+
+  <!-- ==================== BAND 1: PREFLIGHT & ESCALATION ==================== -->
+  <text x="36" y="106" class="band-label">1. Parallel Cached Preflight &amp; Pre-Stream Escalation (SQLite-Cached)</text>
+
+  <!-- 1.1 Phase-1 Gate -->
+  <rect x="36" y="120" width="230" height="186" class="card-amber" />
+  <text x="54" y="148" class="card-title">Phase-1 Gate (S1)</text>
+  <text x="54" y="168" class="mono-amber">has_person_or_attr</text>
+  <text x="54" y="194" class="body-text">Fast System-1 filter scans</text>
+  <text x="54" y="212" class="body-text">every thread and drops</text>
+  <text x="54" y="230" class="body-text">threads with zero people</text>
+  <text x="54" y="248" class="body-text">or personal attributes</text>
+  <text x="54" y="266" class="body-text">before heavy processing.</text>
+
+  <line x1="266" y1="213" x2="296" y2="213" class="arrow-amber" marker-end="url(#ah-amber)" />
+
+  <!-- 1.2 Parallel Phase-2A Preflight -->
+  <rect x="300" y="120" width="440" height="186" class="card-amber" />
+  <text x="318" y="148" class="card-title">Parallel Phase-2A Preflight (LPT-Ordered)</text>
+  <text x="318" y="168" class="mono-amber">Persisted to watchdog_preflight_cache</text>
+
+  <rect x="318" y="184" width="404" height="32" class="pill" />
+  <text x="330" y="205" class="body-text"><tspan class="card-sub">1. Extract:</tspan> qwen4-35b-a3b (no_reasoning + chain context)</text>
+
+  <rect x="318" y="222" width="404" height="32" class="pill" />
+  <text x="330" y="243" class="body-text"><tspan class="card-sub">2. Verify:</tspan> 3-Zone System-1 (Accept / Gray 0.35..accept / Reject)</text>
+
+  <rect x="318" y="260" width="404" height="34" class="pill" />
+  <text x="330" y="282" class="body-text"><tspan class="card-sub">3. Retry #2:</tspan> System 4 (minimal) w/ KNOWN PEOPLE SO FAR</text>
+
+  <line x1="740" y1="213" x2="770" y2="213" class="arrow-purple" marker-end="url(#ah-purple)" />
+
+  <!-- 1.3 Pre-Stream Escalation Pause -->
+  <rect x="774" y="120" width="290" height="186" class="card-purple" />
+  <text x="792" y="148" class="card-title">Pre-Stream Escalation</text>
+  <text x="792" y="168" class="mono">watchdog-supervisor</text>
+  <text x="792" y="194" class="body-text">Pauses BEFORE Stream A when</text>
+  <text x="792" y="212" class="body-text">ESCALATION_REQUIRED fires.</text>
+  <text x="792" y="234" class="body-text">Reads ONLY isolated thread +</text>
+  <text x="792" y="252" class="body-text">chain summary; commits resolved_s2.</text>
+  <text x="792" y="274" class="body-text">Rotates cleanly every 8 escalations.</text>
+
+  <!-- Arrow down to Band 2 -->
+  <path d="M 919 306 L 919 332 L 285 332 L 285 352" class="arrow-blue" marker-end="url(#ah-blue)" />
+
+  <!-- ==================== BAND 2: CHRONOLOGICAL STREAM A & CONSOLIDATION ==================== -->
+  <text x="36" y="346" class="band-label">2. Uninterrupted Chronological Stream A (1 → N) &amp; Wave-Based Graph Consolidation</text>
+
+  <!-- 2.1 Chronological Stream A -->
+  <rect x="36" y="358" width="500" height="230" class="card-blue" />
+  <text x="54" y="386" class="card-title">Chronological Stream A (1 → N)</text>
+  <text x="54" y="406" class="mono">online_merge_runner.py • online_merge_fast.py</text>
+
+  <rect x="54" y="422" width="464" height="44" class="pill" />
+  <text x="68" y="440" class="card-sub">Topological Order &amp; Speculative Lookahead</text>
+  <text x="68" y="458" class="body-text">Intra-thread parallel + System-1 multi-noul merge (≥ 0.85)</text>
+
+  <rect x="54" y="474" width="464" height="44" class="pill" />
+  <text x="68" y="492" class="card-sub">System-3 Real-Time Normalization (LANGUAGE LOCK)</text>
+  <text x="68" y="510" class="body-text">Standardizes new entities, aliases &amp; early attributes on the fly</text>
+
+  <rect x="54" y="526" width="464" height="44" class="pill" />
+  <text x="68" y="544" class="card-sub">Batched Vector Round-Trip</text>
+  <text x="68" y="562" class="body-text">1 batched embedding call per thread; stores (thread_id, msg_id)</text>
+
+  <line x1="536" y1="473" x2="566" y2="473" class="arrow-amber" marker-end="url(#ah-amber)" />
+
+  <!-- 2.2 Wave Consolidation & Normalization -->
+  <rect x="570" y="358" width="494" height="230" class="card-amber" />
+  <text x="588" y="386" class="card-title">Post-Stream Consolidation &amp; Normalization</text>
+  <text x="588" y="406" class="mono-amber">pair_consolidation.py • transitive_links.py</text>
+
+  <rect x="588" y="422" width="458" height="44" class="pill" />
+  <text x="602" y="440" class="card-sub">Parallel System-3 Polish</text>
+  <text x="602" y="458" class="body-text">Refines canonical names without thread_summary bleed</text>
+
+  <rect x="588" y="474" width="458" height="54" class="pill" />
+  <text x="602" y="492" class="card-sub">Wave Union-Find &amp; Contested-Entity Guard</text>
+  <text x="602" y="510" class="body-text">cannot_link + possible_same_as (when X~A, X~B, A≠B) +</text>
+  <text x="602" y="524" class="body-text">Weak-S1 transitive veto + propagate_transitive_links (≥ 0.70)</text>
+
+  <rect x="588" y="534" width="458" height="38" class="pill" />
+  <text x="602" y="558" class="body-text"><tspan class="card-sub">normalization_model:</tspan> folds inflections/plurals across all 4 tables</text>
+
+  <!-- Arrow down to Band 3 -->
+  <path d="M 817 588 L 817 614 L 165 614 L 165 634" class="arrow-blue" marker-end="url(#ah-blue)" />
+
+  <!-- ==================== BAND 3: STAGING, RECONCILIATION & DYAD ==================== -->
+  <text x="36" y="628" class="band-label">3. Noise Filtering, Logical-Cluster Reconciliation &amp; Central Relational Dyad</text>
+
+  <!-- 3.1 Direct Watchdog Staging -->
+  <rect x="36" y="640" width="245" height="236" class="card-amber" />
+  <text x="54" y="668" class="card-title">Direct Staging</text>
+  <text x="54" y="688" class="mono-amber">--finalize-watchdog-staging</text>
+  <text x="54" y="714" class="body-text">System-1 noise filter drops</text>
+  <text x="54" y="732" class="body-text">celebrities, fictional names,</text>
+  <text x="54" y="750" class="body-text">and generic roles.</text>
+  <text x="54" y="776" class="body-text">Stages candidates into</text>
+  <text x="54" y="794" class="body-text">staging_entities with</text>
+  <text x="54" y="812" class="body-text">source_labels, quotes_json,</text>
+  <text x="54" y="830" class="body-text">&amp; possible_same_as_json.</text>
+
+  <line x1="281" y1="758" x2="307" y2="758" class="arrow-purple" marker-end="url(#ah-purple)" />
+
+  <!-- 3.2 Entity Reconciler -->
+  <rect x="311" y="640" width="265" height="236" class="card-purple" />
+  <text x="329" y="668" class="card-title">Cluster Canonicalization</text>
+  <text x="329" y="688" class="mono">entity-reconciler</text>
+  <text x="329" y="714" class="body-text">Inspects logical clusters via</text>
+  <text x="329" y="732" class="body-text">--pending-reconcile-groups</text>
+  <text x="329" y="750" class="body-text">(without reading raw threads).</text>
+  <text x="329" y="776" class="body-text">Clear clusters → batch commit</text>
+  <text x="329" y="794" class="body-text">(approve / merge / reject)</text>
+  <text x="329" y="812" class="body-text">and assigns social circle.</text>
+  <text x="329" y="838" class="body-text">Uncertain → defer to 3.3.</text>
+
+  <line x1="576" y1="758" x2="602" y2="758" class="arrow-purple" marker-end="url(#ah-purple)" />
+
+  <!-- 3.3 Entity Investigator -->
+  <rect x="606" y="640" width="245" height="236" class="card-purple" />
+  <text x="624" y="668" class="card-title">Snippet-First Audit</text>
+  <text x="624" y="688" class="mono">entity-investigator</text>
+  <text x="624" y="714" class="body-text">Runs in parallel ONLY on</text>
+  <text x="624" y="732" class="body-text">uncertain clusters.</text>
+  <text x="624" y="758" class="body-text">Reads Watchdog msg_anchors</text>
+  <text x="624" y="776" class="body-text">(--around &lt;id&gt; -n 5).</text>
+  <text x="624" y="802" class="body-text">Final reconciler pass sets</text>
+  <text x="624" y="820" class="body-text">ambiguous_identity if</text>
+  <text x="624" y="838" class="body-text">genuinely unresolved.</text>
+
+  <line x1="851" y1="758" x2="877" y2="758" class="arrow-purple" marker-end="url(#ah-purple)" />
+
+  <!-- 3.4 Central Dyad -->
+  <rect x="881" y="640" width="183" height="236" class="card-purple" />
+  <text x="897" y="668" class="card-title">Central Dyad</text>
+  <text x="897" y="688" class="mono">dyad-profiler</text>
+  <text x="897" y="714" class="body-text">Registers:</text>
+  <text x="897" y="734" class="body-text">• Chat Subject</text>
+  <text x="897" y="754" class="body-text">• Interlocutor</text>
+  <text x="897" y="774" class="body-text">• Dyad Baselines</text>
+  <text x="897" y="802" class="body-text">Enables inline</text>
+  <text x="897" y="820" class="body-text">🏷️ ENTITY MAP</text>
+  <text x="897" y="838" class="body-text">on all CLI reads.</text>
+
+  <!-- HARD-STOP GATE #1 -->
+  <rect x="36" y="902" width="1028" height="72" class="gate-box" />
+  <text x="58" y="930" class="gate-text">🛑 HARD-STOP GATE #1 — query_chat.py --check-watchdog-gate</text>
+  <text x="58" y="954" class="body-text">Pipeline advances to Stage 3 ONLY if: 0 pending staging_entities • 0 pending watchdog_escalations • 0 needs_system2 • 0 HARD_ANCHOR_OVERLAP</text>
+
+  <!-- Footer -->
+  <text x="36" y="1022" class="subtitle">Note: Mid-pipeline reader agents (Stages 3–4) can still flag newly spotted aliases via --flag-duplicate-entity, resolved cleanly in Stage 5A.</text>
+</svg>
