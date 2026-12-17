@@ -380,19 +380,21 @@ def check_watchdog_gate(conn_or_db: Any, chat_id: str, allow_late_staging: bool 
                 )
             else:
                 cur.execute(
-                    "SELECT staging_id, proposed_name, proposed_role FROM staging_entities WHERE chat_id = ? AND status = 'pending' LIMIT 10;",
+                    "SELECT staging_id, proposed_name, proposed_role, status FROM staging_entities "
+                    "WHERE chat_id = ? AND status IN ('pending', 'needs_investigation') LIMIT 10;",
                     (cid,),
                 )
                 unreviewed = cur.fetchall()
                 print(f"[!] GATE BLOCKED: {pending_count} unreviewed candidate entity proposals remain in staging table!")
-                for sid, sname, srole in unreviewed:
-                    print(f"    - [#{sid}] {sname} ({srole or 'no role'})")
+                for sid, sname, srole, sstatus in unreviewed:
+                    st_tag = " [needs_investigation]" if sstatus == "needs_investigation" else ""
+                    print(f"    - [#{sid}] {sname} ({srole or 'no role'}){st_tag}")
                 if pending_count > 10:
                     print(f"    ... and {pending_count - 10} more.")
                 print(
-                    f"    ACTION: Wake up entity-supervisor (Late-Discovery Reconciliation Mode if Stage 5) to review "
-                    f"'python3 .agents/scripts/query_chat.py -C {cid} --pending-entities' via --approve-entity, "
-                    f"--merge-entity, or --reject-entity, run --conflation-audit, and decide if deep profiling is required."
+                    f"    ACTION: Inspect 'python3 .agents/scripts/query_chat.py -C {cid} --pending-reconcile-groups --json' "
+                    f"(resolve pending items via entity-reconciler / --resolve-entities-batch; "
+                    f"investigate any [needs_investigation] items via entity-investigator / --submit-investigation-findings)."
                 )
                 overall_failed = True
 

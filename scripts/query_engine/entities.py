@@ -277,7 +277,6 @@ def register_entity(
         "name_or_alias": name_or_alias.strip(), "verified_role": verified_role,
         "associated_descriptors": associated_descriptors, "is_ex_partner": is_ex_partner,
         "is_romantic": is_romantic, "social_circle": circle_val, "source_labels": labels_val,
-        "social_circle": circle_val, "source_labels": labels_val,
         "ambiguity_status": ambig_val, "possible_same_as": possible_same_as or [],
         "confidence": confidence, "first_msg_id": first_msg_id, "notes": notes,
         "date_corrections": date_corrections,
