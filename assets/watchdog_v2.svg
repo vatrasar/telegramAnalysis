@@ -73,13 +73,12 @@
   <!-- 1.3 Pre-Stream Escalation Pause -->
   <rect x="774" y="120" width="290" height="186" class="card-purple" />
   <text x="792" y="148" class="card-title">Pre-Stream Escalation</text>
-  <text x="792" y="168" class="mono">watchdog-supervisor (Conditional)</text>
-  <text x="792" y="192" class="body-text"><tspan class="card-sub">Why:</tspan> Fires ONLY if Retry #2 still</text>
-  <text x="792" y="210" class="body-text">leaves unresolved gray-zone items.</text>
-  <text x="792" y="232" class="body-text">Reads isolated thread + summary;</text>
-  <text x="792" y="250" class="body-text">commits resolved_s2 before Stream A.</text>
-  <text x="792" y="272" class="body-text"><tspan class="card-sub">Shifts:</tspan> Up to 8/agent (total varies</text>
-  <text x="792" y="290" class="body-text">by chat) to prevent context rot.</text>
+  <text x="792" y="168" class="mono">watchdog-supervisor</text>
+  <text x="792" y="194" class="body-text">Pauses BEFORE Stream A when</text>
+  <text x="792" y="212" class="body-text">ESCALATION_REQUIRED fires.</text>
+  <text x="792" y="234" class="body-text">Reads ONLY isolated thread +</text>
+  <text x="792" y="252" class="body-text">chain summary; commits resolved_s2.</text>
+  <text x="792" y="274" class="body-text">Rotates cleanly every 8 escalations.</text>
 
   <!-- Arrow down to Band 2 -->
   <path d="M 919 306 L 919 332 L 285 332 L 285 352" class="arrow-blue" marker-end="url(#ah-blue)" />
