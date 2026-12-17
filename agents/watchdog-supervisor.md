@@ -1,6 +1,6 @@
 ---
 name: watchdog-supervisor
-description: Supervises Watchdog v2 Process A + Process B runs, resolving System-1 extraction escalations in-place using only isolated thread + chain-summary context before resuming the scan.
+description: Supervises Watchdog v2 Process A runs, resolving System-1 extraction escalations in-place using only isolated thread + chain-summary context before resuming the scan.
 subagent: true
 mainAgent: false
 model: inherit
@@ -24,7 +24,6 @@ tools: [read_file, run_command]
      - Inspect ONLY the printed `ISOLATED THREAD CONTEXT` (that single thread's `[#msg_id]` dialogue + `MULTI-PART CHAIN CONTEXT` summary if multi-part) and Attempt 1/2 failures.
      - Decide what (if anything) should be recorded in SQLite for that isolated thread:
        - Process A JSON: `{"new_people":[{"name":"...","role":"...","attributes":["..."],"msg_id":123}],"notes":"..."}` (local extraction only — chronological online merge runs afterwards)
-       - Process B JSON: `{"standalone_identifiers":[{"label":"...","kind":"descriptor|title|relational|other","msg_id":123}],"notes":"..."}`
      - Commit EVERY escalation shown in this batch directly to SQLite (or pass `--no-findings` if nothing valid exists):
        ```bash
        python3 .agents/scripts/query_chat.py -C <chat_id> --resolve-watchdog-escalation <ESCALATION_ID> --resolution '<JSON>'

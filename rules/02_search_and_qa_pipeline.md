@@ -17,12 +17,17 @@ Syntax: `[SCOPE: REQUIRE x !FORBID y]`. `!` = forbidden. Mode: **Information Ret
 
 ## 3. Initial Chat Invocation & Phase-A Entity Grounding
 - [FIRST-RUN: first interaction with `<chat_id>` REQUIRE Phase-A Entity Watchdog scan to prevent third-party misattribution]
-- [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `entity-supervisor` to persist concise 6-vector bio cards into `chat_entities` for `--entity-briefs`]
-- [DELEGATE-ENTITIES: invoke `entity-supervisor` (`Model: "inherit"`); Phase A Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
+- [DELEGATE-PARTICIPANTS: when initializing a chat (or when `chat_entities` lacks `Chat Subject` / `Primary Interlocutor`), invoke `participant-grounder` (`Model: "inherit"`) in parallel with `watchdog-supervisor` to persist concise 6-vector bio cards into `chat_entities` for `--entity-briefs`]
+- [DELEGATE-ENTITIES: execute Phase-A Watchdog v2 Registry ONLY (!FORBID Phase B deep profiling, dossiers, or dyad profiling)]:
   1. Summarize chains: `python3 .agents/scripts/triage_threads.py -C <chat_id> --summarize-only`
-  2. Run Watchdog v2: `python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json` (Process A chronological + `normalization_model` + System-1 noise filter -> `staging_entities`; Process B retired)
-  3. Reconcile `--pending-entities` via `--resolve-entities-batch` (defer uncertain groups to `entity-investigator`)
-  4. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries; `-t`/`-ts` auto-display `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers)
+  2. Run Watchdog v2 via `watchdog-supervisor` (`Model: "inherit"`, rotating on `status="ROTATE"` every 8 escalations; runs `--run-entity-watchdog --pause-on-escalation --defer-staging` until `READY_FOR_AUDIT`; Process B retired)
+  3. Stage & consolidate:
+     ```bash
+     python3 .agents/scripts/query_chat.py -C <chat_id> --finalize-watchdog-staging --json
+     python3 .agents/scripts/query_chat.py -C <chat_id> --consolidate-pending-duplicates --json
+     ```
+  4. Reconcile via `entity-reconciler` (`Model: "inherit"`, inspects `--pending-reconcile-groups --json` + `--entities`, resolves via `--resolve-entities-batch` with `"approve_remaining": true`, defers uncertain groups via `"action": "investigate"` to `entity-investigator` snippet-first)
+  5. Verify gate: `python3 .agents/scripts/query_chat.py -C <chat_id> --check-watchdog-gate` (exit `0` before answering third-party queries; `-t`/`-ts` auto-display `🏷️ ENTITY MAP` / `⚠️ AMBIGUOUS REFERENCE` headers)
 
 ## 4. Incremental Chat Updates (Delta Entity Scan)
 When a chat log is updated with newly exported messages:
@@ -32,11 +37,7 @@ When a chat log is updated with newly exported messages:
    python3 .agents/scripts/vector_indexer.py --db chat.db -C <chat_id> --index
    python3 .agents/scripts/triage_threads.py --db chat.db -C <chat_id> --enrich
    ```
-2. Scan ONLY newly arrived threads (`watchdog_scan_progress` skips previously scanned threads):
-   ```bash
-   python3 .agents/scripts/query_chat.py -C <chat_id> --run-entity-watchdog --json
-   ```
-   Resolve any newly staged proposals via `entity-supervisor` until `--check-watchdog-gate` exits `0`, then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
+2. Scan ONLY newly arrived threads (`watchdog_scan_progress` skips previously scanned threads) via `watchdog-supervisor` (`--run-entity-watchdog --pause-on-escalation --defer-staging`), run `--finalize-watchdog-staging` + `--consolidate-pending-duplicates`, and reconcile any newly staged proposals via `entity-reconciler` until `--check-watchdog-gate` exits `0`. Then incrementally refresh the factual Subject Master Brief (`--min-new-facts 10` skips if <10 new facts):
    ```bash
    python3 .agents/scripts/query_chat.py -C <chat_id> --subject "<name>" --refresh-subject-brief --brief-mode factual --min-new-facts 10
    ```

@@ -7,6 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from .reconcile_groups import defer_staging_to_investigator
 from .staging_entities import (
     approve_staging_entity,
     ensure_staging_tables,
@@ -125,8 +126,17 @@ def resolve_entities_batch(
                 staging_id=int(staging_id),
                 reason=str(reason),
             )
+        elif action == "investigate":
+            res = defer_staging_to_investigator(
+                db_path=db_path,
+                chat_id=chat_id,
+                staging_id=int(staging_id),
+                group_id=item.get("group_id"),
+                reason=str(item.get("reason") or "Uncertain from Watchdog data alone"),
+                candidate_targets=item.get("candidate_targets") or [],
+            )
         else:
-            errors.append({"index": idx, "staging_id": staging_id, "error": f"Unknown action '{action}'. Use approve, merge, or reject."})
+            errors.append({"index": idx, "staging_id": staging_id, "error": f"Unknown action '{action}'. Use approve, merge, reject, or investigate."})
             continue
 
         if "error" in res:

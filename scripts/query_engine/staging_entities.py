@@ -32,7 +32,12 @@ def ensure_staging_tables(conn: sqlite3.Connection) -> None:
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_staging_entities_chat_status ON staging_entities(chat_id, status);")
     se_cols = {c[1] for c in cur.execute("PRAGMA table_info(staging_entities);").fetchall()}
-    for cname, cdef in (("source_labels", "TEXT DEFAULT ''"), ("seen_threads_json", "TEXT DEFAULT '[]'")):
+    for cname, cdef in (
+        ("source_labels", "TEXT DEFAULT ''"),
+        ("possible_same_as_json", "TEXT DEFAULT '[]'"),
+        ("quotes_json", "TEXT DEFAULT '[]'"),
+        ("seen_threads_json", "TEXT DEFAULT '[]'"),
+    ):
         if cname not in se_cols:
             cur.execute(f"ALTER TABLE staging_entities ADD COLUMN {cname} {cdef};")
 
@@ -61,6 +66,9 @@ def stage_entity(
     proposed_by: str = "entity-investigator",
     anchors: Optional[str] = None,
     source_labels: Optional[str] = None,
+    possible_same_as_json: Optional[str] = None,
+    quotes_json: Optional[str] = None,
+    seen_threads_json: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert a single proposed candidate entity into staging."""
     conn = sqlite3.connect(db_path)
@@ -72,11 +80,13 @@ def stage_entity(
     cur.execute("""
     INSERT INTO staging_entities (
         chat_id, proposed_name, proposed_role, anchors, context_notes,
-        source_thread_id, proposed_by, source_labels, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
+        source_thread_id, proposed_by, source_labels, possible_same_as_json,
+        quotes_json, seen_threads_json, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?);
     """, (chat_id, name.strip(), role.strip() if role else None, anchors.strip() if anchors else None,
           desc.strip() if desc else None, thread_id.strip() if thread_id else None, proposed_by,
-          source_labels.strip() if source_labels else "", now_iso))
+          source_labels.strip() if source_labels else "",
+          possible_same_as_json or "[]", quotes_json or "[]", seen_threads_json or "[]", now_iso))
     staging_id = cur.lastrowid
     if thread_id:
         release_thread_read_lock(conn, chat_id, thread_id.strip())

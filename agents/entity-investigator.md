@@ -25,7 +25,7 @@ tools: [read_file, run_command]
 - [BOUNDARIES: overlapping demographic/geographic entities => REQUIRE explicit negative differentiation in `--desc` (e.g. *"Distinct from CJ; online friend, NOT ex-partner"*)]
 - [SCOPE-BOUNDARY: search space = EXCLUSIVELY Supervisor-assigned `thread_id`(s) !FORBID `--semantic`, global `-s` / tangential keyword digging (*"klinika"*, *"lekarz"*, *"szef"*, *"apartament"*), unconstrained `--candidates` / `--candidate-entities` without `-ts` (if inspecting triage candidates, REQUIRE `query_chat.py -C <chat_id> -ts <assigned_tid> --candidates`)]
 - [INSPECTION-HIERARCHY:
-  1. Primary: `query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<NameA>, <NameB>"`
+  1. Primary (Snippet-First around Watchdog `msg_anchors` / `seen_threads`): `query_chat.py -C <chat_id> -ts <tid1> <tid2> ... --mentions "<NameA>, <NameB>"` or `query_chat.py -C <chat_id> --around <msg_id> -n 5`
   2. Escalation (ONLY if snippet genuinely ambiguous): `query_chat.py -C <chat_id> -t <assigned_tid>`
   3. Thread-scoped context or split continuity: `query_chat.py --around <anchor_msg_id> -n 8 --in-thread` (or bare `--around <anchor_msg_id> -n 8` / neighbor $T_{n-1} \leftrightarrow T_n \leftrightarrow T_{n+1}$ if discussion cuts off at partition boundary; use `-c <msg_id>` / `-t <thread_id>` whenever `[Reply to #X]` antecedent is unclear)]
 - [RAPID-CLOSURE: target 2–3 turns; identity resolution ONLY (canonical name, role, quote anchor) -> `--stage-entity` -> `--record-thread-audit` -> EXIT IMMEDIATELY (homonym collision -> `--conflation-audit`)]
@@ -88,8 +88,14 @@ python3 .agents/scripts/query_chat.py -C <chat_id> \
 ```
 Batch variant: `--stage-entities-batch '<json_array>' --source-thread <thread_id>`.
 
-### Step 5: Thread Identifier Disambiguation Mode
-When invoked to resolve `needs_system2` `(thread_id, identifier)` pairs from `--pending-disambiguations`:
+### Step 5: Deferred Investigation Mode (`--submit-investigation-findings`) & Thread Disambiguation
+- **When invoked on `needs_investigation` logical groups** (deferred by `entity-reconciler` / `entity-supervisor` with `msg_anchors` & `seen_threads`):
+  1. Inspect Watchdog-marked `msg_anchors` via `query_chat.py -C <chat_id> --around <msg_id> -n 5` (or `-ts <tid1> <tid2> ... --mentions "<Name>"`); escalate to `-t <tid>` ONLY if snippets are genuinely ambiguous.
+  2. Persist verdicts back to `staging_entities` via:
+     ```bash
+     python3 .agents/scripts/query_chat.py -C <chat_id> --submit-investigation-findings '[{"staging_id": 12, "verdict": "merge_into|distinct|reject|unresolved_ambiguous", "target_entity": "<if merge_into>", "role": "<verified role>", "proof": "[#ID] ...", "candidate_targets": ["..."]}]'
+     ```
+- **When invoked on `needs_system2` `(thread_id, identifier)` pairs** from `--pending-disambiguations`:
 1. Inspect the flagged thread via `query_chat.py -C <chat_id> -t <thread_id>` and, if context cuts off or antecedents are earlier, escalate to `--backward` / adjacent threads or `--around <msg_id> -n 8`.
 2. If thread proof shows two registered candidates are the SAME physical person (e.g. name + nickname/alias), ALSO flag via `python3 .agents/scripts/query_chat.py -C <chat_id> --flag-duplicate-entity "<A>" "<B>" --reason "[#ID] <proof>" --fact-thread <thread_id>`.
 3. Commit verdicts via:
